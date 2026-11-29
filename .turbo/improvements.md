@@ -1248,6 +1248,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `EMAIL_REGEX` backtracks quadratically on a long malformed value (node, 2026-09-17: 16 KB 48 ms, 32 KB 188 ms, 64 KB 731 ms), and these public routes run it with no length cap, so a large body ties up the function. They also read the body with `request.json()` / `parseJsonBody`, which parse a `text/plain` body, so another site can post to them from visitors' browsers with no CORS preflight. `/api/matchbalance-inquiry` already caps the email at 254 characters and returns 415 without `Content-Type: application/json`; capping inside `isValidEmail` would cover every caller.
 - **Noted**: 2026-09-17
 - **Update (2026-11-11)**: `/api/reports/team-card` now returns 415 without `Content-Type: application/json` and refuses an email over 254 characters before `isValidEmail` (branch `feat/report-card-redesign`), capped at the route to keep that change to one route; capping inside `isValidEmail` would still cover the other two. The feedback and newsletter routes still have neither guard.
+- **Update (2026-11-27)**: `/api/newsletter` now has both, the same way: 415 without `Content-Type: application/json` and a 254-character cap before `isValidEmail` (branch `fix/beehiiv-sync-gaps`). Only `/api/feedback` is left.
 
 ### Match each side of an imported game at its own cohort, not the game's
 
@@ -3635,3 +3636,43 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `evaluate_workflow` (the `due is None` branch) and `subject` in `scripts/check_scheduled_jobs.py`
 - **Why**: A workflow reads "awaiting its first scheduled run" until its first due time plus grace has passed (`latest_due` returns None), even when that run already fired and did its work. And `subject` counts every `kind == "problem"` finding, which includes the "Check incomplete" lines (`incomplete_finding` keeps the default kind), so a day with one unreadable source reads "1 problem" while the log's count line says "problems 0, incomplete 1". Both checked in the code 2026-11-25.
 - **Noted**: 2026-11-25
+
+### Let a signed-in parent's report-card request save its lead row
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the `report_card_leads` insert policy in `supabase/migrations/20260329000000_create_report_card_leads.sql`; the lead insert in `POST` of `frontend/app/api/reports/team-card/route.ts`
+- **Why**: The table's only policy is "Allow anonymous inserts" for `anon` (read from live `pg_policies` 2026-11-25), and the route inserts with the cookie-bound `createServerSupabase` client. So a signed-in parent's row is refused and only logged as "Failed to save report card lead"; they still get the report and the Beehiiv sync. Lead counts therefore miss signed-in requesters.
+- **Noted**: 2026-11-25
+
+### Hand the match-prediction shadow log to after()
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the `void maybeLogMatchPredictionShadow(...)` call in `POST` of `frontend/app/api/match-prediction/route.ts`
+- **Why**: It starts before the response and may still be pending when the route returns, the pattern that kept report-card leads from reaching Beehiiv: Vercel freezes the function once it responds, so shadow-log rows can stall or die. It only writes when `ENABLE_MATCH_PREDICTION_SHADOW_LOGGING === 'true'`; whether that is set in production was not checked. Wrap it in `after()` from `next/server`, as the report-card and newsletter routes do.
+- **Noted**: 2026-11-25
+
+### Share one getInvoiceSubscriptionId between the webhook and the cash forecast
+
+- **Type**: direct
+- **Category**: refactor
+- **Where**: `getInvoiceSubscriptionId` in `frontend/app/api/stripe/webhook/route.ts` and in `frontend/lib/admin/month-projection.ts`; `frontend/lib/stripe/server.ts`, beside `extractPeriodEnd`, as the home
+- **Why**: Two private copies share a name but fall back differently: the webhook's to the pre-basil top-level `invoice.subscription`, the forecast's to line items. For an invoice whose subscription shows only on a line item, the webhook's `invoice.paid` returns early as for a one-time payment, while its `invoice.payment_failed` skips the ended-subscription check and carries on into Dunning. One exported helper covering parent, then line items, then the legacy field would serve both. `extractPeriodEnd`'s comment there names the wrong API versions (dahlia/clover; the move was 2025-03-31.basil), so fix it in the same pass.
+- **Noted**: 2026-11-25
+
+### Find out whether the first card-decline email is being skipped
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `handleSubscriptionUpdated` and the `prior.status === 'past_due'` re-delivery check in `handleInvoicePaymentFailed`, `frontend/app/api/stripe/webhook/route.ts`
+- **Why**: `handleSubscriptionUpdated` stores the retrieved status, so a failed renewal writes `past_due`, and the failed-invoice handler treats a stored `past_due` as a re-delivery and returns before enrolling Dunning. If Stripe's `customer.subscription.updated` is handled before the first `invoice.payment_failed`, the first "update your card" email never goes out. A failed-card subscription checked 2026-11-25 had no Dunning journey until it ended. Count failed-card subscriptions with no Dunning journey at their first failure (keep the count out of this file), then pick a fix; telling a first delivery from a re-delivery likely needs a record of which invoice already enrolled.
+- **Noted**: 2026-11-27
+
+### Share one JSON content-type check across the public routes
+
+- **Type**: direct
+- **Category**: refactor
+- **Where**: the `content-type` 415 check in `POST` of `frontend/app/api/newsletter/route.ts`, `frontend/app/api/reports/team-card/route.ts`, `frontend/app/api/matchbalance-inquiry/route.ts` and `frontend/app/api/stripe/checkout-login/route.ts`
+- **Why**: All four copy the same `startsWith('application/json')` test, so a fix reaches one copy. A shared predicate in `frontend/lib/api/` could also compare the media type before `;` exactly, which would stop accepting `application/jsonp` (harmless today, since a browser must preflight that type).
+- **Noted**: 2026-11-27

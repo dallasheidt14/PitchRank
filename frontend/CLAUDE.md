@@ -156,7 +156,7 @@ frontend/
 
 - `GET /api/announcements` (intentionally public, limit clamped to 50)
 - `GET /api/promotion` (intentionally public: the current sale from `lib/promotions.server.ts` plus the server's clock; never the coupon id; cached `s-maxage=30`)
-- `POST /api/newsletter` (rate limited: 5 req/min per IP)
+- `POST /api/newsletter` (requires `Content-Type: application/json`; rate limited: 5 req/min per IP)
 - `POST /api/matchbalance-inquiry` (requires `Content-Type: application/json`; honeypot + 2s dwell floor answer a silent 201; rate limited 5 req/hour per IP after validation)
 
 ---
@@ -533,3 +533,6 @@ RESEND_API_KEY
     and is exempt.
 25. **The React Hooks lint plugin's purity rule refuses `Date.now()` during render** — read the clock in a
     `useSyncExternalStore` snapshot (as `useInCampaignPeriod` does) or in an effect.
+26. **Work a route does after responding goes through Next's `after()`** — Vercel freezes the
+    function once it responds, so a bare promise (`void x()`, `x().catch(...)`) stalls or dies and its write is
+    lost with no error. Pass the promise, or an `async` callback, to `after()`; awaiting before the response also works.
