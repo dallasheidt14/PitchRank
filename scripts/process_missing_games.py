@@ -764,10 +764,12 @@ class MissingGamesProcessor:
         """Write the run's buffered scrape attempts, mirroring drain_queue's bulk logger.
 
         This drainer is the only consumer of the queue that never recorded its work.
-        Two things read what it writes: teams.scrape_attempts counts the non-error
-        rows, and the six-month re-probe reads last_scraped_at — which stops advancing
-        precisely while a team is being filtered out of the weekly enqueue jobs, so a
-        probe that finds nothing has to still bump it or the clock never restarts.
+        Its log rows feed teams.scrape_attempts (the non-error rows) and, through
+        their success and partial rows, teams.own_scraped_at and the active-team
+        cooldown. Its last_scraped_at stamp feeds the six-month re-probe — which stops
+        advancing precisely while a team is being filtered out of the weekly enqueue
+        jobs, so a probe that finds nothing has to still bump it or the clock never
+        restarts.
 
         Both writes are best-effort. A bookkeeping failure is not worth failing an
         otherwise successful scrape over.

@@ -3,11 +3,15 @@
 Refresh the ``teams`` scrape-activity columns.
 
 Calls the ``refresh_team_scrape_activity`` RPC, which recomputes
-``last_played_at``, ``last_fixture_at``, ``game_row_count`` and
-``scrape_attempts`` from ``games`` and ``team_scrape_log`` — both resolved
-through ``team_merge_map`` — and writes back only the rows whose values moved.
-Those four columns are what the scrape-eligibility functions read, so nothing
-is filtered until this has run.
+``last_played_at``, ``last_fixture_at``, ``game_row_count``,
+``scrape_attempts``, ``own_scraped_at`` and ``sighted_at`` from ``games`` and
+``team_scrape_log`` — both resolved through ``team_merge_map`` — and writes back
+only the rows whose values moved. Those six columns are what the
+scrape-eligibility functions read. Until a team's columns are filled, the
+weekly enqueue jobs' shared predicate lets it through, but the drainers' top-up
+leaves it out: the top-up admits only teams whose ``last_played_at`` records a
+recent scored game, and orders them by ``own_scraped_at`` and ``sighted_at``.
+The workflow runs it daily.
 
 Usage:
     python scripts/refresh_team_scrape_activity.py [--dry-run] [--batch-size 2000]

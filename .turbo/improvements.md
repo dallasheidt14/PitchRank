@@ -753,6 +753,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `.github/workflows/refresh-team-scrape-activity.yml`, `.github/workflows/enqueue-discovery.yml`, `.github/workflows/enqueue-safety-net.yml`
 - **Why**: `refresh_team_scrape_activity` recomputes the four `teams` columns the scrape-eligibility functions read, and the Sunday crons are ordered around it deliberately -- refresh 12:19, discovery 14:41, safety net 16:56 -- so both selectors read fresh values. Nothing enforces that ordering as a dependency. When the refresh died at page 0 on 2026-08-30 and 2026-09-06 it wrote nothing, and both downstream jobs still ran and still succeeded, selecting on values up to a week stale. Verified from run times: the whole Sunday chain is delayed 2-4 hours by GitHub's scheduler but its *relative* order held both weeks, so the ordering assumption is sound and only the failure case is unhandled. Impact is a week of mis-targeted enqueues -- teams that became active look idle and are passed over, retired ones look live and are queued -- self-correcting the following Sunday, and bounded by the fixed `--limit` on every selector, so the volume never changes. #1097 closed the refresh's own failure mode by retrying a stalled page three times, which makes this rarer but not impossible. Options: have the refresh write a freshness marker the enqueue jobs assert on, or make them `workflow_run` consumers of it rather than independent crons. Worth deciding only if a scheduled refresh fails again now that the retry is in.
 - **Noted**: 2026-09-07
+- **Update (2026-11-30)**: The refresh now runs daily (`19 12 * * *`) and writes six columns, adding `own_scraped_at` and `sighted_at`. The drainers' top-up reads `last_played_at`, `own_scraped_at` and `sighted_at` on every run, so a failed refresh now also leaves the top-up reading stale values. The effect is small: a team the top-up can take is past its 14-day `last_scraped_at` gate, and nearly every write that moves those columns also stamps that gate (a merge or a later score fill does not), so the team has usually had two weeks of refreshes. Branch `feat/smarter-scrape-selection`.
 
 ### v53e sets four `total_*` columns that the rankings_full adapter then drops
 
@@ -994,16 +995,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `unset_default_disputed` and its callers in `decide` and the confirm builder, `scripts/assign_team_states.py`
 - **Why**: The guard drops an `AL` answer only when the team's name, club or a place word in its name disagrees. A team in `--probe-unclubbed` has no club-mates and often no place word, so AL goes through. 2026-09-14 rehearsal (ledger answers, no calls): "MAFC 2017 Royal" TX→AL auto-apply (all 4 opponents TX), and an "Arlington Soccer Association" team confirmed as AL (all 3 opponents VA). Both were withheld by hand. Needs a rule for AL with no local reading that doesn't also block real Alabama teams.
 - **Noted**: 2026-09-14
-
-### Pin the find_topup_teams and refresh RPC REVOKE and GRANT as whole statements
-
-- **ID**: IMP-229
-- **Status**: open
-- **Type**: direct
-- **Category**: testing
-- **Where**: `test_topup_is_locked_down_to_service_role` and `test_refresh_is_locked_down_to_service_role` in `tests/unit/test_scrape_activity_predicate.py`
-- **Why**: The top-up test asserts four separate substrings of the newest migration defining `find_topup_teams` (a SECURITY DEFINER RPC), so `TO service_role, anon;` still contains `TO service_role`, and nothing checks for an extra `GRANT EXECUTE ... TO authenticated` line; both stay green. Nothing is exposed today (live ACL 2026-09-15: `postgres` and `service_role` only). Assert each full-signature REVOKE and GRANT through its closing `;`, against `_executable` text, and that no other GRANT on the function appears. The refresh test pins the signature but has the same two holes, so fix both together. Surfaced by review of the top-up timeout fix.
-- **Noted**: 2026-09-15
 
 ### Base matcher review-queue and alias writes fail without the caller knowing
 
@@ -3676,3 +3667,51 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the `content-type` 415 check in `POST` of `frontend/app/api/newsletter/route.ts`, `frontend/app/api/reports/team-card/route.ts`, `frontend/app/api/matchbalance-inquiry/route.ts` and `frontend/app/api/stripe/checkout-login/route.ts`
 - **Why**: All four copy the same `startsWith('application/json')` test, so a fix reaches one copy. A shared predicate in `frontend/lib/api/` could also compare the media type before `;` exactly, which would stop accepting `application/jsonp` (harmless today, since a browser must preflight that type).
 - **Noted**: 2026-11-27
+
+### Top up a partly filled drainer batch, not only an empty one
+
+- **Type**: direct
+- **Category**: performance
+- **Where**: `process_all` and `process_topup_teams` in `scripts/process_missing_games.py`
+- **Why**: `process_all` calls `process_topup_teams` only when `get_pending_requests` returns no rows, so a run that finds 1-39 queued teams scrapes just those and leaves the rest of its 40 slots unused. On 2026-11-26/27, 4 of 48 hours averaged about 11 queued teams and 51 scrapes, against about 85 scrapes in hours with no queue. Top-ups found about 0.6 new games per scrape in the week of 2026-11-24. Fill the shortfall with `_fetch_topup_teams`, excluding the queued team ids, as `drain_queue` already does for Clear Queue.
+- **Noted**: 2026-11-30
+
+### Create teams for unmatched GotSport opponents more often than weekly
+
+- **Type**: plan
+- **Category**: feature
+- **Where**: `scripts/discover_teams_from_opponents.py`, run only by `.github/workflows/unknown-opponent-hygiene-weekly.yml` (Tuesdays)
+- **Why**: In the 2026-11-24..30 scrape review, `new_team` requests (almost all created by this stage; the admin create-team route adds a few) were the best producer: 858 scrapes, 87% found new games, 2.82 games per scrape. The daily opponent-frontier runs on 11-29 and 11-30 each saw 1,000-2,200 saved game rows whose opponent has no team (`opponent_master_null`), and those wait up to a week. Discovery looks GotSport team details up through `TeamDetailsPacer`, so measure its lookup volume and block rate before raising the cadence.
+- **Noted**: 2026-11-30
+
+### Let the drainers' top-up take a freshly sighted team without the 14-day wait
+
+- **Type**: plan
+- **Category**: performance
+- **Where**: `find_topup_teams` (the `last_scraped_at < p_cutoff` gate) in `supabase/migrations/20261201120100_scrape_selectors_read_own_scrapes_and_sightings.sql`; `_update_team_scrape_dates` in `src/etl/enhanced_pipeline.py`
+- **Why**: The importer stamps `last_scraped_at` on both teams of every game it saves, so the game that sights a team also holds it out of the top-up for 14 days. Gating on our own scrapes (`own_scraped_at`) would admit a team we last scraped ourselves more than 14 days ago the day after it is sighted; a team with no own scrape on record needs its own rule, since falling back to `last_scraped_at` keeps it waiting. The owner kept the wait on 2026-11-30 because the sighted teams' 66% hit rate and 1.49 games per scrape were measured with it. The faster version is unmeasured, overlaps the opponent-frontier job's rescrape list, and needs the top-up query re-timed.
+- **Noted**: 2026-11-30
+
+### Count only our own scrapes in the viewed-team and yesterday-game cooldowns
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scraped_within_cooldown` and `DEFAULT_COOLDOWN_HOURS` in `scripts/enqueue_viewed_teams.py`; `scraped_today` in `scripts/enqueue_yesterday_games.py`
+- **Why**: Both read `teams.last_scraped_at`, which the importer also stamps when an opponent's page is scraped, so a team can be skipped for a scrape we never made. `find_recently_active_teams` already counts only our own GotSport success/partial `team_scrape_log` rows, merge-resolved, through its `recent_own` CTE (`20261201120100`); mirror it.
+- **Noted**: 2026-11-30
+
+### Read every grant form PostgreSQL accepts in the shared function-grant replay
+
+- **Type**: direct
+- **Category**: testing
+- **Where**: `_function_grantees` in `tests/unit/test_public_column_grants_migration.py` (and `_signature` in `tests/unit/test_scrape_requests_rls_migration.py`), used by `test_the_owner_run_writers_are_closed_to_the_browser_roles` in `tests/unit/test_browser_write_grants_migration.py`
+- **Why**: It matches a function only when its name is followed by an argument list, and `_signature` compares type spellings literally (`int, bool` is not `integer, boolean`), so a later GRANT with no argument list or with alias types, a grant ON ROUTINE, or a DROP with no argument list followed by a plain CREATE leaves the guard green. A 2026-11-30 security review wrote eight such later migrations and saw each pass while local PostgreSQL 17 let a browser role execute (reported by review); the no-argument-list form already appears in existing migrations. The three scrape RPCs have their own "no later migration names them" guard; every other owner-run function relies on this helper alone.
+- **Noted**: 2026-11-30
+
+### Require a sighting to be more than a day newer than our scrape in the opponent-frontier rescrape list
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `select_targets` in `scripts/enqueue_opponent_frontier.py` (the `t > newest` count of later sightings)
+- **Why**: `drain_queue.py` logs a Clear Queue batch's scrapes before importing it, so a game between two teams scraped in one batch is saved after both log rows, up to hours later, and counts as a new sighting of the team whose page did not supply it. `find_topup_teams` requires a sighting more than a day newer than our own scrape for this reason (migration `20261201120100`); the rescrape list compares with no margin.
+- **Noted**: 2026-11-30

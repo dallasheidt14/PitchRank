@@ -2046,3 +2046,14 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-08-27
 - **Update (2026-11-23)**: `drain_queue.py` and `scrape_games.py` no longer read `last_scraped_at` as a watermark: every scrape by the drainer, Clear Queue and `scrape_games.py` starts at the earlier of Aug 1 of the season and 90 days before the date it is for (`scrape_start_date` in `src/scrapers/gotsport.py`), so advancing `last_scraped_at` no longer hides older games. Still open: the scraper (not GotSport, which paginates) keeps only a team's 30 newest matches, so a team with more since the start loses the oldest. Owner decision (2026-11-23): no default scrape reads before that start, so a team's first scrape skips last season's games even inside the 365-day ranking window; `scrape_games.py --since-date` reaches further.
 - **Refs**: branch `fix/gotsport-scrape-window`
+
+### Pin the find_topup_teams and refresh RPC REVOKE and GRANT as whole statements
+
+- **ID**: IMP-229
+- **Status**: done
+- **Type**: direct
+- **Category**: testing
+- **Where**: `test_topup_is_locked_down_to_service_role` and `test_refresh_is_locked_down_to_service_role` in `tests/unit/test_scrape_activity_predicate.py`
+- **Why**: The top-up test asserts four separate substrings of the newest migration defining `find_topup_teams` (a SECURITY DEFINER RPC), so `TO service_role, anon;` still contains `TO service_role`, and nothing checks for an extra `GRANT EXECUTE ... TO authenticated` line; both stay green. Nothing is exposed today (live ACL 2026-09-15: `postgres` and `service_role` only). Assert each full-signature REVOKE and GRANT through its closing `;`, against `_executable` text, and that no other GRANT on the function appears. The refresh test pins the signature but has the same two holes, so fix both together. Surfaced by review of the top-up timeout fix.
+- **Noted**: 2026-09-15
+- **Refs**: feat/smarter-scrape-selection — `test_no_browser_role_can_execute_a_server_only_rpc` (replays every migration through `_function_grantees`) and `test_the_newest_definition_restates_the_lockdown` cover `find_topup_teams`, `refresh_team_scrape_activity` and `find_recently_active_teams`

@@ -3,9 +3,8 @@
 Drain the scrape_requests queue using concurrent scraping.
 
 Claims pending items from the scrape_requests queue and scrapes those. When
-the queue yields fewer teams than --limit, tops the batch up by querying the
-teams table directly for the most-recently-scraped eligible teams, skipping
-anything scraped in the last 14 days.
+the queue yields fewer teams than --limit, tops the batch up from the teams
+table through find_topup_teams (see _fetch_topup_teams).
 
 Completely independent of process_missing_games.py and scrape_games.py.
 Queue claims use FOR UPDATE SKIP LOCKED, so concurrent runs of this script
@@ -261,27 +260,41 @@ def _fetch_topup_teams(
     shortfall: int,
     exclude_ids: Set[str],
 ) -> List[Dict]:
-    """Pull recently-scraped eligible teams to fill out a short queue batch.
+    """Pull eligible teams with the most to find, to fill out a short queue batch.
 
-    Ordered ``last_scraped_at`` DESC, skipping anything scraped in the last
-    14 days. How recently we scraped a team is a strong proxy for whether it
-    is still playing: measured 2026-08-11, teams last scraped 14-75 days ago
-    were 80-93% active within 90 days, while teams last scraped 75+ days ago
-    were 0-6% active. Actively-playing teams are continuously re-enqueued by
-    the daily pipeline so they always carry a recent ``last_scraped_at``; a
-    team sinks to the bottom of an ascending sort precisely because nothing
-    has had reason to touch it. Ascending order is anti-correlated with
-    activity, which is why this reads the column descending.
+    ``find_topup_teams`` skips teams marked scraped in the last 14 days, merged-away
+    rows, and teams with no scored game since this season's Aug 1 or the last
+    75 days, whichever reaches further back; the 75-day bridge keeps August from
+    running dry. It returns three tiers, in order:
+
+    0. sighted: a game naming the row's own GotSport registration was saved from
+       another page more than a day after we last scraped the team ourselves;
+    1. a scored game in the last 30 days;
+    2. everything else that played recently enough.
+
+    Within a tier, ``last_scraped_at`` DESC: a team still playing keeps being
+    re-marked, by its own scrapes and its opponents'. The tiers read ``teams.sighted_at``,
+    ``own_scraped_at`` and ``last_played_at``, which the daily
+    refresh-team-scrape-activity run maintains.
+
+    A sighted team usually waits the full 14 days: the importer stamps
+    ``last_scraped_at`` on both teams of every game it saves, so the game that
+    sights a team also puts it inside the gate.
 
     Goes through ``find_topup_teams`` rather than querying ``teams`` directly so
-    that scrape eligibility has one definition: that function carries the same
-    canonical predicate as ``find_stale_teams`` and ``find_discovery_teams``, which
-    keeps dormant and never-productive teams out of the top-up too.
+    that scrape eligibility has one definition. The recent-play floor is what keeps
+    dormant teams out; the function also carries the canonical predicate shared
+    with ``find_stale_teams`` and ``find_discovery_teams``, which the floor already
+    satisfies.
 
     ``cutoff`` is computed once, here, and passed as an absolute timestamp. A
     now()-relative gate inside the RPC would be re-evaluated per page, so a team
-    crossing the 14-day boundary mid-run would insert at the head of the descending
-    order and push rows this loop has not read yet past its own offset.
+    crossing the 14-day boundary mid-run would insert at the head of its tier and
+    push rows this loop has not read yet past its own offset. The floor and tiers
+    do read the database's date and the refreshed columns, so a walk across
+    midnight UTC or a refresh can move rows between pages: a team can be skipped
+    for this run, ``seen`` drops a repeat, and the batch is short only when the
+    candidates run out.
 
     Pages until ``shortfall`` teams survive ``_is_scrapeable_team``, or the
     source is exhausted, in which case it returns fewer. Attrition here used to
@@ -561,8 +574,8 @@ async def drain_queue(
     Drain the scrape_requests queue using concurrent scraping.
 
     Clone of scrape_games() with two changes: teams come from the
-    scrape_requests queue first, then from a direct teams-table query
-    (most-recently-scraped first) to top up the batch when the queue
+    scrape_requests queue first, then from the teams table through
+    find_topup_teams to top up the batch when the queue
     falls short of --limit; and each claimed request is read from its own
     game_date's scrape start rather than one start for every team.
     """
@@ -676,7 +689,8 @@ async def drain_queue(
             if topup:
                 console.print(
                     f"[cyan]Topping up with {len(topup):,} teams from the teams table "
-                    f"(most-recently-scraped first, skipping the last 14 days)[/cyan]"
+                    f"(sighted teams first, then teams that played in the last 30 days, "
+                    f"skipping teams marked scraped in the last 14 days)[/cyan]"
                 )
                 teams.extend(topup)
             else:

@@ -72,7 +72,8 @@ confirmed to read `team_merge_map`. The paragraph above is therefore history, no
 behaviour. `scripts/enqueue_stranded_merge_fixtures.py` remains only for fixtures stranded
 before that date. The yesterday-games job no longer calls its RPC; it resolves merges in Python
 (`resolve_merges` in `scripts/enqueue_helpers.py`), while `find_recently_active_teams` still
-does it in SQL.
+does it in SQL, for its 6-day cooldown on our own GotSport scrapes as well as for the games: a
+scrape logged under a merged-away id holds the survivor back.
 
 What a merge still leaves behind is the *played* fixture recorded twice; see
 `scripts/exclude_merge_duplicate_games.py` and Step 7 of the skill.

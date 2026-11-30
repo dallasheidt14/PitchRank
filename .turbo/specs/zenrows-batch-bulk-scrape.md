@@ -61,10 +61,10 @@ summary, not the code.
 
 - **R1.** When dispatched with a team target N (default 5,000), the system shall claim up to
   N pending GotSport `scrape_requests` rows via the `claim_queue_items` RPC, then fill any
-  shortfall from the `find_topup_teams` RPC — most-recently-scraped first, excluding teams
-  scraped within the last 14 days.
+  shortfall from the `find_topup_teams` RPC in the order it returns, with a cutoff 14 days
+  back on `last_scraped_at` (which saving a game stamps on both of its teams).
 - **R2.** The system shall apply the three scrape-eligibility rules of `_is_scrapeable_team`
-  (`scripts/drain_queue.py:96-121`) — placeholder-unknown team, excluded age group, excluded
+  (in `scripts/drain_queue.py`) — placeholder-unknown team, excluded age group, excluded
   birth year — to **claimed queue rows as well as** top-ups, after enriching claimed rows
   with `team_id_master`, `age_group`, `birth_year` and `last_scraped_at`. That function's own
   docstring records that claimed rows never pass through `find_topup_teams`, so "this is the
@@ -100,7 +100,7 @@ summary, not the code.
   `scripts/retire_stranded_scrape_requests.py` is the existing manual recovery. No lease,
   reaper, or persistent claim ledger is introduced.
 - **R8.** The system shall release rows to `pending` **one row per statement**, not in the
-  100-id batches `_release_queue_items` uses (`drain_queue.py:340-362`), which swallow the
+  100-id batches `_release_queue_items` uses (in `drain_queue.py`), which swallow the
   exception as a warning and would strand the other 99 rows on a single conflict. When a
   release raises `23505` against `idx_scrape_requests_pending_team`, the team already carries
   a newer live pending row, so the system shall retire that redundant claim to `failed` with
@@ -219,7 +219,7 @@ summary, not the code.
 - **R27.** If `import_games_enhanced.py` exits non-zero, the system shall release every
   outstanding claim to `pending` under R8, write no `team_scrape_log` rows, preserve the JSONL
   as a workflow artifact, and exit non-zero. This diverges from **both** existing scripts —
-  `drain_queue.py:835-854` warns and finalizes regardless, and `process_missing_games.py:676-679`
+  `drain_queue.py`'s auto-import failure branch warns and finalizes regardless, and `process_missing_games.py:676-679`
   marks the request `failed` — because a 5,000-team run must stay retryable, and leaving rows
   in `processing` is not retryable either, since `claim_queue_items` selects only `pending`.
 
@@ -237,7 +237,7 @@ summary, not the code.
   `success`/`partial` and advances `teams.last_scraped_at`; a task blocked or failed in transit
   logs `error` and shall not advance it.
 - **R31.** A per-task `error` with `status` 404 shall log as `error` **with**
-  `last_scraped_at` advanced — matching `drain_queue.py:483-502` and deliberately diverging
+  `last_scraped_at` advanced — matching `drain_queue.py`'s `TeamNotFoundError` handler and deliberately diverging
   from R30's general rule, because a 404 is a permanent answer and re-probing a dead id every
   run buys nothing. `team_scrape_log.status` is CHECK-constrained to
   `('success','error','partial')` (`20240101000000_initial_schema.sql:212`), so "not found" is
@@ -248,7 +248,7 @@ summary, not the code.
   team rows; applying R30/R31 to them would log an opponent lookup as a team scrape, reset its
   re-probe clock, and push it outside `find_topup_teams`' 14-day window.
 - **R33.** The system shall finalize claimed rows by the same mapping `_finalize_queue_items`
-  uses (`drain_queue.py:365-392`): a row whose log entry is `error` becomes `failed`, every
+  uses (in `drain_queue.py`): a row whose log entry is `error` becomes `failed`, every
   other row becomes `completed` with its game count.
 - **R34.** When the `blocked` bucket exceeds `block_abort_pct` (default 20) of pass-1 tasks,
   the system shall release **only the blocked subset** to `pending` and write no log rows for
@@ -258,8 +258,9 @@ summary, not the code.
   `error` entry, so a wholesale release would return the majority that were successfully
   scraped *and already imported* back to `pending` for a redundant re-scrape; and a released
   team that had already been logged `success`/`partial` would be counted again by
-  `refresh_team_scrape_activity` (`WHERE l.status <> 'error'`, `20260827100100:86-97`) into
-  the `scrape_attempts < 10` gate `find_topup_teams` reads.
+  `refresh_team_scrape_activity` (its `log_agg` excludes only `error` rows) into the
+  `scrape_attempts < 10` branch of the shared eligibility predicate, which `find_stale_teams`
+  and `find_discovery_teams` read.
 - **R35.** The system shall print `job_id` and `run_id` for every job to the workflow log and
   upload them as an artifact, so a cancelled run can be recovered inside ZenRows' 14-day
   result retention.

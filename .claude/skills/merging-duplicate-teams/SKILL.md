@@ -950,7 +950,8 @@ source and **is applied** — verified 2026-08-31 against `schema_migrations`, w
 `team_merge_map`. So a merge no longer strands anything and this step does not run. The
 yesterday-games job has since stopped calling its RPC and resolves merges in Python
 (`resolve_merges` in `scripts/enqueue_helpers.py`); `find_recently_active_teams` still does it
-in SQL.
+in SQL. Its 6-day cooldown on our own GotSport scrapes resolves `team_scrape_log` through
+`team_merge_map` too, so a scrape logged under a merged-away id holds the survivor back.
 
 `scripts/enqueue_stranded_merge_fixtures.py` survives as a repair tool for fixtures stranded
 before that date; it takes `--since`, `--merged-by` and `--include-past`. Re-confirm the

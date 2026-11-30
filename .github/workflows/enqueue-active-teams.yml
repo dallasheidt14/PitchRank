@@ -33,7 +33,7 @@ on:
         type: string
         default: ''
       cooldown_hours:
-        description: 'Skip teams scraped within this many hours (blank = 20)'
+        description: 'Skip teams scraped within this many hours (blank = 144, i.e. 6 days; counts only our own GotSport scrapes)'
         required: false
         type: string
         default: ''
