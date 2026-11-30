@@ -1314,6 +1314,11 @@ browser User-Agent, no proxy and no bot challenge. `scripts/import_heartland.py`
   the division is one cohort, and is left out in Boys U-14/15.
 - A Heartland name stating two U-ages is left out, except `U18/19`: both sit on the u19 board, so the
   name states one (owner, 2026-11-14).
+- A linked team named by one birth year and no other number (`KC Atletico 2012B`) is filed on its
+  stored team's board when that board is one younger than the year's own, the band where the year is the
+  older one (2012/13 for 2012), and the genders match (`file_on_stored_board`, owner, 2026-11-30). Its
+  team report row reads `birth year 2012, linked team's board used`. Only Heartland does this; every
+  other driver's `off_board_links` refuses a link off the board its own reading gives.
 - A division and subdivision the league does not run answers a "Select Subdivision Error" page of about
   350 bytes, which names an administrator's email: scrub it from any fixture. The Premier form lists U-9
   to U-17 by year plus the combined U-14/15 and U-18/19, subdivisions 1-13. A division can answer only the

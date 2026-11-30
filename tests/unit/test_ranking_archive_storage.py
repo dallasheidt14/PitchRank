@@ -1,16 +1,29 @@
 import gzip
+import itertools
 import json
 import random
 import shutil
+import threading
+from concurrent.futures import ALL_COMPLETED, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from storage3 import SyncStorageClient
 from storage3.exceptions import StorageApiError
 
-from src.rankings.archive_storage import INDEX, MAX_OBJECT_BYTES, download_object, publish_archive, verify_archive
+from src.rankings.archive_storage import (
+    BUCKET,
+    INDEX,
+    MAX_OBJECT_BYTES,
+    PARTS_SUFFIX,
+    _shareable_storage,
+    download_object,
+    publish_archive,
+    verify_archive,
+)
 from src.rankings.input_archive import InputArchive, utc_now
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +58,12 @@ def captured(tmp_path):
 def oversized(tmp_path, monkeypatch):
     monkeypatch.setattr("src.rankings.archive_storage.MAX_OBJECT_BYTES", PART_BYTES)
     return capture_oversized_archive(tmp_path / "oversized")
+
+
+@pytest.fixture
+def serial(monkeypatch):
+    # For tests that follow one transfer's attempts in order, which concurrent transfers would interleave with.
+    monkeypatch.setattr("src.rankings.archive_storage.UPLOAD_WORKERS", 1)
 
 
 class FakeServer:
@@ -133,6 +152,7 @@ def test_existing_remote_object_corruption_prevents_registration(captured):
     with pytest.raises(ValueError, match="differs"):
         publish_archive(server, captured, dry_run=False)
     assert not server.rows
+    assert not any(name.startswith("runs/") for name in server.objects)
 
 
 def test_equivalent_gzip_encodings_reuse_raw_content_identity(captured):
@@ -177,8 +197,76 @@ def test_storage_outage_does_not_create_a_false_complete_index(captured):
     assert not server.rows
 
 
+def test_objects_transfer_concurrently_and_the_manifest_waits_for_every_verification(captured):
+    server = FakeServer()
+    _, _, files = verify_archive(captured)
+    upload, download = server.upload, server.download
+    arrivals, together = itertools.count(), threading.Barrier(4, timeout=10)
+    verified, verified_at_manifest = set(), []
+
+    def upload_together(path, content, options):
+        if path.startswith("runs/"):
+            verified_at_manifest.append(set(verified))
+        elif next(arrivals) < together.parties:
+            together.wait()
+        upload(path, content, options)
+
+    def recording_download(path):
+        stored = download(path)
+        verified.add(path)
+        return stored
+
+    server.upload, server.download = upload_together, recording_download
+    assert publish_archive(server, captured, dry_run=False)["registered"] is True
+    assert len(verified_at_manifest) == 1 and set(files) <= verified_at_manifest[0]
+
+
+def test_a_failed_object_starts_nothing_more_from_the_queue(captured, monkeypatch):
+    monkeypatch.setattr("src.rankings.archive_storage.UPLOAD_WORKERS", 4)
+
+    def whole_window_failure_last(running, return_when):
+        finished, _ = wait(running, return_when=ALL_COMPLETED)
+        return sorted(finished, key=lambda upload: upload.exception() is not None), set()
+
+    monkeypatch.setattr("src.rankings.archive_storage.wait", whole_window_failure_last)
+    server = FakeServer()
+    _, _, files = verify_archive(captured)
+    upload, arrivals, attempted = server.upload, itertools.count(), []
+
+    def fourteenth_refused(path, content, options):
+        attempted.append(path)
+        if next(arrivals) == 13:
+            raise StorageApiError("outage", "Unavailable", "503")
+        upload(path, content, options)
+
+    server.upload = fourteenth_refused
+    with pytest.raises(StorageApiError):
+        publish_archive(server, captured, dry_run=False)
+    assert len(attempted) == 16 < len(files)
+    assert not server.rows
+
+
+def test_storage3_client_is_rebuilt_on_http1_for_threads_to_share():
+    original = SyncStorageClient("https://project.supabase.co/storage/v1/", {"Authorization": "Bearer key"})
+    rebuilt = _shareable_storage(SimpleNamespace(storage=original))
+    assert rebuilt.session is not original.session
+    assert rebuilt.session.base_url == original.session.base_url
+    assert rebuilt.session.timeout == original.session.timeout
+    assert rebuilt.session.headers["Authorization"] == "Bearer key"
+    # httpx exposes no public HTTP/2 flag; the pool's is the one that decides.
+    assert original.session._transport._pool._http2 and not rebuilt.session._transport._pool._http2
+
+
+def test_publish_transfers_through_the_storage_rebuilt_for_threads(captured, monkeypatch):
+    server = FakeServer()
+    shared = SimpleNamespace(from_=lambda bucket: pytest.fail("published over the client's shared connection"))
+    client = SimpleNamespace(storage=shared, table=server.table)
+    monkeypatch.setattr("src.rankings.archive_storage._shareable_storage", lambda given: server.storage)
+    assert publish_archive(client, captured, dry_run=False)["registered"] is True
+
+
 @pytest.mark.parametrize("error_type", [httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.ConnectError])
-def test_interrupted_verification_download_is_retried(captured, monkeypatch, error_type):
+def test_interrupted_verification_download_is_retried(captured, serial, monkeypatch, error_type):
     server = FakeServer()
     download = server.download
     delays, attempts = [], []
@@ -197,7 +285,63 @@ def test_interrupted_verification_download_is_retried(captured, monkeypatch, err
     assert sum(kind == "upload" and path == attempts[0] for kind, path in server.calls) == 1
 
 
-def test_committed_upload_with_lost_response_is_verified_without_overwriting(captured, monkeypatch):
+def storage3_downloads(server, first_reply):
+    """Real storage3 downloads that get first_reply once, then the server's stored objects."""
+    requests = itertools.count()
+
+    def respond(request):
+        if next(requests) == 0:
+            return first_reply
+        return httpx.Response(200, content=server.objects[request.url.path.split(f"/object/{BUCKET}/", 1)[1]])
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    return SyncStorageClient("https://project.supabase.co/storage/v1/", {}, http_client=client).from_(BUCKET).download
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(502, content=b""),
+        httpx.Response(504, content=b"<html>Gateway Timeout</html>"),
+        httpx.Response(502, json={"message": "An invalid response was received from the upstream server"}),
+        httpx.Response(503, json={"statusCode": "503", "error": "Unavailable", "message": "busy"}),
+        httpx.Response(429, json={"statusCode": "429", "error": "TooManyRequests", "message": "slow down"}),
+    ],
+    ids=["empty-502", "html-504", "gateway-json-502", "storage-503", "rate-limited-429"],
+)
+def test_server_error_replies_are_retried_however_storage3_reads_them(captured, monkeypatch, reply):
+    server = FakeServer()
+    delays = []
+    monkeypatch.setattr(server, "download", storage3_downloads(server, reply))
+    monkeypatch.setattr("src.rankings.archive_storage.time.sleep", delays.append)
+    result = publish_archive(server, captured, dry_run=False)
+    assert result["registered"] is True and len(server.rows) == 1
+    assert delays == [0.5]
+
+
+def test_refused_storage_request_is_not_retried(captured, monkeypatch):
+    server = FakeServer()
+    delays, blocked = [], httpx.Response(403, content=b"<html>Blocked</html>")
+    monkeypatch.setattr(server, "download", storage3_downloads(server, blocked))
+    monkeypatch.setattr("src.rankings.archive_storage.time.sleep", delays.append)
+    with pytest.raises(json.JSONDecodeError):
+        publish_archive(server, captured, dry_run=False)
+    assert delays == [] and not server.rows
+
+
+def test_corrupt_parts_list_is_an_integrity_failure_and_not_retried(oversized, monkeypatch):
+    server = FakeServer(max_object_bytes=SERVER_LIMIT)
+    publish_archive(server, oversized, dry_run=False)
+    index = next(name for name in server.objects if name.endswith(PARTS_SUFFIX))
+    server.objects[index] = b"<html>corrupt</html>"
+    delays = []
+    monkeypatch.setattr("src.rankings.archive_storage.time.sleep", delays.append)
+    with pytest.raises(json.JSONDecodeError):
+        publish_archive(server, oversized, dry_run=False)
+    assert delays == []
+
+
+def test_committed_upload_with_lost_response_is_verified_without_overwriting(captured, serial, monkeypatch):
     server = FakeServer()
     upload = server.upload
     calls, delays = [], []
@@ -256,7 +400,7 @@ def test_registration_verification_read_can_recover_independently(captured, monk
     assert reads == [result["manifest_sha256"]] * 2 and delays == [0.5]
 
 
-def test_persistent_transfer_failures_are_bounded_and_never_register(captured, monkeypatch):
+def test_persistent_transfer_failures_are_bounded_and_never_register(captured, serial, monkeypatch):
     server = FakeServer()
     attempts, delays = [], []
 
@@ -273,7 +417,7 @@ def test_persistent_transfer_failures_are_bounded_and_never_register(captured, m
     assert not server.rows and not server.objects
 
 
-def test_integrity_failure_after_transport_recovery_is_not_retried(captured, monkeypatch):
+def test_integrity_failure_after_transport_recovery_is_not_retried(captured, serial, monkeypatch):
     server = FakeServer()
     attempts, delays = [], []
 
