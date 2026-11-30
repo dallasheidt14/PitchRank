@@ -1,6 +1,6 @@
 ---
 name: stripe-billing-data
-description: Reading Stripe subscription and invoice data correctly in PitchRank - where fields actually live in the pinned API version, and the measurement traps that silently produce wrong conversion, churn and MRR numbers. Use for any work touching Stripe here - the admin subscriptions dashboard, checkout, webhook, portal, sync, or reconcile_stripe_subscriptions.py. Also use when asked why a conversion, churn, MRR or subscriber figure looks wrong, or about past-due and failed payments, coupons, discounted or sale checkouts, promotion codes, expiring open checkout sessions, or trials. Also use when checking a sale checkout on a Vercel preview or making a live Stripe change such as a coupon or webhook events.
+description: Reading Stripe subscription and invoice data correctly in PitchRank - where fields actually live in the pinned API version, and the measurement traps that silently produce wrong conversion, churn and MRR numbers. Use for any work touching Stripe here - the admin subscriptions dashboard, checkout, webhook, portal, sync, or reconcile_stripe_subscriptions.py. Also use when asked why a conversion, churn, MRR or subscriber figure looks wrong, or about past-due and failed payments, coupons, discounted or sale checkouts, promotion codes, expiring open checkout sessions, or trials. Also use when checking a sale checkout on a Vercel preview, checking production for Stripe, checkout or webhook errors, or making a live Stripe change such as a coupon or webhook events.
 ---
 
 # Stripe Billing Data in PitchRank
@@ -318,14 +318,54 @@ trial". Claude in Chrome on `dashboard.stripe.com` returns "Permission denied fo
 this domain". So Stripe's own MRR, churn and subscriber figures are the user's to read off the
 Dashboard; compute yours from `stripe_api_read` REST lists and ask for theirs only to compare.
 
-`GetSubscriptions` and `GetInvoices` responses run to hundreds of KB and will overflow a tool
-result; they are written to a file instead. Analyse that file with `jq` or a Python script rather
-than reading it, and page with `starting_after` from the last id.
+Pass an operation's path parameter as `id`, the name the connector gives it, whatever the operation id
+or Stripe's API reference calls it. `GetCustomersCustomer` called with `customer`, and
+`GetSubscriptionsSubscriptionExposedId` with `subscription_exposed_id`, both fail with "Missing
+required path parameters: id".
+
+`GetSubscriptions`, `GetInvoices` and `GetEvents` responses run to hundreds of KB and will overflow a
+tool result; they are written to a file instead. Analyse that file with `jq` or a Python script
+rather than reading it, and page by passing the file's last `data[].id` as `starting_after` until
+`has_more` is false.
 
 The fee Stripe took on a charge is on its balance transaction (`fee`, `net`). Read it with
 `GetBalanceTransactions` and `type: 'charge'`. Charges checked on 2026-11-24 matched standard US card pricing
 (2.9% + 30¢), which is what `netOfStripeFee` assumes; check there first if the Forecast's fee ever
 looks off.
+
+## Checking live checkout and webhook health
+
+When asked whether Stripe, checkout or the webhook is failing in production, read these from the
+start of the window in question:
+
+1. **Server errors:** the Vercel MCP `get_runtime_errors` for clusters, counts and routes. To trace a
+   cluster, read `get_runtime_logs` over a few minutes around its timestamp. Production builds strip
+   `console.log`, so only warn and error lines exist there: a missing line proves nothing, and a path
+   is shown to have run by the database rows it wrote.
+2. **Webhook delivery:** `GetEvents` with `created: {gte: <unix seconds>}`, paged as above, with the
+   types counted in a script. It reaches back 30 days only, so an older window comes back empty.
+   `pending_webhooks` counts the endpoints that have not yet acknowledged an event, so 0 on an event
+   of a type the endpoint subscribes to means it was delivered and answered with a 2xx; a type no
+   endpoint subscribes to reads 0 without ever being sent. Check the endpoint's `enabled_events`
+   (`GetWebhookEndpoints`) before reading delivery into it.
+3. **Checkouts:** a `checkout.session.expired` event whose `request.id` is null expired on its own at
+   its `expires_at`. A non-null one was expired by a request: in this code only the checkout route
+   does that (a signed-in buyer's earlier open sessions, around a sale), and an expiry in the Stripe
+   Dashboard reads the same. `GetCheckoutSessions` with `status: open` and the same `created` filter
+   lists sessions not yet paid or expired, abandoned tabs included; `metadata.promotion` marks a sale
+   session.
+4. **Profiles:** for every buyer an error touches, read `user_profiles` with read-only SQL and confirm
+   the plan and status ended where they should.
+
+A handler error that `isPermanentError` (`frontend/app/api/stripe/webhook/route.ts`) matches, such
+as "No user profile found for Stripe customer", logs "Permanent error, returning 200 to stop
+retries": Stripe counts the event delivered and never retries it. That is expected on the follow-up
+events of a duplicate anonymous trial the webhook cancelled, and on a new guest buyer's first
+`invoice.paid` arriving before `checkout.session.completed`. Any other match, such as an email that
+is already registered, is a write the webhook gave up on. Either way, whatever the event would have
+written is skipped, which is why step 4 reads the profile rather than trusting the log.
+
+Report in plain English, and offer the errors outside Stripe for the backlog.
 
 ## Checking a sale checkout against live Stripe without paying
 
