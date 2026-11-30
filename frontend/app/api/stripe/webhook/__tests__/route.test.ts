@@ -1173,10 +1173,15 @@ describe('Idempotency on Stripe webhook re-delivery', () => {
     process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
     setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
 
-    await fireEvent('invoice.payment_failed', { customer: 'cus_123' });
+    const res = await fireEvent('invoice.payment_failed', {
+      customer: 'cus_123',
+      parent: { subscription_details: { subscription: 'sub_123' } },
+    });
 
+    expect(res.status).toBe(200);
     expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
     expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+    expect(vi.mocked(stripe.subscriptions.retrieve)).not.toHaveBeenCalled();
   });
 
   it('pins payment_failed ordering: invoice URL → Dunning enroll → DB status', async () => {
@@ -1201,6 +1206,65 @@ describe('Idempotency on Stripe webhook re-delivery', () => {
 
     expect(fieldOrder).toBeLessThan(enrollOrder);
     expect(enrollOrder).toBeLessThan(profileOrder);
+  });
+
+  const finalRetryInvoice = {
+    customer: 'cus_123',
+    hosted_invoice_url: 'https://invoice.stripe.com/i/test_final_retry',
+    parent: { subscription_details: { subscription: 'sub_123' } },
+  };
+
+  // 'canceled': the deletion was handled first. 'trialing': this event was, so only Stripe knows it ended.
+  it.each(['canceled', 'trialing'])(
+    'leaves an ended subscriber alone on the final failed retry (stored status %s)',
+    async (storedStatus) => {
+      process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
+      setPriorState({ subscription_status: storedStatus, cancel_at_period_end: false });
+      vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+        id: 'sub_123',
+        status: 'canceled',
+      } as unknown as Stripe.Response<Stripe.Subscription>);
+
+      const res = await fireEvent('invoice.payment_failed', finalRetryInvoice);
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(stripe.subscriptions.retrieve)).toHaveBeenCalledWith('sub_123');
+      expect(vi.mocked(setSubscriberCustomField)).not.toHaveBeenCalled();
+      expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+      expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
+      expect(vi.mocked(updateUserProfile)).not.toHaveBeenCalled();
+    }
+  );
+
+  it('asks Stripe to retry, changing nothing, when the subscription lookup fails', async () => {
+    process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
+    setPriorState({ subscription_status: 'trialing', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockRejectedValueOnce(new Error('connection reset'));
+
+    const res = await fireEvent('invoice.payment_failed', finalRetryInvoice);
+
+    expect(res.status).toBe(500);
+    expect(vi.mocked(setSubscriberCustomField)).not.toHaveBeenCalled();
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+    expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
+    expect(vi.mocked(updateUserProfile)).not.toHaveBeenCalled();
+  });
+
+  it('still routes past_due when the failed invoice belongs to a live subscription', async () => {
+    process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
+    setPriorState({ subscription_status: 'trialing', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'past_due',
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('invoice.payment_failed', finalRetryInvoice);
+
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'past_due');
+    expect(vi.mocked(enrollInAutomation)).toHaveBeenCalledWith('test@example.com', 'aut_test_dunning');
+    expect(vi.mocked(updateUserProfile)).toHaveBeenCalledWith(expect.anything(), 'cus_123', {
+      subscription_status: 'past_due',
+    });
   });
 });
 

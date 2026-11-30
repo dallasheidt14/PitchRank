@@ -109,6 +109,25 @@ There is no fixed retry ceiling to compare against: the count is an account-leve
 setting. Read the scheduled/not-scheduled state off the invoice, and treat a count of unscheduled
 invoices as a floor on the work outstanding rather than the whole of it.
 
+## A failed card's last retry sends two events at once
+
+When the final retry fails and the account's failed-payment setting cancels the subscription, Stripe
+ends it and then sends `invoice.payment_failed` and `customer.subscription.deleted` together (one second
+apart on an ended subscription read on 2026-11-24); the webhook handles them in either order. (The other
+settings, marking it `unpaid` or leaving it `past_due`, send `customer.subscription.updated` instead. On
+2026-11-25 this account held failed-payment cancellations and no `unpaid` subscriptions, so it cancels.)
+The stored `user_profiles.subscription_status` does not reliably show that the subscription has ended:
+handled first, it still holds the old status, as for a failure Stripe will retry; handled second, it
+says `canceled`. Decide from the live subscription (`stripe.subscriptions.retrieve` on the invoice's
+subscription id), as `handleInvoicePaymentFailed` does when it skips a `canceled` one; deciding from
+stored state moves an ended subscriber back to the `past_due` lifecycle and into Beehiiv's Dunning
+(update-your-card) automation.
+
+The handler's re-delivery check (`prior.status === 'past_due'`) still reads stored state, and has a gap
+the other way: when `customer.subscription.updated` is handled before the first `invoice.payment_failed`,
+it has already stored `past_due`, so the first Dunning email is skipped as a re-delivery.
+`.turbo/improvements.md` tracks it.
+
 ## Measuring trial conversion
 
 Three definitions are all reachable from the same data and only one is right:

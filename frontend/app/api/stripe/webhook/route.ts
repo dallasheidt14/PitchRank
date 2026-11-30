@@ -78,6 +78,19 @@ async function getCustomerEmail(customerId: string): Promise<string | null> {
 }
 
 /**
+ * The subscription an invoice bills, or null for a one-time payment. Reads
+ * invoice.parent.subscription_details.subscription, falling back to the top-level
+ * invoice.subscription that events rendered before API version 2025-03-31.basil carry.
+ */
+function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
+  const parentSub = invoice.parent?.subscription_details?.subscription;
+  if (typeof parentSub === 'string') return parentSub;
+  if (parentSub) return parentSub.id;
+  const legacySub = (invoice as unknown as Record<string, unknown>).subscription;
+  return typeof legacySub === 'string' ? legacySub : null;
+}
+
+/**
  * Map each lifecycle state to the Vercel env var holding the Beehiiv
  * automation ID that should auto-enroll the subscriber on transition.
  * Missing env var = no enrollment (the automation hasn't been built yet);
@@ -925,17 +938,7 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription) {
  */
 async function handleInvoicePaid(invoice: Stripe.Invoice) {
   const customerId = invoice.customer as string;
-  // Get subscription ID - handle both new (dahlia+) and old (clover) API versions
-  // New: invoice.parent.subscription_details.subscription
-  // Old: invoice.subscription (top-level, removed in dahlia)
-  const parentSub = invoice.parent?.subscription_details?.subscription;
-  const legacySub = (invoice as unknown as Record<string, unknown>).subscription;
-  const subscriptionId =
-    (typeof parentSub === 'string'
-      ? parentSub
-      : typeof parentSub === 'object' && parentSub !== null
-        ? (parentSub as { id: string }).id
-        : null) ?? (typeof legacySub === 'string' ? legacySub : null);
+  const subscriptionId = getInvoiceSubscriptionId(invoice);
 
   if (!subscriptionId) {
     // One-time payment, not a subscription
@@ -977,6 +980,19 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice) {
   if (prior.status === 'past_due') {
     console.log(`[webhook] Skipping Dunning enrollment — already past_due (webhook re-delivery)`);
     return;
+  }
+
+  // When a failed payment ends the subscription, Stripe sends this event alongside
+  // customer.subscription.deleted, in either order, so the stored status may still hold the old
+  // value or already say canceled. Read the live status so an ended subscriber is not moved to
+  // past_due and into Dunning.
+  const subscriptionId = getInvoiceSubscriptionId(invoice);
+  if (subscriptionId) {
+    const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+    if (subscription.status === 'canceled') {
+      console.log(`[webhook] Skipping Dunning enrollment — subscription ${subscriptionId} already ended`);
+      return;
+    }
   }
 
   // Order matters:
