@@ -3676,3 +3676,11 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the `content-type` 415 check in `POST` of `frontend/app/api/newsletter/route.ts`, `frontend/app/api/reports/team-card/route.ts`, `frontend/app/api/matchbalance-inquiry/route.ts` and `frontend/app/api/stripe/checkout-login/route.ts`
 - **Why**: All four copy the same `startsWith('application/json')` test, so a fix reaches one copy. A shared predicate in `frontend/lib/api/` could also compare the media type before `;` exactly, which would stop accepting `application/jsonp` (harmless today, since a browser must preflight that type).
 - **Noted**: 2026-11-27
+
+### Decide how long to keep ranking input archives in Storage
+
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `publish_archive` in `src/rankings/archive_storage.py`, run by the "Preserve verified prediction inputs privately" step of `.github/workflows/calculate-rankings.yml`; Storage bucket `prediction-input-archives`
+- **Why**: Nothing removes old archives, and a weekly ranking run adds a lot of new objects. Objects are content-addressed, but most games, teams and explainability pages change every week. Measured in `storage.objects`: the 2026-11-24 run created about 19,700 new objects (about 935 MB) before the job's time limit stopped it. Measure one complete run once the parallel upload finishes one, then choose a retention rule or archive fewer tables.
+- **Noted**: 2026-11-30

@@ -1,6 +1,6 @@
 ---
 name: supabase-pitchrank
-description: Safe Supabase patterns for PitchRank - table schemas, query limits, timeouts, grants, and what NOT to do. Use when writing or reviewing a Supabase query, RPC, migration or a test double for supabase-py, tracing where a team_alias_map row came from, reading quarantine_games, bulk-updating games (including is_excluded), diagnosing a statement timeout, or answering a Supabase security-advisor email such as "table publicly accessible".
+description: Safe Supabase patterns for PitchRank - table schemas, query limits, timeouts, grants, and what NOT to do. Use when writing or reviewing a Supabase query, RPC, migration or a test double for supabase-py, tracing where a team_alias_map row came from, reading quarantine_games, bulk-updating games (including is_excluded), diagnosing a statement timeout, answering a Supabase security-advisor email such as "table publicly accessible", or uploading to or downloading from Supabase Storage (storage3) in Python, including threaded transfers and deciding which storage errors to retry.
 ---
 
 # Supabase Safety Skill for PitchRank
@@ -638,6 +638,30 @@ row instead. Un-hiding means setting `is_excluded = false` on the ids in the run
 `scripts/exclude_merge_duplicate_games.py --revert` replays its own log, and the other exclude
 scripts print that manual step. Before hiding unscored rows in bulk, keep that log and plan a
 later re-check of its ids for rows that have gained a score.
+
+## Storage from Python (storage3)
+
+`client.storage` sends every request through one `httpx.Client(http2=True)`, and httpcore's sync
+HTTP/2 connection is not safe to share between threads: concurrent transfers raise `KeyError`,
+`AssertionError` and `LocalProtocolError` and drop upload bytes. Give threaded transfers an HTTP/1.1
+client instead, rebuilt from `client.storage.session` as `_shareable_storage`
+(`src/rankings/archive_storage.py`) does. `ClientOptions(httpx_client=...)` cannot supply it:
+postgrest and storage3 each set `base_url` on the client they are given, so one shared client sends
+the other's requests to the wrong service.
+
+storage3 parses every error reply as JSON, so a gateway's reply surfaces as whatever that parse
+raised: `JSONDecodeError` for an empty or HTML body, `KeyError` for a JSON object without
+storage's fields, `TypeError` for `null` or other JSON that is not an object, `UnicodeDecodeError`
+for a body that is not valid UTF-8. The `httpx.HTTPStatusError` carrying the status sits in the
+exception's `__context__` chain, two links down for `JSONDecodeError` (behind a `StopIteration`),
+so walk the chain. Retry a transport error or a reply whose status is 5xx or 429, as `_transient`
+in the same module does, and only for a read or an immutable write; never decide from the parse
+exception's type.
+
+Neither `httpx.MockTransport`, which replaces httpcore, nor a plain-`http://` local server, where
+httpx speaks HTTP/1.1 even with `http2=True`, exercises the HTTP/2 path. Assert the protocol
+instead, as `test_storage3_client_is_rebuilt_on_http1_for_threads_to_share`
+(`tests/unit/test_ranking_archive_storage.py`) does.
 
 ## NEVER DO
 
