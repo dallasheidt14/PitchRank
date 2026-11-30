@@ -114,6 +114,11 @@ gh run rerun --repo dallasheidt14/PitchRank --job <job-id>
 ```
 An aggregate job reruns in seconds, reusing the results of the jobs it needs (rerunning an upstream job reruns its whole suite). The merge state then turns `CLEAN`, and `scripts/pr_wait.py` can merge.
 
+### 9. Ranking Run Red With the "Calculate Rankings" Step Green
+**Error:** `calculate-rankings.yml` ends `failure` or `cancelled`, but its steps (`gh api repos/dallasheidt14/PitchRank/actions/runs/<run-id>/jobs --jq '.jobs[].steps[] | "\(.name) \(.conclusion)"'`) show "Calculate Rankings" `success` and "Preserve verified prediction inputs privately" `failure` or `cancelled`.
+**Cause:** The rankings are saved; only the private input archive (`scripts/publish_ranking_input_archive.py` → `publish_archive` in `src/rankings/archive_storage.py`) did not publish. A `cancelled` step there is usually the job's 6-hour cap.
+**Fix:** For a `failure`, read the step's traceback; a `cancelled` step's log just stops. For either, measure what reached Storage: `storage.objects` counts per hour for `bucket_id = 'prediction-input-archives'` show the upload's pace. A completed ranking archive registers a `prediction_input_archives` row whose `capture_started_at` falls near the start of the run's "Calculate Rankings" step and whose `object_count` is in the thousands; the daily forecast captures also register rows there, of a few hundred objects each, so match on both. Connection errors and Storage replies with status 5xx or 429 are retried, up to four attempts; any other error, or an integrity mismatch, stops the step at once. The manifest and index row are written only after every object is verified, so a stopped run leaves no partial index row to clean up.
+
 ## PitchRank Workflows
 
 Schedules live in CLAUDE.md's workflow table; check the yml when it matters. Durations
