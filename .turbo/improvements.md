@@ -3684,3 +3684,19 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `publish_archive` in `src/rankings/archive_storage.py`, run by the "Preserve verified prediction inputs privately" step of `.github/workflows/calculate-rankings.yml`; Storage bucket `prediction-input-archives`
 - **Why**: Nothing removes old archives, and a weekly ranking run adds a lot of new objects. Objects are content-addressed, but most games, teams and explainability pages change every week. Measured in `storage.objects`: the 2026-11-24 run created about 19,700 new objects (about 935 MB) before the job's time limit stopped it. Measure one complete run once the parallel upload finishes one, then choose a retention rule or archive fewer tables.
 - **Noted**: 2026-11-30
+
+### Read bands written with any dash or a space in age_from_name
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `age_from_name` and its `_BAND` / `_BARE_YEAR` patterns in `scripts/import_athletes2events_event.py`
+- **Why**: `_BAND` takes a band only when its years are joined by an ASCII `-` or `/`, so `2013–12B` (en dash), `2013 12B` and `2013B/12B` come back as the single birth year 2013, in every importer that reads names through it (checked 2026-11-30 by calling it). `src/utils/team_utils.extract_band_birth_year` already folds every dash through `src/tournaments/cohort_labels.ascii_dashes`. No live Heartland name had either form on 2026-11-30, and Heartland's `file_on_stored_board` refuses a re-file when a name carries a second number, so this is a guard for later imports.
+- **Noted**: 2026-11-30
+
+### Decide whether the other importers should accept a link on the other board a birth year fits
+
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `off_board_links` in `scripts/import_tourneycentral_event.py` (imported by `import_htgsports_event.py`), `import_athletes2events_event.py`, `import_demosphere.py`, `import_yssl.py` and `import_soccereventsgroup_event.py`; model: `file_on_stored_board` in `scripts/import_heartland.py`
+- **Why**: A single birth year fits two boards, and an operator band recheck can move a linked team to the other one; a driver whose own reading of the name gives the first board then refuses the link in `off_board_links` and the scheduled run goes red, which is what happened to Heartland on 2026-11-23. The owner approved accepting such a link for Heartland only (2026-11-30). Extending it is the owner's call. The repeated `("already_linked", "linked_existing", "relinked")` tuple would then belong in the shared helper module IMP-389 proposes.
+- **Noted**: 2026-11-30
