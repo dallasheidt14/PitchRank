@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+import httpx
 from dotenv import load_dotenv
 
 env_local = Path(".env.local")
@@ -26,18 +27,18 @@ else:
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from supabase import Client, create_client  # noqa: E402
+from supabase import Client, ClientOptions, create_client  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 
-def _supabase_client() -> Client:
+def _supabase_client(*, options: Optional[ClientOptions] = None) -> Client:
     supabase_url = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
     supabase_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_SERVICE_KEY")
     if not supabase_url or not supabase_key:
         raise RuntimeError("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY/SUPABASE_SERVICE_KEY")
-    return create_client(supabase_url, supabase_key)
+    return create_client(supabase_url, supabase_key, options=options)
 
 
 def _normalize_text(value: Any) -> str:
@@ -384,12 +385,17 @@ def main() -> None:
     mode.add_argument("--dry-run", action="store_true", help="Preview only (default)")
     args = parser.parse_args()
 
-    summary = settle_rows(
-        supabase=_supabase_client(),
-        status=args.status,
-        limit=args.limit,
-        dry_run=not args.execute,
-    )
+    # Long settlements can outlive the gateway's HTTP/2 connection (GOAWAY).
+    # This serial job can use HTTP/1.1 keep-alive without replaying a PATCH.
+    options = ClientOptions()
+    with httpx.Client(http2=False, timeout=options.postgrest_client_timeout) as http:
+        options.httpx_client = http
+        summary = settle_rows(
+            supabase=_supabase_client(options=options),
+            status=args.status,
+            limit=args.limit,
+            dry_run=not args.execute,
+        )
     if args.execute and args.summary_path:
         summary_path = Path(args.summary_path)
         summary_path.parent.mkdir(parents=True, exist_ok=True)
