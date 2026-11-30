@@ -113,6 +113,11 @@ PitchRank is a **youth soccer ranking platform** that scrapes game data from mul
   and assert on a sample of each. Where the same construct already has a detector —
   `review-workflows/scripts/audit_workflows.py` carries several — read that one first
   rather than deriving a second.
+- **A test that dates its fixtures from a fixed day must hand that day to every clock the code reads.**
+  `compute_rankings` counts its 365-day window back from the real clock unless given `today=`, so
+  fixtures dated off a constant age out and the test turns red months later with no code change: the
+  merge gate went red that way on 2026-11-26. Pass the fixture's own date, and keep it over a year in
+  the past so a call that forgets the pin sees no data and fails the day it is written.
 - **A scheduled job reporting success is not evidence the step did its work.** When a
   step catches its own failure and falls back, the run's status describes the fallback,
   not the outcome. `backfill_total_game_stats` was "fixed" twice in March 2026 and never
