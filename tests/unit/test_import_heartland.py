@@ -613,6 +613,11 @@ class TestRunMain:
         def today(cls):
             return cls(2026, 11, 14)
 
+    class AfterTheRollover(date):
+        @classmethod
+        def today(cls):
+            return cls(2027, 8, 3)
+
     @pytest.fixture
     def run_main(self, monkeypatch, tmp_path):
         state = SimpleNamespace(
@@ -849,6 +854,95 @@ class TestRunMain:
         assert report["2026fall-7210"]["outcome"] == "error"
         # The other games still import; the run is red for the one link.
         assert len(run_main.imports) == (1 if argv else 0)
+
+    @staticmethod
+    def _link_7495(run_main, name, stored_age, gender="Male", result=None):
+        run_main.edits = {"results_boys_u14-15_9.html": lambda page: page.replace("7495 LFC Wildcats", f"7495 {name}")}
+        run_main.results = {"2026fall-7495": result or {"matched": True, "team_id": "stored", "method": "direct_id"}}
+        run_main.linked_teams = {"stored": {"team_name": "Stored", "age_group": stored_age, "gender": gender}}
+
+    @staticmethod
+    def _report_7495(run_main):
+        return {r["heartland_team_id"]: r for r in run_main.rows("teams")}["2026fall-7495"]
+
+    @pytest.mark.parametrize("argv", [(), ("--execute",)])
+    @pytest.mark.parametrize(
+        ("name", "stored_age", "age_source", "age_year", "cross_age"),
+        [
+            # 2012 is U15 as a band's younger year, and U14 as the older year of 2012/13.
+            ("LFC Wildcats 2012B", "u15", "birth year 2012", "2012", True),
+            ("LFC Wildcats 2012B", "u14", "birth year 2012, linked team's board used", "2013", False),
+            # A dash between words is no band.
+            ("LFC – Wildcats 2012B", "u14", "birth year 2012, linked team's board used", "2013", False),
+            # U18 folds into U19, so 2008 is on u19 either way and nothing moves.
+            ("LFC Wildcats 2008B", "u19", "birth year 2008", "2008", True),
+        ],
+    )
+    def test_a_link_on_either_board_one_birth_year_fits_is_filed_there(
+        self, run_main, argv, name, stored_age, age_source, age_year, cross_age
+    ):
+        self._link_7495(run_main, name, stored_age)
+        assert run_main.run(*argv) == 0
+        report = self._report_7495(run_main)
+        assert (report["outcome"], report["age_group"], report["age_source"]) == (
+            "already_linked",
+            stored_age,
+            age_source,
+        )
+        # Game 2630: 7495 at home against 7499, Sporting City U14B.
+        home = [r for r in run_main.rows("games") if r["schedule_id"] == "heartland-2026fall-2630"]
+        assert len(home) == 2
+        assert {(r["age_group"], r["age_year"]) for r in home} == {(stored_age, age_year)}
+        listed = {(r["home_team_id"], r["away_team_id"]) for r in run_main.rows("cross_age")}
+        assert (("2026fall-7495", "2026fall-7499") in listed) == cross_age
+
+    @pytest.mark.parametrize(
+        ("name", "stored_age", "gender", "name_board"),
+        [
+            ("LFC Wildcats 2012B", "u13", "Male", "u15"),
+            ("LFC Wildcats 2012B", "u16", "Male", "u15"),
+            ("LFC Wildcats 2012B", "u14", "Female", "u15"),
+            # A two-year band and a U-age each name one board, so a link on the board below stays an error.
+            ("LFC Wildcats 12/13B", "u13", "Male", "u14"),
+            ("LFC Wildcats U14B", "u13", "Male", "u14"),
+            # A second number may be a band the reader takes for its first year alone.
+            ("LFC Wildcats 2013–12B", "u13", "Male", "u14"),
+            ("LFC Wildcats 2012–13B", "u14", "Male", "u15"),
+            ("LFC Wildcats 2013 12B", "u13", "Male", "u14"),
+        ],
+    )
+    def test_a_link_on_a_board_the_name_does_not_fit_is_still_an_error(
+        self, run_main, name, stored_age, gender, name_board
+    ):
+        self._link_7495(run_main, name, stored_age, gender)
+        assert run_main.run("--execute") == 1
+        report = self._report_7495(run_main)
+        assert (report["outcome"], report["age_group"]) == ("error", name_board)
+        assert all("2026fall-7495" not in (r["team_id"], r["opponent_id"]) for r in run_main.rows("games"))
+
+    def test_a_relinked_birth_year_team_is_filed_on_its_stored_board(self, run_main):
+        # A dry run: once a writer exists, the alias double answers each id with a team of its own.
+        self._link_7495(run_main, "LFC Wildcats 2012B", "u14", result={"relinked": True, "team_id": "stored"})
+        assert run_main.run() == 0
+        report = self._report_7495(run_main)
+        assert (report["outcome"], report["age_group"]) == ("relinked", "u14")
+
+    @pytest.mark.parametrize(("stored_age", "outcome"), [("u15", "already_linked"), ("u14", "error")])
+    def test_a_birth_years_boards_are_this_seasons_not_the_pages(self, run_main, monkeypatch, stored_age, outcome):
+        # From Aug 1 2027, 2012 is U16, or U15 as the older year of 2012/13; the fall 2026 pages are a season behind.
+        monkeypatch.setattr(hl, "date", self.AfterTheRollover)
+        self._link_7495(run_main, "LFC Wildcats 2012B", stored_age)
+        run_main.run("--execute")
+        assert self._report_7495(run_main)["outcome"] == outcome
+
+    def test_a_birth_year_team_held_as_a_conflict_keeps_its_own_board(self, run_main):
+        run_main.edits = {"results_boys_u14-15_9.html": lambda page: page.replace("7495 LFC Wildcats", "7495 LFC 2012")}
+        fuzzy = {"matched": True, "team_id": "same", "method": "fuzzy_auto", "confidence": 0.95}
+        run_main.results = {"2026fall-7495": fuzzy, "2026fall-7499": fuzzy}
+        run_main.linked_teams = {"same": {"team_name": "Stored", "age_group": "u14", "gender": "Male"}}
+        run_main.run("--execute")
+        report = self._report_7495(run_main)
+        assert (report["outcome"], report["age_group"]) == ("conflict", "u15")
 
     def test_a_review_row_that_was_not_saved_is_an_error_and_fails_the_run(self, run_main):
         run_main.results = {"2026fall-7210": {"matched": False, "review": True, "confidence": 0.85}}
