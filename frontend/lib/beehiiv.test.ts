@@ -11,12 +11,14 @@ function beehiivApi({
   lookupStatus,
   lookupBody,
   createStatus = 201,
+  updateStatus = 200,
 }: {
   existingId: string | null;
   lifecycle?: string;
   lookupStatus?: number;
   lookupBody?: unknown;
   createStatus?: number;
+  updateStatus?: number;
 }) {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
@@ -37,7 +39,7 @@ function beehiivApi({
       return { ok: createStatus < 300, status: createStatus, text: async () => 'refused', json: async () => ({}) };
     }
     if (method === 'PUT' && existingId && url.endsWith(`/publications/pub_test/subscriptions/${existingId}`)) {
-      return { ok: true, status: 200, text: async () => '', json: async () => ({}) };
+      return { ok: updateStatus < 300, status: updateStatus, text: async () => 'refused', json: async () => ({}) };
     }
     throw new Error(`unexpected Beehiiv request: ${method} ${url}`);
   });
@@ -200,5 +202,76 @@ describe('setLifecycle', () => {
     await expect(setLifecycle('parent@example.com', 'paid_canceled')).resolves.toBe(false);
 
     expect(sentRequests().map((r) => r.method)).toEqual(['GET']);
+  });
+
+  describe('unless the subscriber already has a listed lifecycle', () => {
+    const paying = new Set(['paid', 'canceling']);
+
+    it.each(['trialing', 'past_due', 'free_drip', 'lead', 'trial_canceled', 'paid_canceled'])(
+      'moves a %s subscriber, reading the lifecycle in the same lookup',
+      async (lifecycle) => {
+        beehiivApi({ existingId: 'sub_existing', lifecycle });
+
+        await expect(setLifecycle('member@example.com', 'paid', paying)).resolves.toBe(true);
+
+        const [lookup, update] = sentRequests();
+        expect(sentRequests()).toHaveLength(2);
+        expect(lookup.url).toBe(
+          'https://api.beehiiv.com/v2/publications/pub_test/subscriptions/by_email/member%40example.com?expand[]=custom_fields'
+        );
+        expect(update.url).toBe('https://api.beehiiv.com/v2/publications/pub_test/subscriptions/sub_existing');
+        expect(update.body).toEqual({ custom_fields: [{ name: 'lifecycle', value: 'paid' }] });
+      }
+    );
+
+    it('moves a subscriber who has no lifecycle yet', async () => {
+      beehiivApi({ existingId: 'sub_existing' });
+
+      await expect(setLifecycle('member@example.com', 'paid', paying)).resolves.toBe(true);
+
+      expect(sentRequests().map((r) => r.method)).toEqual(['GET', 'PUT']);
+    });
+
+    it.each(['paid', 'canceling'])('leaves a %s subscriber as is', async (lifecycle) => {
+      beehiivApi({ existingId: 'sub_existing', lifecycle });
+
+      await expect(setLifecycle('member@example.com', 'paid', paying)).resolves.toBe(false);
+
+      expect(sentRequests().map((r) => r.method)).toEqual(['GET']);
+    });
+
+    it('overwrites canceling when only paid is listed', async () => {
+      beehiivApi({ existingId: 'sub_existing', lifecycle: 'canceling' });
+
+      await expect(setLifecycle('member@example.com', 'paid', new Set(['paid']))).resolves.toBe(true);
+
+      const [, update] = sentRequests();
+      expect(update.body).toEqual({ custom_fields: [{ name: 'lifecycle', value: 'paid' }] });
+    });
+
+    it('reports a write Beehiiv refused as not written', async () => {
+      beehiivApi({ existingId: 'sub_existing', lifecycle: 'trialing', updateStatus: 500 });
+
+      await expect(setLifecycle('member@example.com', 'paid', paying)).resolves.toBe(false);
+
+      expect(sentRequests().map((r) => r.method)).toEqual(['GET', 'PUT']);
+    });
+
+    it('writes nothing when the lookup answers with an error', async () => {
+      beehiivApi({ existingId: null, lookupStatus: 500 });
+
+      await expect(setLifecycle('member@example.com', 'paid', paying)).resolves.toBe(false);
+
+      expect(sentRequests().map((r) => r.method)).toEqual(['GET']);
+    });
+
+    it('writes nothing when the lookup cannot reach Beehiiv', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+      await expect(setLifecycle('member@example.com', 'paid', paying)).resolves.toBe(false);
+
+      expect(sentRequests().map((r) => r.method)).toEqual(['GET']);
+    });
   });
 });

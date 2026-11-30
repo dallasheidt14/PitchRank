@@ -84,11 +84,13 @@ subscriptions created on API version `2025-09-30.clover` or later (the client pi
 Treat a subscription that still grants premium (`active`, `trialing`, `past_due`) as canceling
 when either is set, through `isCancellationScheduled` (`frontend/lib/stripe/server.ts`) rather than
 reading either field yourself. The stored `user_profiles.cancel_at_period_end` column holds that
-helper's result, so it will not match Stripe's raw `cancel_at_period_end`. Write it only from the
-webhook handlers that also route the Beehiiv lifecycle (subscription updated and deleted, checkout
-fulfillment). They detect a canceling or reactivation transition by comparing against the stored
-flag, so a write from anywhere else, such as the sync route, `invoice.paid` or the reconcile job,
-swallows that email.
+helper's result, so it will not match Stripe's raw `cancel_at_period_end`. The subscription update
+handler detects a canceling or reactivation transition by comparing against that stored flag, so
+write it only there and in the handlers that route the matching lifecycle in the same step
+(subscription deleted, checkout fulfillment). A write from anywhere else, such as the sync route,
+`invoice.paid` or the reconcile job, swallows that email. `invoice.paid` is no exception: it routes
+`canceling` only for a subscriber Beehiiv does not already read as `paid`, so a paying subscriber's
+Cancellation Save still depends on the update handler finding the old flag.
 
 **Who cancelled** a scheduled cancellation is readable off `cancellation_details`. A `feedback`
 reason (sometimes with a `comment`) comes from the Customer Portal's cancellation survey, so the
@@ -127,6 +129,17 @@ The handler's re-delivery check (`prior.status === 'past_due'`) still reads stor
 the other way: when `customer.subscription.updated` is handled before the first `invoice.payment_failed`,
 it has already stored `past_due`, so the first Dunning email is skipped as a re-delivery.
 `.turbo/improvements.md` tracks it.
+
+## A trial converts an hour before it is charged
+
+When a trial ends, Stripe sends `customer.subscription.updated` (trialing → active) at once and
+`invoice.paid` about an hour later, when it charges the card (every conversion read on 2026-11-30 showed
+that gap). So by `invoice.paid` the stored `subscription_status` already reads `active`, and a rule
+that waits for a stored `trialing` to see `active` never fires. `handleInvoicePaid` decides from the
+subscriber's Beehiiv lifecycle instead (`setLifecycle` with `unlessAlready`): a real charge on an active
+subscription moves anyone not already `paid` or `canceling` to `canceling` when a cancellation is
+scheduled, otherwise to `paid`. Do not move the `paid` routing to the subscription update: the card
+has not been charged yet, and a decline an hour later makes it `past_due`.
 
 ## Measuring trial conversion
 
