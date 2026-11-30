@@ -107,12 +107,18 @@ from src.etl.v53e import V53EConfig, compute_rankings
 from tests.conftest import make_game_pair
 
 
+# The league's games are dated before this day, so rank as of it: compute_rankings otherwise counts
+# its 365-day window back from the real clock. Keeping it over a year in the past makes a call that
+# leaves out today= see no games and fail at once, rather than once the games age out.
+LEAGUE_DATE = pd.Timestamp("2020-03-01")
+
+
 def _build_tier_test_league():
     """Two isolated mini-leagues with identical scores.
     League A (ECNL -- Tier 1): teams A1-A4
     League B (ECNL_RL -- Tier 2): teams B1-B4
     """
-    today = pd.Timestamp("2026-03-01")
+    today = LEAGUE_DATE
     rows = []
     gid = 0
     for prefix, teams in [("A", ["A1", "A2", "A3", "A4"]),
@@ -142,7 +148,7 @@ class TestV53ETierMultiplier:
         for t in ["B1", "B2", "B3", "B4"]:
             tier_league_map[t] = "ECNL_RL"
 
-        result = compute_rankings(games, cfg=cfg, tier_league_map=tier_league_map)
+        result = compute_rankings(games, cfg=cfg, tier_league_map=tier_league_map, today=LEAGUE_DATE)
         teams = result["teams"]
         a1 = teams[teams["team_id"] == "A1"].iloc[0]
         b1 = teams[teams["team_id"] == "B1"].iloc[0]
@@ -154,8 +160,8 @@ class TestV53ETierMultiplier:
         """Without tier_league_map (None), SOS should be unaffected."""
         cfg = V53EConfig()
         games = _build_tier_test_league()
-        result_a = compute_rankings(games, cfg=cfg)
-        result_b = compute_rankings(games, cfg=cfg, tier_league_map=None)
+        result_a = compute_rankings(games, cfg=cfg, today=LEAGUE_DATE)
+        result_b = compute_rankings(games, cfg=cfg, tier_league_map=None, today=LEAGUE_DATE)
         teams_a = result_a["teams"].set_index("team_id")
         teams_b = result_b["teams"].set_index("team_id")
         for tid in ["A1", "B1"]:
