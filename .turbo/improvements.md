@@ -1154,6 +1154,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `frontend/app/api/stripe/webhook/route.ts` (`handleCheckoutCompleted` enrollment dedupe, `handleInvoicePaid` paid routing, `handleSubscriptionUpdated` reactivation branch)
 - **Why**: The stored `cancel_at_period_end` flag is how the webhook detects a canceling or reactivation transition, and two orderings still misroute. A checkout event retried after fulfillment that finds a newly scheduled cancellation stores the flag and sets lifecycle `canceling`, but enrollment is skipped because `priorStatus` equals the status, so Cancellation Save never starts and the later update sees no change. And `handleInvoicePaid` routes a trialing or past_due subscriber to `paid` without clearing a stored flag, so if it lands before the update that removed the cancellation, the update routes `paid` again and starts a second Paid Drip journey. Both need delayed, out-of-order delivery; the owner chose to ship without them (PR #1162 review).
 - **Noted**: 2026-09-16
+- **Update (2026-11-30)**: `handleInvoicePaid` now routes any subscriber Beehiiv does not read as `paid` or `canceling`, so the second ordering can still re-route `paid`; Paid Drip allows one enrollment per subscriber, so the repeat does not start a second journey.
 
 ### Fix blog FAQ schema/body drift and add a question→answer parity test
 
@@ -3659,6 +3660,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `handleSubscriptionUpdated` and the `prior.status === 'past_due'` re-delivery check in `handleInvoicePaymentFailed`, `frontend/app/api/stripe/webhook/route.ts`
 - **Why**: `handleSubscriptionUpdated` stores the retrieved status, so a failed renewal writes `past_due`, and the failed-invoice handler treats a stored `past_due` as a re-delivery and returns before enrolling Dunning. If Stripe's `customer.subscription.updated` is handled before the first `invoice.payment_failed`, the first "update your card" email never goes out. A failed-card subscription checked 2026-11-25 had no Dunning journey until it ended. Count failed-card subscriptions with no Dunning journey at their first failure (keep the count out of this file), then pick a fix; telling a first delivery from a re-delivery likely needs a record of which invoice already enrolled.
 - **Noted**: 2026-11-27
+- **Update (2026-11-30)**: `invoice.paid` had the same stored-status gap (a trial's `customer.subscription.updated` arrives about an hour before the charge) and now decides from the Beehiiv lifecycle through `setLifecycle`'s `unlessAlready`. The same read is a candidate here, with a limit: a lifecycle already `past_due` shows that an earlier event wrote it, not which invoice that was or that Dunning enrolled.
 
 ### Share one JSON content-type check across the public routes
 
@@ -3722,6 +3724,22 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: reliability
 - **Where**: `publish_archive` in `src/rankings/archive_storage.py`, run by the "Preserve verified prediction inputs privately" step of `.github/workflows/calculate-rankings.yml`; Storage bucket `prediction-input-archives`
 - **Why**: Nothing removes old archives, and a weekly ranking run adds a lot of new objects. Objects are content-addressed, but most games, teams and explainability pages change every week. Measured in `storage.objects`: the 2026-11-24 run created about 19,700 new objects (about 935 MB) before the job's time limit stopped it. Measure one complete run once the parallel upload finishes one, then choose a retention rule or archive fewer tables.
+- **Noted**: 2026-11-30
+
+### Stop enrolling a lifecycle automation when the lifecycle write failed
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `syncLifecycle` (its unguarded callers `handleSubscriptionUpdated`, `handleInvoicePaymentFailed` and `handleChargeRefunded`) and the inline `setLifecycle`-then-`enrollInLifecycleAutomation` pairs in `handleCheckoutCompleted` (all but the direct-to-paid branch) and `handleSubscriptionDeleted`, `frontend/app/api/stripe/webhook/route.ts`
+- **Why**: Without `unlessAlready`, a `setLifecycle` that returns false (a Beehiiv error, or no subscriber) is still followed by an enrollment. The automations gate their emails on the lifecycle, and Paid Drip and Cancellation Save allow one enrollment each (checked live 2026-11-30), so that journey sends nothing and uses up the subscriber's only entry. The guarded paths (`invoice.paid`, and checkout's direct-to-paid branch) already skip enrollment when nothing was written. The fix is to enroll only when `setLifecycle` returns true; these callers need no `unlessAlready` set.
+- **Noted**: 2026-11-30
+
+### Find out whether signed-in trial buyers miss Trial Onboarding when the $0 invoice lands first
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: the enrollment rule (`priorStatus !== subscription.status`) in `handleCheckoutCompleted` and the profile write in `handleInvoicePaid`, `frontend/app/api/stripe/webhook/route.ts`
+- **Why**: `handleInvoicePaid` can store the subscription status before checkout fulfillment runs. For a signed-in trial buyer whose $0 trial-opening `invoice.paid` is handled first, checkout reads `trialing`, equal to the new status, treats the purchase as a re-delivery and skips Trial Onboarding. The direct-to-paid branch keys on the Beehiiv lifecycle instead and is not affected; the trialing and canceling branches still key on stored status (a canceling checkout after an `invoice.paid` that found no Beehiiv subscriber also skips Cancellation Save). Inferred from the code, not measured: count trial buyers with no Trial Onboarding journey (keep the count out of this file) before choosing a fix. Related: IMP-246, IMP-413.
 - **Noted**: 2026-11-30
 
 ### Read bands written with any dash or a space in age_from_name

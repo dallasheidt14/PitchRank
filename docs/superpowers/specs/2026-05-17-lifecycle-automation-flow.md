@@ -34,10 +34,11 @@ Keep the existing `tier` field (Free / Premium) — it's used by Beehiiv's nativ
 | `(none)` → `lead` | report-card form submit |
 | `lead` → `free_drip` | Report-Card Nurture completes (last step) |
 | `lead | free_drip | trial_canceled | paid_canceled` → `trialing` | `checkout.session.completed` with `subscription.status = trialing` |
-| `(none)` → `paid` | `checkout.session.completed` with `subscription.status = active` (direct-to-paid, no trial) |
-| `trialing` → `paid` | First `invoice.paid` after trial conversion (status flips trialing → active) |
+| anything but `paid` → `paid` | `checkout.session.completed` with `subscription.status = active` and no cancellation scheduled (direct-to-paid: a sale or a returning customer, who get no trial); it enrolls Paid Drip only when it wrote, so it and `invoice.paid` enroll once between them (a `canceling` it finds with none scheduled is stale: checkout reads the cancellation fresh from Stripe) |
+| anything but `paid`/`canceling` → `paid` | `invoice.paid` that charged money on an `active` subscription with no cancellation scheduled: a trial conversion, a past_due recovery, or a `free_drip` that Report-Card Nurture's last step wrote over a trial |
+| anything but `paid`/`canceling` → `canceling` | the same `invoice.paid` on a subscription with a cancellation scheduled |
+| anything → `canceling` | `checkout.session.completed` on an `active` subscription that already has a cancellation scheduled (a late or retried event) |
 | `paid` → `past_due` | `invoice.payment_failed` |
-| `past_due` → `paid` | `invoice.paid` after retry success |
 | `paid` → `canceling` | `customer.subscription.updated` on an `active` subscription with a cancellation scheduled (`cancel_at` set or `cancel_at_period_end = true`) |
 | `canceling` → `paid` | `customer.subscription.updated` with the cancellation removed (reactivation) |
 | `trialing` → `trial_canceled` | `customer.subscription.deleted` while prior status was `trialing` |
@@ -123,9 +124,9 @@ remain the in-flight gate that skips subscribers whose state changes mid-sequenc
 |---|---|---|
 | 1 | Payment failure (past_due) silently loses money | Dunning automation triggered by `lifecycle becomes past_due` |
 | 2 | Cancel-at-period-end save window | `canceling` state + Cancellation Save automation |
-| 3 | `invoice.paid` fires on every renewal | Webhook only flips `lifecycle` to `paid` if prior was `trialing` or `past_due`; no-op otherwise |
+| 3 | `invoice.paid` fires on every renewal | Webhook leaves a Beehiiv lifecycle that already reads `paid` or `canceling`; it moves any other to `paid` (or `canceling`) and enrolls only when it wrote |
 | 4 | Refunds not handled | New `charge.refunded` webhook handler → `lifecycle = paid_canceled` |
-| 5 | Returning customers | Deferred — let them re-enter Trial Onboarding; revisit if data shows it's hurting conversion |
+| 5 | Returning customers | A returning customer gets no trial (`frontend/app/api/stripe/checkout/route.ts`), so they go direct-to-paid into Paid Drip; see §10 #13 |
 | 6 | Direct-to-paid (no trial) | Webhook distinguishes `status = active` vs `trialing` on checkout completion |
 | 7 | Long-dormant free_drip users | Add Beehiiv engagement-based exit: `last_opened > 90 days` → unsubscribe |
 | 8 | Tier vs lifecycle drift | Documented: only Stripe webhook + report-card API write `lifecycle`. No manual Beehiiv UI edits. |
@@ -133,6 +134,8 @@ remain the in-flight gate that skips subscribers whose state changes mid-sequenc
 | 10 | Report-card drop-off (stuck in `lead`) | Report-Card Nurture's final step unconditionally sets `lifecycle = free_drip`, so even unfinished sequences land somewhere |
 
 ## 6. Code changes
+
+The original design sketch. Where it differs from §3, §5 and `frontend/app/api/stripe/webhook/route.ts`, those are current: `invoice.paid` and direct-to-paid checkout decide from the Beehiiv lifecycle, not the stored status.
 
 ### 6.1 `frontend/lib/beehiiv.ts` — add `setLifecycle`
 
@@ -312,7 +315,7 @@ In the `subscribeFreeLead` call, add `lifecycle: 'lead'` to the custom fields (o
 Add to `frontend/app/api/stripe/webhook/__tests__/route.test.ts`:
 - `lifecycle = trialing` set on trialing checkout
 - `lifecycle = paid` set on direct-to-paid checkout
-- `lifecycle = paid` set only on first invoice.paid after trial (not on renewals)
+- `lifecycle = paid` set by a charge only when Beehiiv does not already read `paid` or `canceling`, so an ordinary renewal writes nothing
 - `lifecycle = past_due` set on payment failed
 - `lifecycle = canceling` set on cancel-at-period-end
 - `lifecycle = trial_canceled` vs `paid_canceled` set on subscription.deleted based on prior status
@@ -353,7 +356,7 @@ Trial converts/cancels around Day 8 — Stripe events fire the appropriate downs
 
 ### 8.3 Paid Drip
 
-Trigger: `Added by API` (webhook on `invoice.paid` after trial→active or past_due→active). Per-step gate: `lifecycle is paid`.
+Trigger: `Added by API` (webhook on an `invoice.paid` charge that moves the lifecycle to `paid`, or a direct-to-paid `checkout.session.completed` whose lifecycle is not already `paid`; whichever writes `paid` first enrolls). Per-step gate: `lifecycle is paid`.
 
 | # | Day | Job |
 |---|-----|-----|
@@ -372,7 +375,7 @@ Trigger: `Added by API` (webhook on `invoice.payment_failed`). Per-step gate: `l
 
 ### 8.5 Cancellation Save
 
-Trigger: `Added by API` (webhook on `customer.subscription.updated` when an `active` subscription has a cancellation scheduled through `cancel_at` or `cancel_at_period_end`). Per-step gate: `lifecycle is canceling`. Subscribers exit if they reactivate (lifecycle flips back to `paid`).
+Trigger: `Added by API` (webhook on `customer.subscription.updated` when an `active` subscription has a cancellation scheduled through `cancel_at` or `cancel_at_period_end`, or on an `invoice.paid` charge for such a subscription whose lifecycle is not already `paid` or `canceling`, or on a late `checkout.session.completed` that finds the cancellation already scheduled). Per-step gate: `lifecycle is canceling`. Subscribers exit if they reactivate (lifecycle flips back to `paid`).
 
 | # | Day | Job |
 |---|-----|-----|
@@ -423,7 +426,7 @@ Trigger: `Added by API` (manual or batch enroll — see §10 #11). Per-step gate
 | 8. Set 7 lifecycle env vars in Vercel | ✅ done | All `BEEHIIV_*_AUTOMATION_ID` vars live |
 | 9. Trial Onboarding copy + activate | 🛠️ in progress | 2 emails being written |
 | 10. Other 6 automations copy + activate | ⏳ pending | Copy briefs in §8; copywriter handoff in progress |
-| 11. Manual cleanup: 3 paying users not in Beehiiv | ⏳ pending | `ruddy_b@msn.com`, `roberto.ar456@yahoo.com`, `peacockpainters@gmail.com` |
+| 11. Manual cleanup: 3 paying users not in Beehiiv | ⏳ pending | three addresses, kept out of this public file |
 
 **Activate order matters:** automations are currently in **Draft**. Activating before copy is in means subscribers get placeholder emails. Activate each one only as its copy ships.
 
@@ -438,4 +441,4 @@ Trigger: `Added by API` (manual or batch enroll — see §10 #11). Per-step gate
   - Add a "Beehiiv completion webhook" handler in our backend
   - Accept the gap and re-enroll the segment manually on a quarterly cadence
 - **#12 charge.refunded idempotency weakness.** Refund webhooks don't update `subscription_status`, so re-delivery can't be detected via the standard prior-state check that covers other handlers. Rare event but real exposure — every re-delivery re-enrolls the customer in Paid Win-Back. A bulletproof fix is a small Supabase table (`processed_stripe_event_ids`) keyed by `event.id` with a uniqueness constraint — handler inserts before processing, swallows the duplicate-key error to short-circuit. Estimated <30 min of work whenever this becomes prioritized.
-- **#13 Direct-to-paid checkouts** would skip Trial Onboarding and route directly to Paid Drip. Current Paid Drip copy assumes the subscriber went through a trial. If a "skip trial" or annual-upfront option is ever added, Paid Drip needs a `came_from_trial` gate or a separate "direct-to-paid welcome" automation. Per Dallas 2026-05-18, all current checkouts include a trial — not a problem today.
+- **#13 Direct-to-paid checkouts** skip Trial Onboarding and route directly to Paid Drip. Current Paid Drip copy assumes the subscriber went through a trial. Sale checkouts and returning customers get no trial (`frontend/app/api/stripe/checkout/route.ts`), so these buyers reach Paid Drip; a `came_from_trial` gate or a separate "direct-to-paid welcome" automation would fit their copy.

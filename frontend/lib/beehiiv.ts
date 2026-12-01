@@ -151,8 +151,14 @@ const CUSTOMER_LIFECYCLES: ReadonlySet<string> = new Set<Lifecycle>(['trialing',
  * Set the `lifecycle` custom field on an existing Beehiiv subscriber.
  * No-op if the subscriber doesn't exist yet — the caller is responsible
  * for ensuring subscription (via tagSubscriber or subscribeFreeLead) first.
+ * With `unlessAlready`, a subscriber whose current lifecycle is in it is left
+ * as is. Returns true only when the field was written.
  */
-export async function setLifecycle(email: string, lifecycle: Lifecycle): Promise<boolean> {
+export async function setLifecycle(
+  email: string,
+  lifecycle: Lifecycle,
+  unlessAlready?: ReadonlySet<string>
+): Promise<boolean> {
   const { apiKey, pubId } = getConfig();
   if (!apiKey || !pubId) {
     console.warn('[beehiiv] API key or publication ID not configured, skipping setLifecycle');
@@ -160,13 +166,17 @@ export async function setLifecycle(email: string, lifecycle: Lifecycle): Promise
   }
 
   try {
-    const subscriberId = await findSubscriberId(email);
-    if (!subscriberId) {
+    const lookup = await lookupSubscriber(email, unlessAlready !== undefined);
+    if (!lookup.id) {
       console.warn(`[beehiiv] setLifecycle: no subscriber found for ${email}`);
       return false;
     }
+    if (unlessAlready && lookup.lifecycle !== null && unlessAlready.has(lookup.lifecycle)) {
+      console.log(`[beehiiv] Lifecycle already "${lookup.lifecycle}", left as is`);
+      return false;
+    }
 
-    const resp = await fetch(`${BEEHIIV_API_URL}/publications/${pubId}/subscriptions/${subscriberId}`, {
+    const resp = await fetch(`${BEEHIIV_API_URL}/publications/${pubId}/subscriptions/${lookup.id}`, {
       method: 'PUT',
       headers: {
         Authorization: `Bearer ${apiKey}`,
