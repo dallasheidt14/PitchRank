@@ -186,7 +186,9 @@ the one the 2026-08-19 run drew 1,772 wrong merges from.
 
 **Byte-identical names.** Two rows both called `ECNL RL G08/07` in the same club, cohort and
 state, each with roughly fifty games and six conflicting fixture dates. The names carry no
-distinguishing information, so only behaviour separates them.
+distinguishing information, so only behaviour separates them. TGS also lists some clubs' two
+squads under one name, each with a full schedule, so an identical provider name on both rows of a
+merge is no evidence of one squad.
 
 **Truncated names.** An importer cutting names near fifty characters makes different teams
 collide on an identical prefix, and the same truncated string can appear on several unrelated
@@ -199,10 +201,12 @@ the duplicate scan in the same weekly job. Any band or gender check must therefo
 
 ## Shapes found only across a batch
 
-**A row that is already a fusion.** `SC Blues 2012 DPL` carries 176 games — the club's DPL,
-ECNL and ECNL-RL squads sharing one row, fused at the **alias** layer with no merge in its
-history. Concurrent registrations in different competitions are the signature; sequential ones
-are ordinary season re-registration. Merging into such a row compounds an existing error.
+**A row that is already a fusion.** `SC Blues 2012 DPL` carries 176 games — the club's DPL, ECNL
+and ECNL-RL squads sharing one row, fused at the **alias** layer with no merge in its history.
+Concurrent registrations in different competitions are the signature, except a cross-provider pair
+in a region where one squad plays two leagues at once ("Two leagues on one day" under Regional
+shapes); sequential ones are ordinary season re-registration. Merging into such a row compounds an
+existing error.
 
 **A recreational squad name reused each season.** A recreational club can give a name with no
 age in it (a mascot such as `Venom` or `Mayhem`) to a new group of children every season, so a
@@ -237,6 +241,10 @@ look like two, and none shows in a single pair's names.
   only girls teams, the other boys teams. Where that leaves a doubt, read the names on the record's
   own match list (`/api/v1/teams/<id>/matches?past=true`). `Galaxy Elect FC '17 Girls` was merged
   into a 16/17B boys row this way; the merge has since been undone.
+- **Two leagues on one day (North Texas, found 2026-12-01).** Pre-ECNL squads there play a TGS
+  league game and a GotSport league game on the same day. A cross-provider pair with different
+  opponents on one date can therefore be one squad. Treat it as weak evidence of two squads there,
+  and decide from the opponents' names and the rest of the schedule.
 - **Colours reshuffled between seasons.** SA United (Texas) moved its 2014 boys squads to new
   colours, so last season's Black is this season's Gold. Pair by the original name and the
   schedule, not by the colour word.
