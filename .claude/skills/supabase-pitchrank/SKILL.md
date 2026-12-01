@@ -616,6 +616,17 @@ server's `execute_sql` after `SET LOCAL ROLE anon;` (the call is one transaction
 holds). It does not apply that role's 3 s `statement_timeout`. The same `EXPLAIN (ANALYZE)` as `anon`
 and as `postgres`, which owns the tables and so bypasses RLS, isolates what a policy costs.
 
+### A merge-resolved anti-join: resolve the log once
+
+When a query reads every candidate anyway, resolve the `team_scrape_log` rows to canonical ids once
+in a CTE (`DISTINCT COALESCE(mm.canonical_team_id, l.team_id)`, with the log's provider, `status`
+and time filters inside it), then `NOT EXISTS` against that CTE. Matching
+`l.team_id = t.team_id_master OR l.team_id IN (SELECT deprecated_team_id …)` instead becomes a
+Hash Anti Join keyed on the provider id, which every log row shares, so its `Join Filter` runs the
+`IN` once per (team, log row) pair: in `find_recently_active_teams` (`20261201120100`, measured
+2026-11-30) that was 31 million loops and 41 s, against 83 ms for the CTE. A `SubPlan` in a scan's `Filter` runs once per candidate (the early-stop shape above); one in
+a `Join Filter` runs once per row pair, so millions of loops there is this trap.
+
 ### Bulk `is_excluded` updates pay a scan per row
 
 Each row that flips to `is_excluded = true` fires `trg_propagate_game_exclusion`. The trigger
@@ -1087,6 +1098,14 @@ a bare `postgres:17`. Set `PROSPECTIVE_TEST_DATABASE_URL=postgresql://smoke@loca
 The fixture in `tests/integration/conftest.py` refuses any host but localhost and gives each use its
 own randomly named database, dropped afterward, so two runs never share one. A mutation check of
 that SQL then needs no CI push.
+
+A database test that asserts a browser role cannot EXECUTE a function must stand in for
+pg_default_acl first: run `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO
+anon, authenticated, service_role` in the test module's own database fixture, as the role that then
+applies the migrations. Default privileges are per database, so step 2's stand-in never reaches the
+fixture's fresh one. Without it a new function is executable only through PUBLIC, so a REVOKE that
+names only PUBLIC still passes the test. The `database` fixture in
+`tests/integration/test_scrape_selection_sql.py` is the worked example.
 
 ### Constraints on a hand-applied table
 

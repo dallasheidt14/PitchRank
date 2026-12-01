@@ -7,10 +7,14 @@ day-to-day — tournament bracket rounds, late-added fixtures — that the daily
 yesterday-game enqueue can't see (no in-DB fixture yet) and that discovery
 skips (team still has future games on record).
 
-Does NOT scrape. process_missing_games (every 15min, 200/run) drains.
+Does NOT scrape; process_missing_games drains the queue.
 
-A per-team cooldown skips teams scraped within the last few hours so we don't
-waste scrape budget re-pulling a team we just scraped.
+A per-team cooldown skips teams we scraped ourselves within the last 6 days, so a
+team that played Saturday is not queued again Sunday, Monday and Tuesday. Six, not
+seven: a queued team is scraped hours after this run, so a full week would still
+cover next week's run and push a weekly team's scrape a day later every week. Only
+our own GotSport scrapes count (team_scrape_log, resolved through merges), not
+teams.last_scraped_at, which the importer also stamps when an opponent is scraped.
 
 Usage:
     python scripts/enqueue_active_teams.py
@@ -49,7 +53,7 @@ PRIORITY_ACTIVE_TEAM = 2
 REQUEST_TYPE = "active_team"
 DEFAULT_LIMIT = 2000
 DEFAULT_WINDOW_DAYS = 3
-DEFAULT_COOLDOWN_HOURS = 20
+DEFAULT_COOLDOWN_HOURS = 144
 
 
 def get_gotsport_provider_id(supabase):
@@ -66,8 +70,8 @@ def find_teams_to_enqueue(
     cooldown_hours=DEFAULT_COOLDOWN_HOURS,
     limit=DEFAULT_LIMIT,
 ):
-    """GotSport teams active in the last window_days, scraped > cooldown_hours ago.
-    Uses find_recently_active_teams RPC."""
+    """GotSport teams active in the last window_days that we have not scraped ourselves
+    within cooldown_hours."""
     r = supabase.rpc(
         "find_recently_active_teams",
         {
@@ -129,7 +133,7 @@ def main():
         "--cooldown-hours",
         type=int,
         default=DEFAULT_COOLDOWN_HOURS,
-        help="Skip teams scraped within this many hours (default 20)",
+        help="Skip teams we scraped ourselves on GotSport within this many hours (default 144, 6 days)",
     )
     args = parser.parse_args()
 
@@ -151,7 +155,7 @@ def main():
     )
     logger.info(
         f"Active teams: {len(teams)} GotSport teams played in last {args.window_days}d "
-        f"and not scraped in last {args.cooldown_hours}h"
+        f"and not scraped by us in the last {args.cooldown_hours}h"
     )
 
     if args.dry_run:
