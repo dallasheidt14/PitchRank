@@ -3757,3 +3757,23 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `off_board_links` in `scripts/import_tourneycentral_event.py` (imported by `import_htgsports_event.py`), `import_athletes2events_event.py`, `import_demosphere.py`, `import_yssl.py` and `import_soccereventsgroup_event.py`; model: `file_on_stored_board` in `scripts/import_heartland.py`
 - **Why**: A single birth year fits two boards, and an operator band recheck can move a linked team to the other one; a driver whose own reading of the name gives the first board then refuses the link in `off_board_links` and the scheduled run goes red, which is what happened to Heartland on 2026-11-23. The owner approved accepting such a link for Heartland only (2026-11-30). Extending it is the owner's call. The repeated `("already_linked", "linked_existing", "relinked")` tuple would then belong in the shared helper module IMP-389 proposes.
 - **Noted**: 2026-11-30
+
+### Move the bot-merge unwind scripts into the merging-duplicate-teams skill
+
+- **ID**: IMP-420
+- **Status**: open
+- **Type**: plan
+- **Category**: dx
+- **Where**: `unwind_merge.py`, `run_batch.py`, `absorb.py`, `move_window.py`, `reused_id_split.py`, `correct.py`, `sweep_check.py` and `verify_round2.py` under the gitignored `data/backups/bot_merge_unwind_20261130/`; target `.claude/skills/merging-duplicate-teams/scripts/`
+- **Why**: The skill has scripts for reverting a logged batch or every merge by an actor, but describes undoing one merge together with its alias and game-side repairs only as manual steps (the Reverting section of `references/pipeline-gotchas.md`). On 2026-11-30 and 12-01 these scripts undid or corrected ~230 bot merges one `team_merge_map` row at a time. Each run reverted the merge, moved the restored row's alias home, moved the post-merge sides, hid copies and unscored fixtures, and logged an undo. Kept only in a gitignored folder, they are lost on another machine. Port them with dry-run defaults, no hardcoded uuids or paths, and tests against a supabase-py double. Leave out the confidence rules in that folder's `analyze_candidates.py`: Step 5 review showed they were too loose.
+- **Noted**: 2026-12-01
+
+### Make the revert_team_merge test double move aliases the way the RPC does
+
+- **ID**: IMP-421
+- **Status**: open
+- **Type**: plan
+- **Category**: testing
+- **Where**: `_Rpc._revert` in `tests/unit/test_apply_vetted_team_merges.py`; `point_back` in `scripts/apply_vetted_team_merges.py`
+- **Why**: The real `revert_team_merge` moves every alias on the survivor whose `provider_team_id` appears on a game side filed under the restored row, which can carry the survivor's own id or a third squad's onto the restored row. The double only deletes the map row and clears `is_deprecated`, and `point_back` repoints only the logged rows still on the survivor, so no `--revert` test can see an alias the RPC misplaced. Give the double the production rule and add a test with a restored-row game carrying the survivor's own id. The rule itself is covered by `check_revert_rpc_alias_rule` in `scripts/check_merge_skill_assumptions.py`, which fails when the function body changes.
+- **Noted**: 2026-12-01
