@@ -22,6 +22,7 @@ from typing import Callable, Dict, FrozenSet, Optional, Sequence
 from src.models.game_matcher import extract_club_from_team_name
 from src.models.squad_name_gates import extract_tier_tokens, tiers_conflict
 from src.utils.team_name_utils import extract_distinctions
+from src.utils.us_states import STATE_CODE_TO_NAME
 
 # A U-age written with the gender letter glued to either side (GU14, U14G, BU08),
 # the number-first form (14U, 14uG), or run into the next token (U15N1).
@@ -40,6 +41,8 @@ _LEADING_U_AGE = re.compile(r"^U\d{1,2}\s+", re.IGNORECASE)
 _TWO_DIGIT_BAND = re.compile(r"\b\d{2}/\d{2}(?!\d)")
 _GENDER_WORD = re.compile(r"\b(?:boys?|girls?)\b", re.IGNORECASE)
 _NAME_TOKENS = re.compile(r"[\s/\-(),.]+")
+# A stored name can end in its state, "KC Athletics U11B (KS)", which names no squad.
+_STATE_TAG = re.compile(r"\s*\(\s*([A-Za-z]{2})\s*\)\s*$")
 # A squad code such as N1 or S2. U, B and G are left out: U14, B14 and G15 are ages.
 _SQUAD_CODE = re.compile(r"^[ac-fh-tv-z]\d{1,2}$")
 
@@ -119,6 +122,12 @@ def without_club(name: str, club: Optional[str]) -> str:
     if not club:
         return name
     return " ".join(re.sub(re.escape(club), " ", name, count=1, flags=re.IGNORECASE).split())
+
+
+def without_state_tag(name: str) -> str:
+    """The name without a trailing state code in brackets; other bracketed letters stay."""
+    tag = _STATE_TAG.search(name or "")
+    return name[: tag.start()] if tag and tag.group(1).upper() in STATE_CODE_TO_NAME else name
 
 
 def tier_tokens(name: str, extra: frozenset = frozenset()) -> frozenset:
