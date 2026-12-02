@@ -7,16 +7,21 @@ discovered game by game.  That pass is the only thing that creates teams: the ga
 import resolves Athletes2Events ids through the aliases it wrote, and a team still
 waiting in the review queue has no alias, so its games are held back upstream.
 
-The platform glues its squad marks onto the age, the birth year and the league
-tag, which the shared gates would otherwise read as part of one token:
+The platform writes squad marks and leagues in shapes the shared gates misread:
 
 - ``ECNL2`` is ECNL squad 2, and ``ENCL`` is a misspelling of the same league.
+- ``EA2``, ``EA 2`` and ``EA-2`` name EA2, the Elite Academy's second league, a
+  tier apart from EA; a glued ``EA1`` is EA itself.
+- A league tag runs into the birth-year band (``GA09/10``, ``ECNL-RL2013-2014``).
 - ``RCL 1``, ``RCL-1`` and ``RCL1`` are one squad label.  RCL is a team-name
   distinction here rather than a league, so it is read as a squad code.
 - A squad letter runs into the age (``B-U10B``, ``GU10A``) or the birth year
   (``B15C``).  A standalone A-F letter is a squad mark too.
+- A name lists its parts between commas (``LV Heat Surf, ECNL, B2009/10,
+  Russell``), and the shared gates read ``ECNL,`` as no tier and ``Gold,`` as no
+  colour; a stored name's closing ``(GA)`` is its state, not Girls Academy.
 
-``_presplit`` is handed to the shared gates rather than applied once, because the
+``_presplit`` is applied wherever a name is read rather than once, because the
 provider name, each database candidate name and the club split are canonicalised
 separately and all three must read the marks the same way.
 """
@@ -38,6 +43,7 @@ from src.models.tournament_name_gates import (
     squad_numbers,
     squads_conflict,
     without_club,
+    without_state_tag,
 )
 from src.tournaments.alias_writer import REVIEW_QUEUE_CLAMP
 from src.utils.team_name_utils import resolve_distinction
@@ -49,6 +55,13 @@ logger = logging.getLogger(__name__)
 _ENCL = re.compile(r"\bENCL\b", re.IGNORECASE)
 # ECNL and its squad number: "ECNL2", "ECNL-2" -> "ECNL 2".
 _ECNL_SQUAD = re.compile(r"\b(ECNL)[-\s]?(\d)\b", re.IGNORECASE)
+# EA's two leagues: a glued "EA1" is EA, and "EA 2", "EA-2" are one token "EA2". A spaced "EA 1" is
+# left alone: subclasses without ``athletes2events_rules`` compare squad numbers only when both names
+# carry one, so folded to "EA" it would link a stored squad 2.
+_EA1 = re.compile(r"\bEA1\b", re.IGNORECASE)
+_EA2 = re.compile(r"\bEA[-\s]?2\b", re.IGNORECASE)
+# A league tag glued to the birth-year band: "GA09/10" -> "GA 09/10", "RL2013-2014" -> "RL 2013-2014".
+_LEAGUE_ON_BAND = re.compile(r"\b(GA|ECNL|ECRL|RL)((?:20)?\d{2}[/-](?:20)?\d{2})(?!\d)", re.IGNORECASE)
 # RCL is a squad label, not a league: "RCL 1", "RCL-1", "RCL1" -> one token "RCL1".
 _RCL_SQUAD = re.compile(r"\bRCL[-\s]?(\d{1,2})\b", re.IGNORECASE)
 # A squad letter glued to the age (B-U10B, GU10A, BU9C) or to the birth year (B15C, G14B).
@@ -57,6 +70,12 @@ _LETTER_ON_YEAR = re.compile(r"\b([BG]?(?:20)?\d{2})([A-F])\b")
 # The kit's split: a hyphen is left alone, since _presplit has already collapsed
 # the hyphenated squad labels this platform writes.
 _MARK_TOKENS = re.compile(r"[\s,()]+")
+# A birth-year band, slash or hyphen ("2009/10", "09-10"), with a trailing gender letter only where no
+# letter follows it ("13/14G", but not the "B" of "09/10Blue"): an age, which the shared reader splits
+# at the separator, reading a closing "10" as squad 10.
+_BIRTH_YEAR_BAND = re.compile(r"(?<!\d)(?:20)?\d{2}\s*[/-]\s*(?:20)?\d{2}(?!\d)(?:[BG](?![A-Z]))?", re.IGNORECASE)
+# The tiers passed to the shared gates as ``tier_extra``: the tournament set plus EA2.
+_TIER_EXTRA = TOURNAMENT_TIER_TOKENS | {"ea2"}
 _SQUAD_LETTER = re.compile(r"[A-F]")
 _RCL_LABEL = re.compile(r"RCL\d{1,2}", re.IGNORECASE)
 # "SW" reads as the direction southwest; spelled out, "Southwest" reads as nothing.
@@ -70,9 +89,12 @@ _REVIEW_SUPPRESSED_METHODS = frozenset({"fuzzy_low_confidence", "no_match"})
 
 
 def _presplit(name: str) -> str:
-    """Split what this platform glues together, before anything is read from the name."""
+    """Rewrite this platform's spellings of squad marks and leagues into the forms the shared gates read."""
     text = _ENCL.sub("ECNL", name or "")
     text = _ECNL_SQUAD.sub(r"\1 \2", text)
+    text = _EA1.sub("EA", text)
+    text = _EA2.sub("EA2", text)
+    text = _LEAGUE_ON_BAND.sub(r"\1 \2", text)
     text = _RCL_SQUAD.sub(r"RCL\1", text)
     text = _LETTER_ON_AGE.sub(r"U\1 \2", text)
     return _LETTER_ON_YEAR.sub(r"\1 \2", text)
@@ -85,8 +107,10 @@ def _squad_marks(name: str, boys: bool = False, *, spelled_compounds: bool = Fal
     is a shape :func:`squad_marks` reads. ``spelled_compounds`` adds :data:`_SPELLED_COMPOUNDS`
     to the directions.
     """
-    marks = squad_marks(name, boys, tier_extra=TOURNAMENT_TIER_TOKENS, pre=_presplit)
-    tokens = _MARK_TOKENS.split(_presplit(name or ""))
+    text = _presplit(name or "")
+    shared = _BIRTH_YEAR_BAND.sub(" ", " ".join(_MARK_TOKENS.split(without_state_tag(text))))
+    marks = squad_marks(shared, boys, tier_extra=_TIER_EXTRA)
+    tokens = _MARK_TOKENS.split(text)
     labels = {f"squad-{token.lower()}" for token in tokens if _SQUAD_LETTER.fullmatch(token)}
     labels |= {token.lower() for token in tokens if _RCL_LABEL.fullmatch(token)}
     directions = marks["directions"]
