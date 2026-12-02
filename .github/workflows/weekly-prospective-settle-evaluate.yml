@@ -125,7 +125,7 @@ jobs:
           echo "summary_path=$SUMMARY_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Upload settlement summary
-        if: always()
+        if: always() && steps.settle.outputs.summary_path != ''
         uses: actions/upload-artifact@v5
         with:
           name: weekly-prospective-settlement-summary-${{ github.run_id }}
@@ -134,7 +134,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload evaluation artifact
-        if: always()
+        if: always() && steps.evaluate.outputs.output_dir != ''
         uses: actions/upload-artifact@v5
         with:
           name: ${{ github.event.inputs.evaluation_artifact_name != '' && github.event.inputs.evaluation_artifact_name || format('weekly-prospective-evaluation-{0}', github.run_id) }}

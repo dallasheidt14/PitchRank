@@ -73,7 +73,7 @@ jobs:
           echo "summary_path=$SUMMARY_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Upload settlement summary
-        if: always()
+        if: always() && steps.settle.outputs.summary_path != ''
         uses: actions/upload-artifact@v5
         with:
           name: prospective-settlement-summary-${{ github.run_id }}
