@@ -283,6 +283,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: After `teamDisplayName` (branch `show-team-name-in-rankings`) the flag's only reader is `utils.ts:192` inside `composeTeamDisplay`, reachable only when `team_name` is blank or `unknown_`-prefixed. Production count of teams meeting both conditions was 0 on 2026-08-27; only a newly scraped modular11 team makes it nonzero, and in that window it is actively harmful — it forces `return team.team_name`, rendering the literal `unknown_12345` instead of the club-composed label. Supersedes IMP-034. Not urgent: `useTeamSearch` has a module-level 10-minute cache, so its ~3 serial PostgREST round-trips cost once per session, not per search. Remove all three writers together — deleting only the `useTeamSearch` fetch leaves the field populated on some paths and not others.
 - **Noted**: 2026-08-27
 - **Update (2026-10-12)**: `useTeamSearch` no longer writes the flag, so `fetchModular11TeamIds` and the cost behind "Not urgent" are gone. That leaves the split the Why warns about (search rows never carry the flag; `frontend/lib/api.ts` and `frontend/lib/matchPredictionService.ts` still set it, and the rankings RPCs keep it on `RankingRow`), but in the harmless direction, since the flag only ever forced the raw `unknown_` name.
+- **Update (2026-12-02)**: `rankingsName` in `frontend/lib/rankingsDisplayName.ts` now reads the flag too: a row with it counts as MLS NEXT beside the `MLS_NEXT_HD`/`MLS_NEXT_AD` league check and keeps `teamDisplayName`'s name on the rankings boards. Removing the flag must keep that league check, or drop this reader deliberately.
 
 ### No tests anywhere under components/infographics/
 
@@ -3777,3 +3778,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `_Rpc._revert` in `tests/unit/test_apply_vetted_team_merges.py`; `point_back` in `scripts/apply_vetted_team_merges.py`
 - **Why**: The real `revert_team_merge` moves every alias on the survivor whose `provider_team_id` appears on a game side filed under the restored row, which can carry the survivor's own id or a third squad's onto the restored row. The double only deletes the map row and clears `is_deprecated`, and `point_back` repoints only the logged rows still on the survivor, so no `--revert` test can see an alias the RPC misplaced. Give the double the production rule and add a test with a restored-row game carrying the survivor's own id. The rule itself is covered by `check_revert_rpc_alias_rule` in `scripts/check_merge_skill_assumptions.py`, which fails when the function body changes.
 - **Noted**: 2026-12-01
+
+### Fix the stray punctuation and dropped club initials the rankings name formatter leaves
+
+- **ID**: IMP-425
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `rankingsName` and its steps (`tidy`, `stripYears`, `stripClassYears`, `clubInitialsWord`) in `frontend/lib/rankingsDisplayName.ts`
+- **Why**: Checked on 24,383 live national rows (2026-12-02), 32 shown names carry a stray bracket or separator ("Carolina United (CUSA) Lightning - U12 B (Gomez)" shows "Carolina United SA ) Lightning - B (Gomez)"; "Manhattan Kickers FC - 2015's" shows "Manhattan Kickers FC 's"); "VISTA HL92 Soccer Academy U12B Yellow" loses its club to "HL92 SA Yellow"; a removed class year leaves "Class of" behind. The module is an exact port of a frozen, owner-approved formatter, so a fix goes through the owner's research process: a fresh untouched set read row by row plus the programme-word check, then the port's parity harness.
+- **Noted**: 2026-12-02
