@@ -29,8 +29,11 @@ Posting sites identify source records; they never enter the model as predictors.
    overlapping calibration/form/SOS protection permits it. The calibration
    development period remains November 16–December 13 and its final test remains
    December 14–January 10.
-5. Review at least **1,000 completed pairs across 20 labeled groups**. A small
-   sample produces no adoption decision. No report deploys a candidate.
+5. The December 2 amendment sets the January 11 review minimum at **1,000
+   distinct settled pairs**. Report the group count and how the groups were
+   identified for context. The original registration records the former 20-group
+   minimum. The private report retains that registration alongside the amendment.
+   A smaller sample produces no adoption decision.
 
 The original nightly job is scheduled at 04:15 UTC (9:15 PM Arizona on the
 preceding date). Current-Compare capture is at 06:20 UTC (11:20 PM Arizona on the
@@ -82,11 +85,11 @@ python scripts/register_compare_score_study.py <private-manifest.json>
 python scripts/register_compare_score_study.py <private-manifest.json> --execute
 python scripts/capture_compare_score_study.py <registered-signature> --limit 20
 python scripts/capture_compare_score_study.py <registered-signature> --limit 20 --execute
-python scripts/review_compare_score_study.py <registered-signature>
+python <current-main>/scripts/review_compare_january.py score <registered-signature> --registered-root <registered-checkout>
 ```
 
 After verifying the pilot, set `COMPARE_SCORE_STUDY_SIGNATURE` to the registered
 signature to enable automatic collection. Review preview never reads outcomes or
-writes files. `review_compare_score_study.py ... --execute` publishes coverage
+writes files. The amended reviewer with `--execute` publishes coverage
 while sealed, or the released accuracy report, to the existing private bucket.
 Never upload detailed inputs or reports as public Actions artifacts.

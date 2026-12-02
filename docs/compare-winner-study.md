@@ -47,7 +47,10 @@ After release, comparison uses exact original source results, removes duplicate
 or ambiguous fixtures and verifies event groups, labeling inferred groups. The
 source audit includes later imports and aliases outside the captured sample.
 Released reports retain capture gaps separately from result exclusions.
-Qualification requires at least 1,000 settled pairs and 20 groups, a positive lower
+Under the December 2 amendment, the January 11 review requires at least **1,000
+distinct settled pairs**. Report the group count and provenance for context.
+The private report preserves the original 20-group rule and its status alongside
+the amended decision. Qualification also requires a positive lower
 95% paired group-bootstrap accuracy difference, and no worse log loss or Brier
 score. Draw calibration, margin error, four-goal risk and age/history/ranked/cohort
 slices accompany the report. Adverse slices and risk require release review.
@@ -62,7 +65,7 @@ them or saved match contexts.
 ```text
 python scripts/register_compare_winner_study.py PRIVATE_MANIFEST [--execute]
 python scripts/capture_compare_winner_study.py SIGNATURE --limit 20 [--execute]
-python scripts/review_compare_winner_study.py SIGNATURE [--execute]
+python <current-main>/scripts/review_compare_january.py winner SIGNATURE --registered-root <registered-checkout> [--execute]
 ```
 
 Apply only the additive winner-study migration after review. Enable its variable

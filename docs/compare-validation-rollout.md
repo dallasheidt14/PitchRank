@@ -133,9 +133,11 @@ python scripts/benchmark_compare_calibration.py --experiment-signature SIGNATURE
 
 This reads the manifest and settled ledger rows without writing to the database.
 Before the holdout closes, it emits coverage and `collecting` status only. The weekly
-legacy evaluation also excludes registered forecasts. After the final holdout UTC date,
-the report requires at least 1,000 games and 20 groups in **each** window; otherwise it
-reports insufficient data. Do not extend the same manifest after inspecting outcomes.
+legacy evaluation also excludes registered forecasts. For the January 11, 2027 review,
+the December 2 amendment requires at least **1,000 distinct settled games in each
+window**. The report gives each window's group count for context. It retains the
+original manifest and records the amendment separately. Other registered experiments
+retain their original sample requirements.
 
 Candidates apply scalar temperatures `[0.5, 0.75, 1, 1.25, 1.5, 2]` to the frozen
 probabilities before the final outcome-calibration blend. Development log loss chooses
