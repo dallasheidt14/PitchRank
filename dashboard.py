@@ -32,6 +32,7 @@ st.set_page_config(
 # Title and version
 st.title(f"⚽ {PROJECT_NAME} Settings Dashboard")
 st.caption(f"Version {VERSION} | Comprehensive Parameter Viewer")
+st.caption("All times are Arizona time")
 st.sidebar.markdown("[⚽ MatchBalance Backtest Intake](./tournament_intake)")
 
 # Database connection helper
@@ -95,6 +96,27 @@ def fetch_all_rows(query_builder, page_size=1000):
     return all_rows
 
 
+# Arizona keeps Mountain Standard Time all year, so a fixed offset is exact.
+ARIZONA = timezone(timedelta(hours=-7))
+
+
+def format_az(value, fmt='%Y-%m-%d %H:%M'):
+    """
+    Format a stored timestamp in Arizona time.  A value without an offset is
+    read as UTC; blank stays blank and text that is not a timestamp is shown
+    as it was stored.
+    """
+    if not value:
+        return ''
+    try:
+        ts = datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(ARIZONA).strftime(fmt)
+
+
 # ============================================================================
 # Cached loaders for the Database Import Stats section
 # ============================================================================
@@ -103,7 +125,7 @@ def _load_overview_metrics():
     db = get_database()
     if not db:
         return None
-    seven_days_ago = (datetime.now() - timedelta(days=7)).isoformat()
+    seven_days_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
     teams = db.table('teams').select('id', count='exact', head=True).execute()
     games = db.table('games').select('id', count='exact', head=True).execute()
     new_teams = db.table('teams').select('id', count='exact', head=True).gte('created_at', seven_days_ago).execute()
@@ -121,10 +143,11 @@ def _load_daily_summary():
     db = get_database()
     if not db:
         return None
-    today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    yesterday_start = (datetime.now() - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    az_midnight = datetime.now(ARIZONA).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = az_midnight.isoformat()
+    yesterday_start = (az_midnight - timedelta(days=1)).isoformat()
     yesterday_end = today_start
-    thirty_days_ago = (datetime.now() - timedelta(days=30)).isoformat()
+    thirty_days_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
 
     today = db.table('games').select('id', count='exact', head=True).gte('created_at', today_start).execute()
     yesterday = db.table('games').select('id', count='exact', head=True).gte('created_at', yesterday_start).lt('created_at', yesterday_end).execute()
@@ -444,7 +467,7 @@ if section == "📋 Review Queue":
                             st.text(f"State:  {suggested.get('state_code', '?')}")
                             st.caption(f"Master ID: `{item.get('suggested_master_team_id', '?')}`")
 
-                        st.text(f"Confidence: {conf:.2f}  |  Status: {status}  |  Created: {item.get('created_at', '?')}")
+                        st.text(f"Confidence: {conf:.2f}  |  Status: {status}  |  Created: {format_az(item.get('created_at')) or '?'}")
 
                         # Show match_details JSON if present
                         if item.get('match_details'):
@@ -483,7 +506,7 @@ if section == "📋 Review Queue":
                                     except Exception as exc:
                                         st.error(f"Reject failed: {exc}")
                         elif status in ('approved', 'rejected'):
-                            st.caption(f"Reviewed by **{item.get('reviewed_by', '?')}** at {item.get('reviewed_at', '?')}")
+                            st.caption(f"Reviewed by **{item.get('reviewed_by', '?')}** at {format_az(item.get('reviewed_at')) or '?'}")
 
         except Exception as e:
             st.error(f"Error loading review queue: {e}")
@@ -566,7 +589,7 @@ elif section == "🗺️ State Review Queue":
                 st.text(f"State now: {team.get('state_code') or 'none'}")
                 st.text(
                     f"Tier: {item.get('tier')}  |  Confidence: {item.get('confidence')}  |  "
-                    f"Status: {status}  |  Created: {item.get('created_at', '?')}"
+                    f"Status: {status}  |  Created: {format_az(item.get('created_at')) or '?'}"
                 )
                 st.text(f"Why: {item.get('reason', '')}")
                 st.caption(f"Team ID: `{item.get('team_id_master', '?')}`")
@@ -619,7 +642,7 @@ elif section == "🗺️ State Review Queue":
                                 st.error(f"Reject failed: {exc}")
                 else:
                     st.caption(
-                        f"Reviewed by **{item.get('reviewed_by', '?')}** at {item.get('reviewed_at', '?')}"
+                        f"Reviewed by **{item.get('reviewed_by', '?')}** at {format_az(item.get('reviewed_at')) or '?'}"
                     )
 
         if len(srq_items) > 200:
@@ -873,7 +896,7 @@ elif section == "📈 Database Import Stats":
             with col1:
                 st.metric("Today's Imports", f"{today_games:,}",
                          delta=f"{delta_vs_yesterday:+,}" if delta_vs_yesterday is not None else None,
-                         help="Games imported today (vs yesterday)")
+                         help="Games imported since midnight Arizona time (vs yesterday)")
             with col2:
                 st.metric("Yesterday's Imports", f"{yesterday_games:,}")
             with col3:
@@ -1019,7 +1042,7 @@ elif section == "📈 Database Import Stats":
                             ['team_name', 'age_group', 'gender', 'state_code', 'last_scraped_at']
                         ]
                         df['last_scraped_at'] = df['last_scraped_at'].apply(
-                            lambda x: pd.to_datetime(x).strftime('%Y-%m-%d') if x else 'Never'
+                            lambda x: format_az(x, '%Y-%m-%d') if x else 'Never'
                         )
                         df.columns = ['Team Name', 'Age Group', 'Gender', 'State', 'Last Scraped']
                         st.dataframe(df, use_container_width=True, hide_index=True)
@@ -1035,7 +1058,7 @@ elif section == "📈 Database Import Stats":
         st.subheader("Validation Errors (Last 30 Days)")
 
         try:
-            thirty_days_ago = (datetime.now() - timedelta(days=30)).isoformat()
+            thirty_days_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
 
             errors_result = db.table('validation_errors').select(
                 'error_type, record_type, created_at'
@@ -1079,7 +1102,7 @@ elif section == "📈 Database Import Stats":
 
                     if recent_errors.data:
                         recent_df = pd.DataFrame(recent_errors.data)
-                        recent_df['created_at'] = pd.to_datetime(recent_df['created_at']).dt.strftime('%Y-%m-%d %H:%M')
+                        recent_df['created_at'] = recent_df['created_at'].apply(format_az)
                         recent_df.columns = ['Time', 'Record Type', 'Error Type', 'Message']
                         st.dataframe(recent_df, use_container_width=True, hide_index=True)
             else:
@@ -1347,11 +1370,11 @@ elif section == "🆕 New Accounts":
             accounts_df['email'] = accounts_df.get('email', '').fillna('')
             accounts_df['plan'] = accounts_df.get('plan', 'free').fillna('free').astype(str).str.lower()
             accounts_df['subscription_status'] = accounts_df.get('subscription_status', '').fillna('').astype(str).str.lower()
-            accounts_df['subscription_period_end'] = pd.to_datetime(accounts_df.get('subscription_period_end'), errors='coerce', utc=True)
+            accounts_df['subscription_period_end'] = pd.to_datetime(accounts_df.get('subscription_period_end'), errors='coerce', utc=True).dt.tz_convert(ARIZONA)
             accounts_df['stripe_customer_id'] = accounts_df.get('stripe_customer_id', '').fillna('')
             accounts_df['cancel_at_period_end'] = accounts_df.get('cancel_at_period_end', False).fillna(False).astype(bool)
-            accounts_df['created_at_ts'] = pd.to_datetime(accounts_df.get('created_at'), errors='coerce', utc=True)
-            accounts_df['updated_at_ts'] = pd.to_datetime(accounts_df.get('updated_at'), errors='coerce', utc=True)
+            accounts_df['created_at_ts'] = pd.to_datetime(accounts_df.get('created_at'), errors='coerce', utc=True).dt.tz_convert(ARIZONA)
+            accounts_df['updated_at_ts'] = pd.to_datetime(accounts_df.get('updated_at'), errors='coerce', utc=True).dt.tz_convert(ARIZONA)
 
             # Build display_plan: paid vs free vs trial
             def _display_plan(row):
@@ -1420,9 +1443,9 @@ elif section == "🆕 New Accounts":
             newsletter_df['email'] = newsletter_df.get('email', '').fillna('')
             newsletter_df['source'] = newsletter_df.get('source', 'unknown').fillna('unknown')
             if 'subscribed_at' in newsletter_df.columns:
-                newsletter_df['subscribed_at_ts'] = pd.to_datetime(newsletter_df['subscribed_at'], errors='coerce', utc=True)
+                newsletter_df['subscribed_at_ts'] = pd.to_datetime(newsletter_df['subscribed_at'], errors='coerce', utc=True).dt.tz_convert(ARIZONA)
             else:
-                newsletter_df['subscribed_at_ts'] = pd.to_datetime(newsletter_df.get('created_at'), errors='coerce', utc=True)
+                newsletter_df['subscribed_at_ts'] = pd.to_datetime(newsletter_df.get('created_at'), errors='coerce', utc=True).dt.tz_convert(ARIZONA)
         else:
             newsletter_df = pd.DataFrame(columns=['email', 'source', 'subscribed_at_ts'])
 
@@ -1548,9 +1571,9 @@ elif section == "🆕 New Accounts":
                 st.caption(f"Showing {len(filtered_accounts):,} of {total_accounts:,} accounts")
 
                 display_accounts = filtered_accounts[['email', 'display_plan', 'subscription_status', 'subscription_period_end', 'created_at_ts', 'updated_at_ts', 'id']].copy()
-                display_accounts['created_at_ts'] = display_accounts['created_at_ts'].dt.strftime('%Y-%m-%d %H:%M UTC')
-                display_accounts['updated_at_ts'] = display_accounts['updated_at_ts'].dt.strftime('%Y-%m-%d %H:%M UTC')
-                display_accounts['subscription_period_end'] = display_accounts['subscription_period_end'].dt.strftime('%Y-%m-%d %H:%M UTC')
+                display_accounts['created_at_ts'] = display_accounts['created_at_ts'].dt.strftime('%Y-%m-%d %H:%M AZ')
+                display_accounts['updated_at_ts'] = display_accounts['updated_at_ts'].dt.strftime('%Y-%m-%d %H:%M AZ')
+                display_accounts['subscription_period_end'] = display_accounts['subscription_period_end'].dt.strftime('%Y-%m-%d %H:%M AZ')
                 display_accounts['subscription_status'] = display_accounts['subscription_status'].replace('', '-')
                 display_accounts.columns = ['Email', 'Plan', 'Sub Status', 'Sub Expires', 'Created At', 'Updated At', 'User ID']
 
@@ -1700,7 +1723,7 @@ elif section == "🆕 New Accounts":
                     st.line_chart(daily_newsletter)
 
                 display_subscribers = filtered_subscribers[['email', 'source', 'subscribed_at_ts']].copy()
-                display_subscribers['subscribed_at_ts'] = display_subscribers['subscribed_at_ts'].dt.strftime('%Y-%m-%d %H:%M UTC')
+                display_subscribers['subscribed_at_ts'] = display_subscribers['subscribed_at_ts'].dt.strftime('%Y-%m-%d %H:%M AZ')
                 display_subscribers.columns = ['Email', 'Source', 'Subscribed At']
                 st.dataframe(display_subscribers, use_container_width=True, hide_index=True)
 
@@ -4150,7 +4173,7 @@ elif section == "🔀 Team Merge Manager":
                             st.divider()
 
                             st.write(f"**Merged by:** {merge.get('merged_by', 'N/A')}")
-                            st.write(f"**Merged at:** {merge.get('merged_at', 'N/A')}")
+                            st.write(f"**Merged at:** {format_az(merge.get('merged_at')) or 'N/A'}")
                             st.write(f"**Reason:** {merge.get('merge_reason', 'No reason provided')}")
 
                             # Revert button
@@ -4536,11 +4559,11 @@ elif section == "✏️ Manual Team Edit":
 
                     with meta_col2:
                         st.text_input("Birth Year", value=str(team.get('birth_year', '')), disabled=True)
-                        st.text_input("Created At", value=str(team.get('created_at', ''))[:19], disabled=True)
+                        st.text_input("Created At", value=format_az(team.get('created_at'), '%Y-%m-%d %H:%M:%S'), disabled=True)
 
                     with meta_col3:
-                        st.text_input("Updated At", value=str(team.get('updated_at', ''))[:19] if team.get('updated_at') else '', disabled=True)
-                        st.text_input("Last Scraped", value=str(team.get('last_scraped_at', ''))[:19] if team.get('last_scraped_at') else '', disabled=True)
+                        st.text_input("Updated At", value=format_az(team.get('updated_at'), '%Y-%m-%d %H:%M:%S'), disabled=True)
+                        st.text_input("Last Scraped", value=format_az(team.get('last_scraped_at'), '%Y-%m-%d %H:%M:%S'), disabled=True)
 
                     # Submit button
                     submitted = st.form_submit_button("💾 Save Changes", type="primary", use_container_width=True)
@@ -4556,7 +4579,7 @@ elif section == "✏️ Manual Team Edit":
                                 'state_code': new_state_code if new_state_code else None,
                                 'age_group': new_age_group,
                                 'gender': new_gender,
-                                'updated_at': datetime.now().isoformat()
+                                'updated_at': datetime.now(timezone.utc).isoformat()
                             }
 
                             # Execute update
@@ -4588,7 +4611,7 @@ elif section == "✏️ Manual Team Edit":
                             execute_with_retry(
                                 lambda: db.table('teams').update({
                                     'is_deprecated': False,
-                                    'updated_at': datetime.now().isoformat()
+                                    'updated_at': datetime.now(timezone.utc).isoformat()
                                 }).eq('team_id_master', team['team_id_master'])
                             )
                             st.success("✅ Team restored!")
@@ -4605,7 +4628,7 @@ elif section == "✏️ Manual Team Edit":
                                 execute_with_retry(
                                     lambda: db.table('teams').update({
                                         'is_deprecated': True,
-                                        'updated_at': datetime.now().isoformat()
+                                        'updated_at': datetime.now(timezone.utc).isoformat()
                                     }).eq('team_id_master', team['team_id_master'])
                                 )
                                 st.success("Team deprecated")
@@ -4657,7 +4680,7 @@ elif section == "✏️ Manual Team Edit":
                                     st.write(f"**Status:** {alias.get('review_status', 'N/A')}")
                                     if alias.get('division'):
                                         st.write(f"**Division:** {alias['division']}")
-                                    st.write(f"**Created:** {str(alias.get('created_at', ''))[:10]}")
+                                    st.write(f"**Created:** {format_az(alias.get('created_at'), '%Y-%m-%d')}")
 
                                 # Edit alias
                                 st.markdown("---")
@@ -4797,7 +4820,7 @@ elif section == "✏️ Manual Team Edit":
                                         'match_method': new_alias_method,
                                         'review_status': 'approved',
                                         'division': new_alias_division if new_alias_division else None,
-                                        'created_at': datetime.now().isoformat()
+                                        'created_at': datetime.now(timezone.utc).isoformat()
                                     }
 
                                     execute_with_retry(
@@ -4989,7 +5012,7 @@ elif section == "🔎 Team Discovery Review":
     # ------------------------------------------------------------------
     @st.cache_data(ttl=60, show_spinner="Loading discovered teams...")
     def load_discovered_teams(_days: int):
-        cutoff = (datetime.now() - timedelta(days=_days)).isoformat()
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=_days)).isoformat()
 
         # Fetch aliases created by discover script (direct_id method, recent)
         page_size = 1000
@@ -5136,7 +5159,7 @@ elif section == "🔎 Team Discovery Review":
                 "Gender": r["gender"],
                 "State": r["state_code"],
                 "Games": r["games"],
-                "Created": r["created_at"][:10] if r["created_at"] else "",
+                "Created": format_az(r["created_at"], '%Y-%m-%d'),
             }
             for r in disc_rows
         ])
@@ -5178,7 +5201,7 @@ elif section == "🔎 Team Discovery Review":
                     st.text(f"Master ID:    {row['team_id_master']}")
                     st.text(f"Provider ID:  {row['provider_team_id']}")
                     st.text(f"Games:        {row['games']}")
-                    st.text(f"Created:      {row['created_at']}")
+                    st.text(f"Created:      {format_az(row['created_at'])}")
 
                 # Delete button
                 btn_col1, btn_col2, _ = st.columns([1, 1, 3])
@@ -5238,7 +5261,7 @@ elif section == "🔎 Team Discovery Review":
         st.download_button(
             label="📥 Download CSV",
             data=csv_data,
-            file_name=f"team_discovery_review_{datetime.now().strftime('%Y%m%d')}.csv",
+            file_name=f"team_discovery_review_{datetime.now(ARIZONA).strftime('%Y%m%d')}.csv",
             mime="text/csv",
         )
 
@@ -5866,7 +5889,7 @@ elif section == "🔄 Scrape Queue":
     if failures:
         fail_display = [
             {
-                "Failed at": (r.get("completed_at") or "")[:19],
+                "Failed at": format_az(r.get("completed_at"), '%Y-%m-%d %H:%M:%S'),
                 "Team": r.get("team_name") or "(unknown)",
                 "Type": REQUEST_TYPE_LABELS.get(r.get("request_type") or "", r.get("request_type") or ""),
                 "Priority": r.get("priority") or "",
@@ -5909,8 +5932,8 @@ elif section == "🔄 Scrape Queue":
     def fetch_upcoming_game_dates(days_ahead: int = UPCOMING_DAYS):
         """Return only the game_date column for upcoming games — counts only,
         no team/competition detail. Paginates so the count isn't capped at 1k."""
-        today = datetime.now(timezone.utc).date().isoformat()
-        horizon = (datetime.now(timezone.utc).date() + timedelta(days=days_ahead)).isoformat()
+        today = datetime.now(ARIZONA).date().isoformat()
+        horizon = (datetime.now(ARIZONA).date() + timedelta(days=days_ahead - 1)).isoformat()
         rows = fetch_all_rows(
             db.table("games")
             .select("game_date")
@@ -5925,7 +5948,7 @@ elif section == "🔄 Scrape Queue":
     st.caption(f"{len(upcoming_dates):,} upcoming game(s) in the next {UPCOMING_DAYS} days")
 
     if upcoming_dates:
-        today_date = datetime.now(timezone.utc).date()
+        today_date = datetime.now(ARIZONA).date()
         # Full date range so days with zero games still appear as bars.
         all_days = pd.date_range(
             start=today_date,
@@ -6016,13 +6039,13 @@ elif section == "🚫 Game Exclusion Manager":
             with excl_col2:
                 excl_start_date = st.date_input(
                     "Start Date",
-                    value=datetime.now().date() - timedelta(days=30),
+                    value=datetime.now(ARIZONA).date() - timedelta(days=30),
                     key="excl_start_date"
                 )
             with excl_col3:
                 excl_end_date = st.date_input(
                     "End Date",
-                    value=datetime.now().date(),
+                    value=datetime.now(ARIZONA).date(),
                     key="excl_end_date"
                 )
 

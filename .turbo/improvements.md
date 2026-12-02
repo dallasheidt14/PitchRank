@@ -3804,3 +3804,23 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `_Rpc._revert` in `tests/unit/test_apply_vetted_team_merges.py`; `point_back` in `scripts/apply_vetted_team_merges.py`
 - **Why**: The real `revert_team_merge` moves every alias on the survivor whose `provider_team_id` appears on a game side filed under the restored row, which can carry the survivor's own id or a third squad's onto the restored row. The double only deletes the map row and clears `is_deprecated`, and `point_back` repoints only the logged rows still on the survivor, so no `--revert` test can see an alias the RPC misplaced. Give the double the production rule and add a test with a restored-row game carrying the survivor's own id. The rule itself is covered by `check_revert_rpc_alias_rule` in `scripts/check_merge_skill_assumptions.py`, which fails when the function body changes.
 - **Noted**: 2026-12-01
+
+### Stamp opponent-discovery teams and aliases, and Clear Queue scrape times, in UTC, not the machine's local time
+
+- **ID**: IMP-423
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `create_team_and_alias` in `scripts/discover_teams_from_opponents.py` (`created_at` on its `teams` insert and its `team_alias_map` upsert); `_bulk_log_team_scrapes` in `scripts/drain_queue.py` (`now_iso`, written to `team_scrape_log.scraped_at` and `teams.last_scraped_at`)
+- **Why**: A naive local timestamp is stored as if it were UTC. The scheduled runs (`unknown-opponent-hygiene-weekly.yml`, `clear-queue.yml`, both `ubuntu-latest`) write UTC and are unaffected, but a local run in Arizona (UTC-7) stores these times 7 hours early. The admin dashboard reads stored times as UTC and shows them in Arizona time (`format_az` in `dashboard.py`), so such rows display 7 hours early (a team's "Created At" and "Last Scraped", an alias's "Created") and Team Discovery's "Created within" window drops them 7 hours early. Same defect as "Stamp new team aliases in UTC, not the importing machine's local time" and "Stamp Clear Queue's completed_at in UTC", which names `_finalize_queue_items` only. Older rows cannot be corrected reliably, since nothing records which machine wrote them. Use `datetime.now(timezone.utc)`.
+- **Noted**: 2026-12-02
+
+### Cap or page Team Discovery Review's per-team cards
+
+- **ID**: IMP-424
+- **Status**: open
+- **Type**: direct
+- **Category**: performance
+- **Where**: the `for idx, row in enumerate(disc_rows):` loop in the Team Discovery Review section of `dashboard.py`, which draws one `st.expander` card per alias that `load_discovered_teams` returns
+- **Why**: The page draws every card on every rerun, uncapped. On 2026-12-02 the default "Last 7 days" window held 1,811 `direct_id` aliases and "Last 30 days" 8,009 (SQL count). A view-only smoke test on production reported 34-95 s per Sort-by rerun at 7 days, and the 30-day view never finished rendering; Streamlit kept rendering a closed tab and logged about 2.2M closed-socket errors. The overview table above already lists every row, so cap the cards (the scrape-status list stops at 100) or page them.
+- **Noted**: 2026-12-02
