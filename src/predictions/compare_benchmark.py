@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from scripts.evaluate_prospective_match_predictions import _extract_prediction_payload, _safe_json
+from scripts.review_compare_january import AMENDMENT, has_amendment
 from src.predictions.evaluation_reporting import (
     OUTCOME_ORDER,
     PROBABILITY_COLUMNS,
@@ -33,7 +34,7 @@ class BenchmarkConfig:
     test_end: str
     temperatures: tuple[float, ...] = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
     minimum_games: int = 200
-    minimum_events: int = 3
+    minimum_events: int | None = 3
     bootstrap_samples: int = 1000
     seed: int = 20260920
     train_start: str | None = None
@@ -56,7 +57,10 @@ class BenchmarkConfig:
             raise ValueError("Pre-outcome experiments require a frozen model signature.")
         if not self.temperatures or any(not _finite(t) or t <= 0 for t in self.temperatures):
             raise ValueError("Temperatures must be finite and positive.")
-        if self.minimum_games < 1 or self.minimum_events < 2 or self.bootstrap_samples < 100:
+        if self.minimum_events is None and not has_amendment("calibration", self.model_signature):
+            raise ValueError("Only the amended January review has a descriptive group count.")
+        invalid_events = self.minimum_events is not None and self.minimum_events < 2
+        if self.minimum_games < 1 or invalid_events or self.bootstrap_samples < 100:
             raise ValueError("Require positive game coverage, at least two events, and at least 100 resamples.")
 
 
@@ -91,10 +95,12 @@ def config_from_manifest(manifest: dict) -> BenchmarkConfig:
                 "scoring": "log_loss_and_multiclass_brier", "outcome_policy": "unchanged"}
     if policy != expected or not manifest.get("model_signature") or not manifest.get("first_code_revision"):
         raise ValueError("Missing or altered experiment policy or identity.")
+    amended = has_amendment("calibration", manifest["model_signature"]) and manifest["test_end"] == "2027-01-10"
     return BenchmarkConfig(
         manifest["model_version"], manifest["train_end"], manifest["test_start"], manifest["test_end"],
         train_start=manifest["development_start"], model_signature=manifest["model_signature"],
-        candidate_source="pre_outcome", minimum_games=1000, minimum_events=20)
+        candidate_source="pre_outcome", minimum_games=1000,
+        minimum_events=None if amended else 20)
 
 
 def _gender(value: Any) -> str:
@@ -384,10 +390,14 @@ def run_benchmark(
     if not sealed and not frame.empty:
         # Source summaries use the same eligible groups as the paired experiment.
         write_evaluation_bundle(frame[~frame["event_group"].isin(overlap)], output_dir, prefix="source")
+    if config.minimum_events is None:
+        report["review_amendment"] = AMENDMENT
     blockers = []
     for label, part in (("development", train), ("holdout", test)):
         coverage = _coverage(part)
-        if coverage["games"] < config.minimum_games or coverage["events"] < config.minimum_events:
+        if coverage["games"] < config.minimum_games or (
+            config.minimum_events is not None and coverage["events"] < config.minimum_events
+        ):
             blockers.append(f"Insufficient {label} coverage: {coverage['games']} games / {coverage['events']} events.")
     if sealed:
         report.update(status="collecting", blockers=["Holdout is sealed until after its final UTC date."])
@@ -398,8 +408,10 @@ def run_benchmark(
         candidate = apply_temperature(test, temperature, config.candidate_source)
         baseline_summary = write_evaluation_bundle(test, output_dir, prefix="holdout_baseline")
         candidate_summary = write_evaluation_bundle(candidate, output_dir, prefix="holdout_candidate")
-        interval = paired_event_interval(test, candidate, samples=config.bootstrap_samples, seed=config.seed)
-        improved = interval[1] < 0 and candidate_summary["brier_score"] < baseline_summary["brier_score"]
+        interval = (paired_event_interval(test, candidate, samples=config.bootstrap_samples, seed=config.seed)
+                    if report["holdout"]["events"] >= 2 else None)
+        improved = (interval is not None and interval[1] < 0
+                    and candidate_summary["brier_score"] < baseline_summary["brier_score"])
         report.update(selected_temperature=temperature, development_candidates=candidates,
                       baseline=baseline_summary, candidate=candidate_summary,
                       log_loss_delta_interval_95=interval, candidate_improves_holdout=bool(improved))
@@ -422,7 +434,8 @@ def run_benchmark(
     (output_dir / "benchmark.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     text = ["# Compare calibration benchmark", "", f"Status: {report['status']}",
             f"Source model: {config.model_version}. Current model: {current_model_version}.",
-            f"Development: {len(train)} games. Holdout: {len(test)} games.",
+            f"Development: {len(train)} games across {report['development']['events']} groups. "
+            f"Holdout: {len(test)} games across {report['holdout']['events']} groups.",
             f"Four-goal risk coverage in holdout: {report['holdout']['four_goal_probability_games']}/{len(test)}.",
             "Production predictions were not changed.", ""]
     if "selected_temperature" in report:

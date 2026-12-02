@@ -180,8 +180,9 @@ LINKED_OUTCOMES = frozenset({"already_linked", "linked_existing", "relinked", "c
 _EVENT_URL = re.compile(
     r"^https://([a-z0-9][a-z0-9-]*\.athletes2events\.com)/events/(\d+)(?:[/?]\S*)?$", re.IGNORECASE | re.ASCII
 )
+# Either spelling: "Event Dates: From Sep 05, 2026 to ..." or "Event Date: Nov 27, 2026 to ...".
 _EVENT_DATES = re.compile(
-    r"Event Dates:\s*From\s+([A-Za-z]{3}\s+\d{1,2},\s*\d{4})\s+to\s+([A-Za-z]{3}\s+\d{1,2},\s*\d{4})"
+    r"Event Dates?:\s*(?:From\s+)?([A-Za-z]{3}\s+\d{1,2},\s*\d{4})\s+to\s+([A-Za-z]{3}\s+\d{1,2},\s*\d{4})"
 )
 _DIVISION_LABEL = re.compile(
     r"(Boys|Girls)\s*-\s*U(\d{1,2})\s*\(\s*Born on or after:\s*([A-Za-z]{3}\s+\d{1,2},\s*\d{4})\s*\)", re.IGNORECASE
@@ -238,11 +239,12 @@ _CLUB_STOP = re.compile(
     r"|RCL|ECNL\d*|ENCL|EA|RL|N\d)\b",
     re.IGNORECASE,
 )
-# The Athletes2Events roster pass's stop: a bare band ("16/17B") ends the club too, and a 19xx
-# number stays in it, as the founding year of "1974 Newark FC" rather than a birth year.
+# The Athletes2Events roster pass's stop: a bare band ("16/17B") ends the club too, and so does a
+# glued EA league ("EA2"), as "ECNL2" does in both; a 19xx number stays in it, as the founding year
+# of "1974 Newark FC" rather than a birth year.
 _A2E_CLUB_STOP = re.compile(
     r",|\(|\b(?:E?[BG]-?U-?\d{1,2}[A-Z]?|U-?\d{1,2}[A-Z]?|[BG]\d{2}(?:[/-]\d{2})?[A-Z]?|\d{2}[/-]\d{2}[BG]?"
-    r"|[BG]?20\d{2}(?:[/-]\d{2,4})?|RCL|ECNL\d*|ENCL|EA|RL|N\d)\b",
+    r"|[BG]?20\d{2}(?:[/-]\d{2,4})?|RCL|ECNL\d*|ENCL|EA\d?|RL|N\d)\b",
     re.IGNORECASE,
 )
 
@@ -413,12 +415,16 @@ def _parse_site_date(value: str) -> date:
 
 
 def parse_event(html: str, host: str, event_id: int) -> Event:
-    """Name and dates from the ``details`` page; the start date dates the season."""
+    """Name and dates from the ``details`` page; the start date dates the season.
+
+    A page with an ``h1`` names the event there, its ``h2`` reading "Details"; a page without one names
+    it in its ``h2``.
+    """
     soup = BeautifulSoup(html, "lxml")
     dates = _EVENT_DATES.search(_clean_name((soup.find("main") or soup.body or soup).get_text(" ")))
     if not dates:
         raise ScrapeFetchError(f"no event dates on the details page for event {event_id}")
-    heading = soup.find("h2")
+    heading = soup.find("h1") or soup.find("h2")
     return Event(
         host=host,
         event_id=event_id,

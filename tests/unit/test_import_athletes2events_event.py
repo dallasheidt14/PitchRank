@@ -3,7 +3,8 @@
 The fixtures under tests/fixtures/athletes2events/ are trimmed from Crossfire's
 2026 ZF Labor Day Challenge (event 130), as the site serves them, with every
 ``img`` ``src`` emptied: they are presigned S3 URLs carrying the host's AWS access
-key id, and this repo is public.
+key id, and this repo is public. ``details_2026_redesign.html`` is Surf Cup's
+event 183 details page as the redesigned site serves it, emptied the same way.
 """
 
 import csv
@@ -107,6 +108,13 @@ class TestParseEvent:
 
         assert (event.start, event.end) == (date(2026, 9, 5), date(2026, 9, 7))
         assert event.name == "2026 ZF Labor Day Challenge"
+
+    def test_the_redesigned_details_page_dates_and_names_the_event(self):
+        """It writes "Event Date: Nov 27, 2026 to Nov 29, 2026" and names the event in an h1 above a "Details" h2."""
+        event = a2e.parse_event(_fixture("details_2026_redesign.html"), SOMSPORTS, 183)
+
+        assert (event.start, event.end) == (date(2026, 11, 27), date(2026, 11, 29))
+        assert event.name == "Surf College Cup Olders"
 
     def test_the_season_comes_from_the_start_date_not_the_wall_clock(self):
         assert _event().season == 2026
@@ -387,6 +395,11 @@ class TestSplitClub:
     )
     def test_the_athletes2events_stop_ends_the_club_at_a_bare_band_and_keeps_a_founding_year(self, name, clubs):
         assert a2e.split_club(name, SOMSPORTS, stop=a2e._A2E_CLUB_STOP) == clubs
+
+    @pytest.mark.parametrize("name", ["CC Surf EA2 BU16", "CC Surf EA1 BU16", "CC Surf EA BU16"])
+    def test_the_athletes2events_stop_ends_the_club_at_either_ea_league(self, name):
+        """As at ``ECNL2``: left in the club, a glued EA league is struck from the name the created team keeps."""
+        assert a2e.split_club(name, SOMSPORTS, stop=a2e._A2E_CLUB_STOP) == ("CC Surf", "CC Surf")
 
     @pytest.mark.parametrize(
         "name, clubs",

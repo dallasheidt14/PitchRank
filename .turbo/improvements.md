@@ -2789,6 +2789,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the club gate in `Athletes2EventsGameMatcher._fuzzy_match_once` (`src/models/athletes2events_matcher.py`), inherited by `TourneyCentralGameMatcher`, `DemosphereGameMatcher` and `HtgSportsGameMatcher`
 - **Why**: `club_from_team_name` takes the words before the first age token, so the stored `SPORTING BV Real Madrid 16/17` reads club `SPORTING BV Real Madrid`; its `club_name` is `Sporting Blue Valley`; neither equals HTG's `SPORTING BV`, so the existing team is skipped and a duplicate is created. Measured 2026-11-09 on the two Heartland HTG events: 4 of 274 would-be new teams had an existing team of the same name (one with its words reordered, `North Surf ECNL RL B2013/14`, was left to be created), and two more a near-identical one (`SPORTING BV Academy 15`, `SPORTING BV Pre-NAL 15`). Accepting a stored name that starts with a 2+-word provider club linked only 6 more and sent 18 weak reviews pairing different Sporting BV nickname squads, so that variant is not the fix; five of these teams were linked by hand with `manual` aliases instead.
 - **Noted**: 2026-11-09
+- **Update (2026-12-01)**: Athletes2Events shows it too. Event 183's guarded dry run created `Fire FC Premier 09G` (u19 Female UT) and `Cal Magic N1 B2010/11 East (CA)` (u16 Male CA) although live rows carry exactly those names on the same board and state, filed under the longer clubs `Fire FC Utah` and `California Magic Soccer Club`.
 
 ### Pin that a roster-pass provider's pipeline branch never builds a team-creating matcher
 
@@ -3178,6 +3179,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `squad_marks("Lincoln City FC N1 B2012/13 (NE)")` returns `directions={"northeast"}` (checked 2026-11-16), so `squads_conflict` refuses that stored row for "LCFC U14 Boys National N1" and a guarded dry run of HTG event 14130 would create a duplicate. 69 live team names end in a direction-shaped parenthesised tag, 51 in KS/MO/NE/IA/OK/AR. Strip a trailing parenthesised two-letter state code before reading squad marks, and before the squad-word reader, where `ne` against the team's `National` refuses the same row by itself.
 - **Noted**: 2026-11-16
 - **Update (2026-11-16)**: the squad-word reader now drops a trailing bracketed US state code (`_without_state_tag` in `src/models/squad_word_rules.py`); the shared squad gate still reads `(NE)` as northeast.
+- **Update (2026-12-01)**: the helper moved to `without_state_tag` in `src/models/tournament_name_gates.py`, and Athletes2Events' `_squad_marks` drops a closing state tag before the shared gate, so Athletes2Events, Tourney Central, HTG Sports, Heartland, Demosphere and YSSL no longer read `(NE)` as northeast. Soccer Events Group's `squad_marks` still does, and also reads the `10` of a `2009/10` band as squad 10 (`FC Lake County 09/10 Select` -> 10), which Athletes2Events now masks (`_BIRTH_YEAR_BAND`). Owner chose to leave Soccer Events Group for its own change with a replay of its events.
 
 ### Let the drivers tell the squad-word rules where a club spelling came from
 
@@ -3339,6 +3341,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `squad_numbers` and `squad_number_fits` in `src/models/tournament_name_gates.py`, read in `_fuzzy_match_once`'s candidate loop; `_presplit` in `src/models/athletes2events_matcher.py`
 - **Why**: `squad_numbers` skips a digit glued to a label (`EA2`, `NL1`, `RCL2` are pinned as non-numbers) and `NL` is not a tier word, so the one-sided rule reads `NL2` as unnumbered: on the matcher's test double `Legends G2010/11 NL2` auto-links a stored `... NL 1` (fuzzy_auto 1.0) over `... NL 2` (reproduced 2026-11-19; origin/main sends it to review). Over the 860 saved event 130/137/198 names, glued label digits appear only as `EA2` (9), `MLS2` (1) and `NL1` (1): `EA2`/`MLS2` cannot reach it because a spaced stored form reads the EA/MLS tier the glued form lacks, and `NL1` reads correctly as squad 1. Not taken: treating a glued side as unknown (a reviewer's experiment showed it lets `EA2 Blue` auto-link `EA2 Blue 2`), and reading every glued digit as a number (changes the EA2 teams' current links; whether `EA2` names a squad or a division is unverified). A fix needs its own case table and the owner's reading of `EA2`/`NL2`.
 - **Noted**: 2026-11-19
+- **Update (2026-12-01)**: `EA2` now reads as its own league tier `ea2` on both sides (`_presplit` joins `EA 2`/`EA-2` into `EA2` and folds a glued `EA1` to `EA`; `_TIER_EXTRA` in `src/models/athletes2events_matcher.py`), settled as a league from 190 stored GotSport names carrying EA2 beside 640 plain EA, so EA2 is out of this entry; `NL2` and `MLS2` remain.
 
 ### Find why a Compare capture test fails in the full suite but passes alone
 
@@ -3758,6 +3761,30 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: A single birth year fits two boards, and an operator band recheck can move a linked team to the other one; a driver whose own reading of the name gives the first board then refuses the link in `off_board_links` and the scheduled run goes red, which is what happened to Heartland on 2026-11-23. The owner approved accepting such a link for Heartland only (2026-11-30). Extending it is the owner's call. The repeated `("already_linked", "linked_existing", "relinked")` tuple would then belong in the shared helper module IMP-389 proposes.
 - **Noted**: 2026-11-30
 
+### Read the age of Athletes2Events names the roster pass leaves out as a single ambiguous birth year
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `age_from_name` and the roster age reading in `build_roster` (`scripts/import_athletes2events_event.py`)
+- **Why**: Event 183's guarded dry run (2026-12-01) left out 38 teams, every one "birth year N could be N or N+1"; 21 of them carry `U18/19`, a 2007/08 or 2008/09 band, or play in a U19 division, so most look readable as u19. `FRAM SC, GA09/10, Pineda` read no age from its name (the league is glued to the band) and fell back to its division, correct there only because the division matched.
+- **Noted**: 2026-12-01
+
+### Stop reading a band's trailing gender letter as an Athletes2Events squad letter
+
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `_LETTER_ON_YEAR` and `_squad_marks` in `src/models/athletes2events_matcher.py`
+- **Why**: `_squad_marks("Placer United 2009/10B ECNL RL")` returns squad code `squad-b` (checked 2026-12-01): `_LETTER_ON_YEAR` splits the boys letter off `2009/10B` as if it were squad B, so against a stored row carrying another squad code (an `RCL1`) the code sets differ and a duplicate is created. Surf Cup writes `2009/10B` often; a real squad letter (`B15C`) must keep reading.
+- **Noted**: 2026-12-01
+
+### End a guessed club at a glued EA league in the default club stop
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `_CLUB_STOP` and `split_club` in `scripts/import_athletes2events_event.py`, used by the Tourney Central, HTG Sports, Heartland and Demosphere drivers
+- **Why**: `split_club("CC Surf EA2 BU16", <non-Athletes2Events host>)` returns club `CC Surf EA2` (checked 2026-12-01), so a team with a blank club cell is filed under that club with its name cut to `BU16`. `_A2E_CLUB_STOP` already stops at `EA\d?` (`CC Surf`), as both stops do at `ECNL\d*`; whether the other drivers should share it is the owner's call (Athletes2Events-only rules, 2026-11-19).
+- **Noted**: 2026-12-01
+
 ### Move the bot-merge unwind scripts into the merging-duplicate-teams skill
 
 - **ID**: IMP-420
@@ -3786,4 +3813,24 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: testing
 - **Where**: every `*.test.tsx` under `frontend/` that sets a controlled field through the native `value` setter (`Object.getOwnPropertyDescriptor(…, 'value')`) or dispatches `new Event('submit', ...)` on a form; target `frontend/test/`, with `fill` in `frontend/components/MatchBalanceInquiryForm.test.tsx` (input and textarea) as the model
 - **Why**: On 2026-12-02 a grep found the value-setter copy in 12 test files and the submit dispatch in 5. A React or happy-dom change to how controlled inputs see value writes would need the same fix in each. Grep for both patterns again when starting. Raised by review of the member-paywall fix; owner chose to note it for later.
+- **Noted**: 2026-12-02
+
+### Stamp opponent-discovery teams and aliases, and Clear Queue scrape times, in UTC, not the machine's local time
+
+- **ID**: IMP-423
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `create_team_and_alias` in `scripts/discover_teams_from_opponents.py` (`created_at` on its `teams` insert and its `team_alias_map` upsert); `_bulk_log_team_scrapes` in `scripts/drain_queue.py` (`now_iso`, written to `team_scrape_log.scraped_at` and `teams.last_scraped_at`)
+- **Why**: A naive local timestamp is stored as if it were UTC. The scheduled runs (`unknown-opponent-hygiene-weekly.yml`, `clear-queue.yml`, both `ubuntu-latest`) write UTC and are unaffected, but a local run in Arizona (UTC-7) stores these times 7 hours early. The admin dashboard reads stored times as UTC and shows them in Arizona time (`format_az` in `dashboard.py`), so such rows display 7 hours early (a team's "Created At" and "Last Scraped", an alias's "Created") and Team Discovery's "Created within" window drops them 7 hours early. Same defect as "Stamp new team aliases in UTC, not the importing machine's local time" and "Stamp Clear Queue's completed_at in UTC", which names `_finalize_queue_items` only. Older rows cannot be corrected reliably, since nothing records which machine wrote them. Use `datetime.now(timezone.utc)`.
+- **Noted**: 2026-12-02
+
+### Cap or page Team Discovery Review's per-team cards
+
+- **ID**: IMP-424
+- **Status**: open
+- **Type**: direct
+- **Category**: performance
+- **Where**: the `for idx, row in enumerate(disc_rows):` loop in the Team Discovery Review section of `dashboard.py`, which draws one `st.expander` card per alias that `load_discovered_teams` returns
+- **Why**: The page draws every card on every rerun, uncapped. On 2026-12-02 the default "Last 7 days" window held 1,811 `direct_id` aliases and "Last 30 days" 8,009 (SQL count). A view-only smoke test on production reported 34-95 s per Sort-by rerun at 7 days, and the 30-day view never finished rendering; Streamlit kept rendering a closed tab and logged about 2.2M closed-socket errors. The overview table above already lists every row, so cap the cards (the scrape-status list stops at 100) or page them.
 - **Noted**: 2026-12-02
