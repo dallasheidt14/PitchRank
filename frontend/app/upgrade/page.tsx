@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { safeTeamPath } from '@/lib/auth/emailTokens';
+import { hasPremiumPlan } from '@/lib/plan';
 import { startCheckout } from '@/lib/stripe/client';
 import { useUser } from '@/hooks/useUser';
 import { useLivePromotion } from '@/hooks/useLivePromotion';
@@ -77,6 +78,27 @@ function saleAttribution(searchParams: URLSearchParams, pageSource: string) {
     source: pageSource,
     ...mergeAttribution(attributionFromParams(searchParams), readAttribution()),
   });
+}
+
+const MEMBER_FORWARD_KEY = 'pitchrank_member_forward';
+const MEMBER_FORWARD_WINDOW_MS = 60_000;
+
+/**
+ * Opens the team a signed-in member tapped, with a full load so the server checks their plan.
+ * Not back to the team it last forwarded to within the past minute: when middleware cannot
+ * confirm a session the browser still holds (Supabase Auth timing out, say), it sends the member
+ * straight back here, and forwarding again would bounce between the two pages for as long as
+ * that lasts.
+ */
+function forwardMemberOnce(teamPath: string) {
+  try {
+    const last = JSON.parse(window.sessionStorage.getItem(MEMBER_FORWARD_KEY) ?? 'null');
+    if (last?.path === teamPath && Date.now() - last.at < MEMBER_FORWARD_WINDOW_MS) return;
+    window.sessionStorage.setItem(MEMBER_FORWARD_KEY, JSON.stringify({ path: teamPath, at: Date.now() }));
+  } catch {
+    return;
+  }
+  window.location.replace(teamPath);
 }
 
 export default function UpgradePage() {
@@ -154,6 +176,11 @@ function UpgradePageContent() {
       cancelled = true;
     };
   }, [tappedTeamId]);
+
+  // An admin previewing a sale stays, to see the sale line in the tapped-team banner.
+  useEffect(() => {
+    if (tappedTeamPath && hasPremiumPlan(profile?.plan) && !preview) forwardMemberOnce(tappedTeamPath);
+  }, [profile, tappedTeamPath, preview]);
 
   // Track page view once per mount, regardless of param changes
   useEffect(() => {

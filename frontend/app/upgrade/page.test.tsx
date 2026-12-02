@@ -524,3 +524,142 @@ describe('UpgradePage during a sale', () => {
     });
   });
 });
+
+describe('UpgradePage for a signed-in member', () => {
+  const replace = vi.fn();
+
+  beforeEach(() => {
+    replace.mockReset();
+    vi.stubGlobal('location', { ...window.location, replace });
+    mockPreview.mockResolvedValue(null);
+    state.next = `/teams/${TEAM_ID}`;
+    state.user = { id: 'member' };
+  });
+
+  async function remount() {
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render();
+  }
+
+  it('opens the team a premium member tapped with a full page load', async () => {
+    state.profile = { plan: 'premium' };
+    await render();
+    expect(replace).toHaveBeenCalledWith(`/teams/${TEAM_ID}`);
+    expect(JSON.parse(window.sessionStorage.getItem('pitchrank_member_forward')!)).toEqual({
+      path: `/teams/${TEAM_ID}`,
+      at: OUTSIDE.getTime(),
+    });
+  });
+
+  it('opens the team once the profile arrives after the first render', async () => {
+    state.userLoading = true;
+    await render();
+    expect(replace).not.toHaveBeenCalled();
+
+    state.userLoading = false;
+    state.profile = { plan: 'premium' };
+    await render();
+    expect(replace).toHaveBeenCalledWith(`/teams/${TEAM_ID}`);
+  });
+
+  it('opens it for an admin too', async () => {
+    state.profile = { plan: 'admin' };
+    await render();
+    expect(replace).toHaveBeenCalledWith(`/teams/${TEAM_ID}`);
+  });
+
+  it('keeps a signed-out visitor on the paywall', async () => {
+    state.user = null;
+    await render();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('keeps a free account on the paywall', async () => {
+    state.profile = { plan: 'free' };
+    await render();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('leaves a member here when next is not a team page', async () => {
+    state.profile = { plan: 'premium' };
+    state.next = '/compare';
+    await render();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('forwards to the same team once a minute, so a server that sends them back cannot loop', async () => {
+    state.profile = { plan: 'premium' };
+    await render();
+    await remount();
+    expect(replace).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(new Date(OUTSIDE.getTime() + 59_000));
+    await remount();
+    expect(replace).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(new Date(OUTSIDE.getTime() + 61_000));
+    await remount();
+    expect(replace).toHaveBeenCalledTimes(2);
+  });
+
+  it('forwards to a different team straight away', async () => {
+    state.profile = { plan: 'premium' };
+    await render();
+    state.next = '/teams/22222222-2222-2222-2222-222222222222';
+    await remount();
+    expect(replace).toHaveBeenLastCalledWith('/teams/22222222-2222-2222-2222-222222222222');
+  });
+
+  it('stays when this tab forwarded to the same team moments ago, before the page reloaded', async () => {
+    window.sessionStorage.setItem(
+      'pitchrank_member_forward',
+      JSON.stringify({ path: `/teams/${TEAM_ID}`, at: OUTSIDE.getTime() - 5_000 })
+    );
+    state.profile = { plan: 'premium' };
+    await render();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('stays for an admin previewing a sale', async () => {
+    vi.stubGlobal('location', { search: '?promo_preview=1', replace });
+    vi.setSystemTime(new Date('2026-11-24T12:00:00Z'));
+    answerPromotion('upcoming');
+    state.userLoading = true;
+    await render();
+    await settle();
+
+    state.userLoading = false;
+    state.profile = { plan: 'admin' };
+    await render();
+    await settle();
+    expect(container.querySelector('#sale')).not.toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('stays on the page when the forward cannot be recorded', async () => {
+    state.profile = { plan: 'premium' };
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    });
+    await render();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('stays on the page when session storage is unavailable', async () => {
+    state.profile = { plan: 'premium' };
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+    });
+    await render();
+    expect(replace).not.toHaveBeenCalled();
+  });
+});

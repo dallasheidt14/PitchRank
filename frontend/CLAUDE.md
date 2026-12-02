@@ -448,6 +448,8 @@ RESEND_API_KEY
 - Mock Stripe/Supabase with `vi.mock()` and `vi.hoisted()` for hoisted mock refs
 - `flatten` lists the elements a server component returns, but it never calls a child component, so whatever a child renders is invisible to it. A guard about output a child could emit (JSON-LD from a `*Schema` component, say) has to call those children itself; see the board page test
 - Read JSON-LD from the element's raw `dangerouslySetInnerHTML.__html`, not from a rendered `<script>`'s `textContent`: happy-dom decodes HTML entities there, which crawlers never do, so an entity-escaped answer would compare equal
+- A `useUser` double must hand over the profile after the first render, as the real hook does (it starts `null` and fetches): one that returns it at mount lets an effect that only runs at mount pass a test it would fail in production. See the member tests in `app/upgrade/page.test.tsx`
+- `vi.stubGlobal('location', { ...window.location, assign })` copies nothing from happy-dom's `Location`, whose fields live on its prototype, so the stub holds only what you list; add `search` yourself when the code under test reads it
 - CI: `frontend-test` job in `.github/workflows/ci.yml`
 
 ### E2E Tests (Playwright)
@@ -536,3 +538,9 @@ RESEND_API_KEY
 26. **Work a route does after responding goes through Next's `after()`** — Vercel freezes the
     function once it responds, so a bare promise (`void x()`, `x().catch(...)`) stalls or dies and its write is
     lost with no error. Pass the promise, or an `async` callback, to `after()`; awaiting before the response also works.
+27. **A page that signs the browser in leaves with a full page load** (`window.location.assign`), as `/login`,
+    `/reset-password` and `/upgrade/success` do. Next's client route cache keeps the redirect a team link got
+    while signed out (middleware's `/upgrade?next=…`) for about five minutes, and `router.refresh()` clears only
+    the segment cache (checked in next@16.2.6's `segment-cache` and `refresh-reducer`), so `router.push` after a
+    sign-in can replay the paywall to a paying member without asking the server. A full load also gives the
+    layout's `useUser` (the header) the new session when the sign-in happened in a server action.
