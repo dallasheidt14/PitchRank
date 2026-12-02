@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,7 +14,6 @@ import { useUser } from '@/hooks/useUser';
 import { updatePassword } from './actions';
 
 export default function ResetPasswordPage() {
-  const router = useRouter();
   const { user } = useUser();
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -69,8 +67,9 @@ export default function ResetPasswordPage() {
         <CardFooter className="flex justify-center">
           <Button
             onClick={() => {
-              router.push(teamPath ?? '/rankings');
-              router.refresh();
+              // A full load, so the header's useUser, mounted before the emailed
+              // link signed this browser in, sees the session.
+              window.location.assign(teamPath ?? '/rankings');
             }}
           >
             {teamPath ? 'Go to your team' : 'Go to rankings'}

@@ -3805,6 +3805,16 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: The real `revert_team_merge` moves every alias on the survivor whose `provider_team_id` appears on a game side filed under the restored row, which can carry the survivor's own id or a third squad's onto the restored row. The double only deletes the map row and clears `is_deprecated`, and `point_back` repoints only the logged rows still on the survivor, so no `--revert` test can see an alias the RPC misplaced. Give the double the production rule and add a test with a restored-row game carrying the survivor's own id. The rule itself is covered by `check_revert_rpc_alias_rule` in `scripts/check_merge_skill_assumptions.py`, which fails when the function body changes.
 - **Noted**: 2026-12-01
 
+### Share one typing and submit helper across the frontend page tests
+
+- **ID**: IMP-422
+- **Status**: open
+- **Type**: direct
+- **Category**: testing
+- **Where**: every `*.test.tsx` under `frontend/` that sets a controlled field through the native `value` setter (`Object.getOwnPropertyDescriptor(…, 'value')`) or dispatches `new Event('submit', ...)` on a form; target `frontend/test/`, with `fill` in `frontend/components/MatchBalanceInquiryForm.test.tsx` (input and textarea) as the model
+- **Why**: On 2026-12-02 a grep found the value-setter copy in 12 test files and the submit dispatch in 5. A React or happy-dom change to how controlled inputs see value writes would need the same fix in each. Grep for both patterns again when starting. Raised by review of the member-paywall fix; owner chose to note it for later.
+- **Noted**: 2026-12-02
+
 ### Stamp opponent-discovery teams and aliases, and Clear Queue scrape times, in UTC, not the machine's local time
 
 - **ID**: IMP-423

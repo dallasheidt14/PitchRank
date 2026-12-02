@@ -4,12 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 
 const TEAM_PATH = '/teams/11111111-1111-1111-1111-111111111111';
 
-const { mockPush, mockUser } = vi.hoisted(() => ({
-  mockPush: vi.fn(),
-  mockUser: vi.fn(),
-}));
+const { mockUser } = vi.hoisted(() => ({ mockUser: vi.fn() }));
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush, refresh: vi.fn() }) }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: mockUser(), isLoading: false }) }));
 vi.mock('../actions', () => ({ updatePassword: vi.fn().mockResolvedValue({}) }));
 vi.mock('next/link', () => ({
@@ -20,6 +16,7 @@ import ResetPasswordPage from '../page';
 
 let container: HTMLDivElement;
 let root: Root;
+const assign = vi.fn();
 
 async function type(id: string, value: string) {
   const input = container.querySelector(`#${id}`) as HTMLInputElement;
@@ -44,6 +41,7 @@ async function setPasswordAndFindButton() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal('location', { ...window.location, assign });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -52,17 +50,18 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 describe('ResetPasswordPage, once the password is set', () => {
-  it('opens the team a new buyer tapped', async () => {
+  it('opens the team a new buyer tapped with a full page load', async () => {
     mockUser.mockReturnValue({ app_metadata: { return_to: TEAM_PATH } });
 
     const button = await setPasswordAndFindButton();
     expect(button.textContent).toBe('Go to your team');
 
     await act(async () => button.click());
-    expect(mockPush).toHaveBeenCalledWith(TEAM_PATH);
+    expect(assign).toHaveBeenCalledWith(TEAM_PATH);
   });
 
   it.each([
@@ -76,6 +75,6 @@ describe('ResetPasswordPage, once the password is set', () => {
     expect(button.textContent).toBe('Go to rankings');
 
     await act(async () => button.click());
-    expect(mockPush).toHaveBeenCalledWith('/rankings');
+    expect(assign).toHaveBeenCalledWith('/rankings');
   });
 });
