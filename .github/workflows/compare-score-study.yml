@@ -71,6 +71,9 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('revision=' + revision + '\n')
           PY
+      - name: Stage the review amendment before switching to the registered checkout
+        if: env.MODE == 'review'
+        run: cp scripts/review_compare_january.py "$RUNNER_TEMP/review_compare_january.py"
       - uses: actions/checkout@v5
         with:
           ref: ${{ steps.study.outputs.revision }}
@@ -89,4 +92,4 @@ jobs:
         run: |
           MODE_ARGS=()
           if [ "$EXECUTE" = 'true' ]; then MODE_ARGS+=(--execute); fi
-          python scripts/review_compare_score_study.py "$STUDY_SIGNATURE" "${MODE_ARGS[@]}"
+          python "$RUNNER_TEMP/review_compare_january.py" score "$STUDY_SIGNATURE" "${MODE_ARGS[@]}"
