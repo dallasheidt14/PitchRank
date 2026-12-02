@@ -32,7 +32,7 @@ def amended_report(kind, signature, report):
     revised["registered_status"] = report["status"]
     revised["policy"] = {**report["policy"], "minimum_groups": None}
     if kind == "score":
-        revised["policy"]["release"] = "separate_review_required; insufficient_pairs_means_no_decision"
+        revised["policy"]["release"] = "review_required; insufficient_pairs_means_no_decision; no_automatic_promotion"
     # The frozen report computes all metrics even when the former group floor was missed.
     if report["status"] == "insufficient_data" and report["paired_matches"] >= AMENDMENT["minimum_settled_matches"]:
         if kind == "score":

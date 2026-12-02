@@ -54,6 +54,8 @@ the amended decision. Qualification also requires a positive lower
 95% paired group-bootstrap accuracy difference, and no worse log loss or Brier
 score. Draw calibration, margin error, four-goal risk and age/history/ranked/cohort
 slices accompany the report. Adverse slices and risk require release review.
+If all 1,000 matches fall in one group, the report shows the accuracy figures.
+The group-resampled confidence interval is unavailable for that sample.
 Qualification never automatically promotes a candidate.
 
 ## Commands
