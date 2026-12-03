@@ -75,7 +75,7 @@ export function TeamSelector({ label, value, onChange, selectedTeam = null, excl
     isError,
     error,
     refetch,
-  } = useTeamSearch(deferredSearchQuery, { limit: 10, excludeId: excludeTeamId });
+  } = useTeamSearch(deferredSearchQuery, { limit: 15, excludeId: excludeTeamId });
 
   const shownTeam = value && selectedTeam?.team_id_master === value ? selectedTeam : null;
 

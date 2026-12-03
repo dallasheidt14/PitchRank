@@ -33,6 +33,16 @@ const MAX_TERM_LENGTH = 40;
 const NOT_LETTER_OR_DIGIT = /[^\p{L}\p{N}]/gu;
 const MIN_AGE = 6;
 const MAX_AGE = 19;
+// The club words each short form stands for, as team_search_text holds them, so a typed short form
+// ("Rebels SC") also finds a club stored with its words spelled out (Rebels Soccer Club).
+const SHORT_FORM_READINGS = new Map<string, readonly string[]>([
+  ['sc', ['soccer club']],
+  ['fc', ['football club', 'futbol club', 'futebol club']],
+  ['sa', ['soccer association', 'soccer academy']],
+  ['ys', ['youth soccer']],
+]);
+// Each reading costs one more exact search.
+const MAX_SHORT_FORM_READINGS = 4;
 
 const MALE_WORDS = new Set(['boys', 'boy', 'b', 'male', 'm']);
 const FEMALE_WORDS = new Set(['girls', 'girl', 'g', 'female', 'f']);
@@ -263,4 +273,24 @@ export function parseTeamSearchQuery(raw: string, seasonYear: number = soccerSea
     ageSpellings: [...spellings],
     gender: genders.size === 1 ? [...genders][0] : null,
   };
+}
+
+/**
+ * The term lists to search besides `terms` itself, each with one or more of its club short forms
+ * written out: `rebels sc` also reads as `rebels soccer club`. Empty when no term is a short form.
+ * Lists that write out one short form come before combinations, so the cap keeps single write-outs;
+ * ties go by their words in sorted order, so it keeps the same lists whatever order they were typed in.
+ */
+export function shortFormReadings(terms: readonly string[]): string[][] {
+  let readings: string[][] = [[]];
+  for (const term of terms) {
+    const choices = [term, ...(SHORT_FORM_READINGS.get(term) ?? [])];
+    readings = readings.flatMap((reading) => choices.map((choice) => [...reading, choice]));
+  }
+  const writtenOut = (reading: string[]) => reading.filter((term, i) => term !== terms[i]).length;
+  const wordSet = (reading: string[]) => [...reading].sort().join(' ');
+  return readings
+    .slice(1)
+    .sort((a, b) => writtenOut(a) - writtenOut(b) || wordSet(a).localeCompare(wordSet(b)))
+    .slice(0, MAX_SHORT_FORM_READINGS);
 }
