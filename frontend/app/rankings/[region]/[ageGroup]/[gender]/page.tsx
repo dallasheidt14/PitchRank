@@ -3,7 +3,8 @@ import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { US_STATES, AGE_GROUPS, BASE_URL, formatGender } from '@/lib/constants';
 import { api } from '@/lib/api';
-import { formatPowerScore, publishedRank, teamDisplayName } from '@/lib/utils';
+import { formatPowerScore, publishedRank } from '@/lib/utils';
+import { boardTeamName, clubBesideName } from '@/lib/rankingsBoardName';
 import { safeJsonLd } from '@/lib/schema-utils';
 import { computeCohortModules, getRelatedGuide } from '@/lib/cohort-seo';
 import { CohortSEOContent, CohortFAQ } from '@/components/CohortSEOContent';
@@ -213,12 +214,15 @@ export default async function RankingsPage({ params }: RankingsPageProps) {
             Top {locationText} {formattedAgeGroup} {formattedGender} Teams
           </h2>
           <ol>
-            {topTeams.map((team) => (
-              <li key={team.team_id_master}>
-                {rankOf(team)}. {teamDisplayName(team)}
-                {team.club_name && ` (${team.club_name})`} — {formatPowerScore(team.power_score_final)}
-              </li>
-            ))}
+            {topTeams.map((team) => {
+              const club = clubBesideName(team);
+              return (
+                <li key={team.team_id_master}>
+                  {rankOf(team)}. {boardTeamName(team).label}
+                  {club && ` (${club})`} — {formatPowerScore(team.power_score_final)}
+                </li>
+              );
+            })}
           </ol>
         </div>
       )}

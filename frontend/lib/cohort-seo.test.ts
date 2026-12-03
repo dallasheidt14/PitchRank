@@ -29,4 +29,31 @@ describe('computeCohortModules', () => {
 
     expect(result.totalTeams).toBe(0);
   });
+
+  it('names the risers and fallers as the rankings table names them', () => {
+    const teams = [
+      makeTeam({
+        team_id_master: 'up',
+        team_name: 'Mesa Storm 2014 Blue',
+        club_name: 'Mesa Storm',
+        age: 12,
+        total_games_played: 12,
+        rank_change_state_7d: 5,
+      }),
+      makeTeam({
+        team_id_master: 'down',
+        team_name: 'Penn Fusion Soccer Academy Pre-ECNL 2014',
+        club_name: 'Penn Fusion Soccer Academy',
+        age: 12,
+        total_games_played: 12,
+        rank_change_state_7d: -4,
+      }),
+    ];
+
+    const result = computeCohortModules(teams, 2, 'Arizona', 'U12', 'Boys', false, 'az', 'male');
+
+    expect(result.risers.map((t) => t.teamName)).toEqual(['Mesa Storm Blue']);
+    expect(result.fallers.map((t) => t.teamName)).toEqual(['Penn Fusion SA Pre-ECNL']);
+    expect([...result.risers, ...result.fallers].map((t) => t.clubName)).toEqual([null, null]);
+  });
 });

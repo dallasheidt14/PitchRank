@@ -283,6 +283,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: After `teamDisplayName` (branch `show-team-name-in-rankings`) the flag's only reader is `utils.ts:192` inside `composeTeamDisplay`, reachable only when `team_name` is blank or `unknown_`-prefixed. Production count of teams meeting both conditions was 0 on 2026-08-27; only a newly scraped modular11 team makes it nonzero, and in that window it is actively harmful — it forces `return team.team_name`, rendering the literal `unknown_12345` instead of the club-composed label. Supersedes IMP-034. Not urgent: `useTeamSearch` has a module-level 10-minute cache, so its ~3 serial PostgREST round-trips cost once per session, not per search. Remove all three writers together — deleting only the `useTeamSearch` fetch leaves the field populated on some paths and not others.
 - **Noted**: 2026-08-27
 - **Update (2026-10-12)**: `useTeamSearch` no longer writes the flag, so `fetchModular11TeamIds` and the cost behind "Not urgent" are gone. That leaves the split the Why warns about (search rows never carry the flag; `frontend/lib/api.ts` and `frontend/lib/matchPredictionService.ts` still set it, and the rankings RPCs keep it on `RankingRow`), but in the harmless direction, since the flag only ever forced the raw `unknown_` name.
+- **Update (2026-12-02)**: `rankingsName` in `frontend/lib/rankingsDisplayName.ts` now reads the flag too: a row with it counts as MLS NEXT beside the `MLS_NEXT_HD`/`MLS_NEXT_AD` league check and keeps `teamDisplayName`'s name on the rankings boards. Removing the flag must keep that league check, or drop this reader deliberately.
 
 ### No tests anywhere under components/infographics/
 
@@ -3844,6 +3845,27 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `buildCashForecast` (trial charges) and `computeTrialProjection` (`landingOpen`) in `frontend/lib/admin/month-projection.ts`, both of which treat any `isCancellationScheduled` trial as converting $0
 - **Why**: Stripe still invoices at `trial_end` when `cancel_at` falls after it, since the first paid period runs until `cancel_at` (prorated under flexible billing). Only a custom cancel date set by hand in the Stripe Dashboard or API produces this: the portal sets `cancel_at` to the trial end, and no repo code writes `cancel_at`. Live Stripe on 2026-12-03 showed no trial in this state, so review of the open-trial-rate change skipped it. To fix, compare the effective cancellation date with `trial_end` through one shared predicate used in both places.
 - **Noted**: 2026-12-03
+
+### Fix the stray punctuation and dropped club initials the rankings name formatter leaves
+
+- **ID**: IMP-425
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `rankingsName` and its steps (`tidy`, `stripYears`, `stripClassYears`, `clubInitialsWord`) in `frontend/lib/rankingsDisplayName.ts`
+- **Why**: Checked on 24,383 live national rows (2026-12-02), 32 shown names carry a stray bracket or separator ("Carolina United (CUSA) Lightning - U12 B (Gomez)" shows "Carolina United SA ) Lightning - B (Gomez)"; "Manhattan Kickers FC - 2015's" shows "Manhattan Kickers FC 's"); "VISTA HL92 Soccer Academy U12B Yellow" loses its club to "HL92 SA Yellow"; a removed class year leaves "Class of" behind. The module is an exact port of a frozen, owner-approved formatter, so a fix goes through the owner's research process: a fresh untouched set read row by row plus the programme-word check, then the port's parity harness.
+- **Noted**: 2026-12-02
+
+### Let header search and Compare's team picker find a team by its rankings board name
+
+- **ID**: IMP-426
+- **Status**: open
+- **Type**: plan
+- **Category**: feature
+- **Where**: `parseTeamSearchQuery` in `frontend/lib/teamSearchQuery.ts` and the `search_teams` call in `GET` of `frontend/app/api/teams/search/route.ts` (reached through `useTeamSearch` from `GlobalSearch`, 8 results, and `TeamSelector` in `ComparePanel`, 10)
+- **Why**: Rankings boards show a shared name that leaves out the age (`boardTeamName` in `frontend/lib/rankingsBoardName.ts`), while this search spans every age. On 2026-12-03, 400 live searches typing the board name exactly found the team in the header's top 8 for 332 teams, against 357 when typing today's registration (Compare's top 10: 349 vs 360). The club's other age groups push the team out. Typing the age too found 54 of the 68 misses (386/400), so age context comes first (a board-scoped search, or ranking the viewer's current board age first). Most of the last 14 use SC, SA, FC or YS where the stored club spells the words out ("Athletic SC" vs "Athletic Soccer Club"), so the parser should read those short forms too. The board's own search already matches the shown name. Measurements: `data/backups/display_name_review_2026-12-01/shared_frontend/REPORT.md`, "Re-check (2026-12-03)".
+- **Noted**: 2026-12-03
+- **Update (2026-12-03)**: #1513 shipped the short-form half: header search and Compare's picker show up to 15 results, and `/api/teams/search` also searches SC, FC, SA and YS spelled out (`shortFormReadings` in `frontend/lib/teamSearchQuery.ts`). Through the route handler on the same 400 live teams, the board name now finds the team in 381 (was 332 in the top 8). The age-context half is still open.
 
 ### Re-base the job check's rankings deadline if ranking runs keep starting later
 

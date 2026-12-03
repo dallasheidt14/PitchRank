@@ -1,5 +1,6 @@
 import type { RankingRow } from '@/types/RankingRow';
 import { MIN_RANKED_GAMES } from '@/lib/constants';
+import { boardTeamName, clubBesideName } from '@/lib/rankingsBoardName';
 
 export interface CohortModuleData {
   totalTeams: number;
@@ -64,8 +65,8 @@ export function computeCohortModules(
     .slice(0, 3)
     .map((t) => ({
       teamId: t.team_id_master,
-      teamName: t.team_name,
-      clubName: t.club_name,
+      teamName: boardTeamName(t).label,
+      clubName: clubBesideName(t),
       change: t[rankChangeField]!,
     }));
 
@@ -75,8 +76,8 @@ export function computeCohortModules(
     .slice(0, 3)
     .map((t) => ({
       teamId: t.team_id_master,
-      teamName: t.team_name,
-      clubName: t.club_name,
+      teamName: boardTeamName(t).label,
+      clubName: clubBesideName(t),
       change: t[rankChangeField]!,
     }));
 

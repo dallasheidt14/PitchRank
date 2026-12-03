@@ -65,6 +65,18 @@ function topList(tree: ReactElement[]): string[] {
     .map((el) => [(el.props as { children: unknown }).children].flat().slice(0, 3).join(''));
 }
 
+/** Each hidden-list entry as read: rank, name, the club in brackets where the list adds it, and the PowerScore. */
+function topListText(tree: ReactElement[]): string[] {
+  return tree
+    .filter((el) => el.type === 'li')
+    .map((el) =>
+      [(el.props as { children: unknown }).children]
+        .flat()
+        .filter((part) => part !== null && part !== false)
+        .join('')
+    );
+}
+
 describe('RankingsPage layout', () => {
   it('puts the table straight after the intro, then At a Glance, the guide and the FAQ, in that order', async () => {
     const tree = await renderBoard('az', STATE_BOARD);
@@ -89,6 +101,44 @@ describe('RankingsPage layout', () => {
       '2. Bravo',
       '4. Charlie',
       '5. Aardvark SC',
+    ]);
+  });
+
+  it('names each team as the table does, adding its club only where the name leaves it out', async () => {
+    // A U12 boys board ranked in the 2026-27 season: 2014 is the cohort's own birth year.
+    const team = { age: 12, gender: 'M', state: 'AZ', last_calculated: '2026-11-30T12:00:00Z' };
+    const board = [
+      {
+        ...team,
+        team_id_master: 'a',
+        team_name: 'Mesa Storm 2014 Blue',
+        club_name: 'Mesa Storm',
+        power_score_final: 0.6,
+        rank_in_state_final: 1,
+      },
+      {
+        ...team,
+        team_id_master: 'b',
+        team_name: 'U12 MLSN',
+        club_name: 'Desert Valley Youth Soccer',
+        league: 'MLS_NEXT_AD',
+        power_score_final: 0.5,
+        rank_in_state_final: 2,
+      },
+      {
+        ...team,
+        team_id_master: 'c',
+        team_name: 'Phoenix Rising 2014 Black',
+        club_name: 'Phoenix Rising Soccer Club',
+        power_score_final: 0.4,
+        rank_in_state_final: 3,
+      },
+    ];
+
+    expect(topListText(await renderBoard('az', board))).toEqual([
+      '1. Mesa Storm Blue — 60.00',
+      '2. U12 MLSN (Desert Valley Youth Soccer) — 50.00',
+      '3. Phoenix Rising SC Black — 40.00',
     ]);
   });
 
