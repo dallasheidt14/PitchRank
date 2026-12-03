@@ -5,6 +5,7 @@ import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { US_STATES, AGE_GROUPS_ALL, BASE_URL } from '@/lib/constants';
 import { safeJsonLd } from '@/lib/schema-utils';
 import { api } from '@/lib/api';
+import { boardTeamName, clubBesideName } from '@/lib/rankingsBoardName';
 import { formatPowerScore } from '@/lib/utils';
 
 // Revalidate every hour for ISR caching
@@ -127,8 +128,8 @@ export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
 
     topBoys = boysData.map((t) => ({
       team_id_master: t.team_id_master,
-      team_name: t.team_name,
-      club_name: t.club_name,
+      team_name: boardTeamName(t).label,
+      club_name: clubBesideName(t),
       state: t.state,
       power_score_final: t.power_score_final,
       rank_in_cohort_final: t.rank_in_cohort_final,
@@ -136,8 +137,8 @@ export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
 
     topGirls = girlsData.map((t) => ({
       team_id_master: t.team_id_master,
-      team_name: t.team_name,
-      club_name: t.club_name,
+      team_name: boardTeamName(t).label,
+      club_name: clubBesideName(t),
       state: t.state,
       power_score_final: t.power_score_final,
       rank_in_cohort_final: t.rank_in_cohort_final,

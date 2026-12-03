@@ -55,6 +55,39 @@ describe('AgeGroupPage', () => {
     expect(cells.filter((cell) => cell === '48.92')).toHaveLength(2);
   });
 
+  it('names each top team as the boards do, with its club beneath only where the name leaves it out', async () => {
+    const team = { age: 12, gender: 'M', last_calculated: '2026-11-30T12:00:00Z', rank_in_cohort_final: 1 };
+    const top = [
+      {
+        ...team,
+        team_id_master: 'union',
+        team_name: 'Philadelphia Union Juniors U12 2014',
+        club_name: 'Philadelphia Union',
+        state: 'PA',
+        power_score_final: 0.6,
+      },
+      {
+        ...team,
+        team_id_master: 'mlsn',
+        team_name: 'U12 MLSN',
+        club_name: 'Desert Valley Youth Soccer',
+        league: 'MLS_NEXT_AD',
+        state: 'AZ',
+        power_score_final: 0.5,
+      },
+    ] as Awaited<ReturnType<typeof api.getRankings>>;
+    vi.mocked(api.getRankings).mockResolvedValueOnce(top).mockResolvedValueOnce([]);
+
+    const tree = flatten(await render('u12'));
+    const text = (className: string) =>
+      tree
+        .filter((el) => el.type === 'span' && (el.props as { className?: string }).className === className)
+        .map((el) => (el.props as { children?: unknown }).children);
+
+    expect(text('min-w-0 break-words')).toEqual(['Philadelphia Union Juniors', 'U12 MLSN']);
+    expect(text('block text-xs text-muted-foreground truncate')).toEqual(['Desert Valley Youth Soccer']);
+  });
+
   it('links U17 straight on to U19 and never to the U18 page', async () => {
     const links = ageLinks(flatten(await render('u17')));
 
