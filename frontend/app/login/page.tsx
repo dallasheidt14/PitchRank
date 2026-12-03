@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useState, useMemo } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClientSupabase } from '@/lib/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,6 @@ export default function LoginPage() {
 }
 
 function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const supabase = useMemo(() => createClientSupabase(), []);
   const [email, setEmail] = useState('');
@@ -48,15 +47,15 @@ function LoginForm() {
         throw signInError;
       }
 
-      // Session is automatically established by Supabase client; the
-      // middleware will refresh it on the next request.
       // Honor a same-origin ?next= target (e.g. the returning-subscriber
       // email links to /login?next=/upgrade). Default to /rankings, which is
       // accessible to all tiers — avoids the confusing redirect chain for
       // free users: login -> /watchlist -> middleware redirect -> /upgrade
       const nextPath = safeNextPath(searchParams.get('next'));
-      router.push(nextPath);
-      router.refresh();
+      // A full load, not router.push: the client router can keep the paywall
+      // redirects it fetched for team links while signed out, and send a
+      // member who taps those links after signing in back to /upgrade.
+      window.location.assign(nextPath);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Login failed. Please try again.');
     } finally {

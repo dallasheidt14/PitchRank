@@ -418,6 +418,26 @@ def test_registered_rows_cannot_enter_legacy_metrics_or_exports(tmp_path):
     assert not list((tmp_path / "legacy").glob("*.csv"))
 
 
+def test_january_amendment_counts_matches_in_each_window_with_one_group(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from scripts.review_compare_january import STUDY_FINGERPRINTS
+
+    manifest = {**registered_manifest(), "created_at": "2026-11-11T12:00:00Z", "development_start": "2026-11-16",
+                "train_end": "2026-12-13", "test_start": "2026-12-14", "test_end": "2027-01-10"}
+    monkeypatch.setitem(STUDY_FINGERPRINTS, "calibration", sha256(b"signature-1").hexdigest())
+    config = config_from_manifest(manifest)
+    assert config.minimum_events is None and manifest["policy"]["minimum_events"] == 20
+    train = [registered_fixture(i, game_date="2026-11-17", event="dev") for i in range(1000)]
+    test = [registered_fixture(1000+i, game_date="2026-12-15", event="holdout") for i in range(1000)]
+    for a, b, expected in [(999, 1000, "insufficient_data"), (1000, 999, "insufficient_data"), (1000, 1000, "research_only")]:
+        report = run_benchmark(train[:a]+test[:b], config, tmp_path / f"{a}-{b}", current_model_version="frozen_v1",
+                               as_of="2027-01-11", experiment_manifest=manifest)
+        assert report["status"] == expected
+        assert report["development"]["events"] == report["holdout"]["events"] == 1
+    assert report["baseline"]["games"] == 1000
+    assert report["log_loss_delta_interval_95"] is None
+
+
 def test_closed_experiment_exports_only_its_signature_and_replay_manifest(tmp_path):
     manifest = registered_manifest()
     other = registered_fixture(2)

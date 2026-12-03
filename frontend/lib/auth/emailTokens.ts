@@ -47,7 +47,7 @@ export function safeNextPath(raw: string | null | undefined, fallback = '/rankin
     // Re-check the serialized path, not just the parsed origin: dot segments
     // normalize away, so `/..//evil.example` resolves same-origin here yet
     // serializes to `//evil.example`, which the caller's redirect() or
-    // router.push() parses again as a network-path reference and follows
+    // location.assign() parses again as a network-path reference and follows
     // off-site. Callers validate once and hand the output to a parser twice.
     const path = `${resolved.pathname}${resolved.search}${resolved.hash}`;
     return path.startsWith('//') ? fallback : path;
