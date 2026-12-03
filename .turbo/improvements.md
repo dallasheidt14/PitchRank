@@ -3834,3 +3834,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the `for idx, row in enumerate(disc_rows):` loop in the Team Discovery Review section of `dashboard.py`, which draws one `st.expander` card per alias that `load_discovered_teams` returns
 - **Why**: The page draws every card on every rerun, uncapped. On 2026-12-02 the default "Last 7 days" window held 1,811 `direct_id` aliases and "Last 30 days" 8,009 (SQL count). A view-only smoke test on production reported 34-95 s per Sort-by rerun at 7 days, and the 30-day view never finished rendering; Streamlit kept rendering a closed tab and logged about 2.2M closed-socket errors. The overview table above already lists every row, so cap the cards (the scrape-status list stops at 100) or page them.
 - **Noted**: 2026-12-02
+
+### Count a trial whose cancellation is dated after its trial end as still converting
+
+- **ID**: IMP-427
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `buildCashForecast` (trial charges) and `computeTrialProjection` (`landingOpen`) in `frontend/lib/admin/month-projection.ts`, both of which treat any `isCancellationScheduled` trial as converting $0
+- **Why**: Stripe still invoices at `trial_end` when `cancel_at` falls after it, since the first paid period runs until `cancel_at` (prorated under flexible billing). Only a custom cancel date set by hand in the Stripe Dashboard or API produces this: the portal sets `cancel_at` to the trial end, and no repo code writes `cancel_at`. Live Stripe on 2026-12-03 showed no trial in this state, so review of the open-trial-rate change skipped it. To fix, compare the effective cancellation date with `trial_end` through one shared predicate used in both places.
+- **Noted**: 2026-12-03

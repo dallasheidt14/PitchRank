@@ -306,6 +306,10 @@ describe('getSubscriptionMetrics', () => {
     expect(trials.trialsToDate).toBe(2);
     expect(trials.landedConverted).toBe(1); // sub_sep_done ended and paid
     expect(trials.landingUnresolved).toBeCloseTo(1 + (2 / 15) * 8, 5);
+    // sub_sep_live, at the 10 of 11 ended cohort trials that paid: none had asked
+    // to cancel within four days of starting, and the internal account stays out.
+    expect(trials.landingOpen).toBe(1);
+    expect(trials.landingOpenExpected).toBeCloseTo(10 / 11, 5);
     expect(projection.grossNewSubs).toBeGreaterThan(1);
     expect(Number.isFinite(projection.netMrr)).toBe(true);
   });
