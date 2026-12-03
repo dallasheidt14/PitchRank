@@ -196,12 +196,12 @@ describe('TeamSelector rows', () => {
     expect(container.textContent).toContain('Colorado United • CO • U13 Girls');
   });
 
-  it('asks the hook for ten results without the other selected team', async () => {
+  it('asks the hook for fifteen results without the other selected team', async () => {
     const rendered = renderSelector({ excludeTeamId: 'team-dash' });
     ({ root, container } = rendered);
     await flushRender(root, rendered.element);
 
-    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('', { limit: 10, excludeId: 'team-dash' });
+    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('', { limit: 15, excludeId: 'team-dash' });
   });
 
   it.each([

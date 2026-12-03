@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { createServiceSupabase } from '@/lib/supabase/service';
 import { checkRateLimit, getClientIp } from '@/lib/api/rateLimit';
-import { parseTeamSearchQuery, type TeamSearchMatch, type TeamSearchResult } from '@/lib/teamSearchQuery';
+import {
+  parseTeamSearchQuery,
+  shortFormReadings,
+  type TeamSearchMatch,
+  type TeamSearchResult,
+} from '@/lib/teamSearchQuery';
 import { escapeRegex } from '@/lib/utils';
 
 interface SearchRow {
@@ -58,6 +63,47 @@ async function searchMode(
 }
 
 /**
+ * search_teams' exact-mode order: earliest match, ranked teams first, then name and id. Text compares
+ * under en-US, which sorts like the database's en_US.UTF-8; the server's default locale may not.
+ */
+function byExactOrder(a: SearchRow, b: SearchRow): number {
+  return (
+    a.match_pos - b.match_pos ||
+    Number(b.is_ranked) - Number(a.is_ranked) ||
+    a.team_name.localeCompare(b.team_name, 'en-US') ||
+    a.team_id_master.localeCompare(b.team_id_master, 'en-US')
+  );
+}
+
+/**
+ * The exact pass over the typed terms and their short-form readings, merged as one search would
+ * order them. A team found by several readings keeps its earliest match.
+ */
+async function searchExact(
+  supabase: SupabaseClient,
+  args: Record<string, unknown>,
+  terms: string[],
+  query: string,
+  limit: number
+): Promise<{ rows: SearchRow[] } | { error: PostgrestError }> {
+  const readings = shortFormReadings(terms);
+  if (readings.length === 0) return searchMode(supabase, { ...args, p_terms: terms, p_mode: 'exact' }, query);
+
+  const results = await Promise.all(
+    [terms, ...readings].map((reading) => searchMode(supabase, { ...args, p_terms: reading, p_mode: 'exact' }, query))
+  );
+  const best = new Map<string, SearchRow>();
+  for (const result of results) {
+    if ('error' in result) return result;
+    for (const row of result.rows) {
+      const seen = best.get(row.team_id_master);
+      if (!seen || row.match_pos < seen.match_pos) best.set(row.team_id_master, row);
+    }
+  }
+  return { rows: [...best.values()].sort(byExactOrder).slice(0, limit) };
+}
+
+/**
  * Search teams by the words of a typed query against name, club, league and distinction, with
  * any age or gender it names as constraints. The typo-tolerant passes run only when the exact
  * one finds nothing.
@@ -72,7 +118,7 @@ export async function GET(request: NextRequest) {
     const ageGroup = searchParams.get('ageGroup');
     const gender = searchParams.get('gender');
     const stateCode = searchParams.get('stateCode');
-    const limit = Math.min(parseInt(searchParams.get('limit') || '20', 10) || 20, 100);
+    const limit = Math.max(1, Math.min(parseInt(searchParams.get('limit') || '20', 10) || 20, 100));
 
     if (query.length < 2) {
       return NextResponse.json({ teams: [] });
@@ -126,8 +172,10 @@ export async function GET(request: NextRequest) {
     let rows: SearchRow[] = [];
     let match: TeamSearchMatch = 'exact';
     for (const mode of modes) {
-      const terms = mode === 'exact' ? parsed.terms : parsed.fuzzyTerms;
-      const result = await searchMode(supabase, { ...baseArgs, p_terms: terms, p_mode: mode }, query);
+      const result =
+        mode === 'exact'
+          ? await searchExact(supabase, baseArgs, parsed.terms, query, limit)
+          : await searchMode(supabase, { ...baseArgs, p_terms: parsed.fuzzyTerms, p_mode: mode }, query);
       if ('error' in result) {
         console.error('[teams/search] Search failed:', { ...result.error, query, mode });
         return NextResponse.json({ error: 'Failed to search teams' }, { status: 500 });
