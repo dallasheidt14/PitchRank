@@ -200,7 +200,11 @@ cancellations come early and a trial still open late is likelier to pay. That ti
 `canceled_at`, which holds only the latest cancellation request, so a cancellation edited later
 dates from the edit. With fewer than `MIN_COHORT_SAMPLE` such trials it falls back to the plan's
 lifetime rate (`computeLifetimeConversionByPlan`). The Forecast's trials yet to start come from the
-trailing 14 days' pace, at the plan's lifetime rate, since they can still cancel at any point.
+trailing 14 days' count of starts, each worth the average trial ever started (price after fee ×
+its plan's lifetime rate, the lifetime rate because they can still cancel at any point). So the
+annual/monthly mix is all-time, not the trailing 14 days': the owner chose that on 2026-12-03 as the
+more realistic expectation, knowing the recent mix ran more annual. Leave it; "Measuring a shift in
+the plan mix" below is for reporting a shift, not for this forecast.
 Month Projection's New Subs uses the same open-trial function for its running trials, but over its
 own 180-day window with both plans pooled, falling back to that window's rate, so its running
 trials and its trials yet to start are measured on the same trials. Below `MIN_COHORT_SAMPLE` the lifetime and 180-day conversion

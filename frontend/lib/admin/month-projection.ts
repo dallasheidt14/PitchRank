@@ -745,8 +745,11 @@ function lifetimePlanWindow(
  * renewal on its item's period end, at the renewal collection rate; a trial on
  * its end, at its plan's open-trial rate (`computeOpenTrialConversionRate`) over
  * lifetime history, falling back to the plan's lifetime rate; and trials yet to
- * start at the pace of the last `NEW_TRIAL_PACE_DAYS`, at the lifetime rate, in
- * the part of a window long enough for one to finish. A trial already set to
+ * start at the pace of starts over the last `NEW_TRIAL_PACE_DAYS`, in the part of
+ * a window long enough for one to finish, each worth the average over every trial
+ * ever started of its net price × its plan's lifetime rate. Averaging over every
+ * trial takes the plan mix from all of them rather than the recent ones, so a
+ * short run of one plan does not reprice the forecast. A trial already set to
  * cancel is expected to bring nothing.
  *
  * A renewal is forecast only for a subscriber who has paid before, the
@@ -776,7 +779,9 @@ export function buildCashForecast(input: {
 
   const renewalCharges: Charge[] = [];
   const trialCharges: Charge[] = [];
-  let newTrialCentsPerDay = 0;
+  let recentStarts = 0;
+  let everStarted = 0;
+  let everStartedCents = 0;
   for (const sub of subs) {
     if (isExcluded(sub, excludedEmails)) continue;
     const priced = pricedCentsByPeriodEnd(sub);
@@ -792,10 +797,14 @@ export function buildCashForecast(input: {
       const rate = computeOpenTrialConversionRate(planWindows[plan], sub, conversion[plan].rate);
       trialCharges.push({ at: sub.trial_end, cents: netCents * rate });
     }
-    if (sub.trial_start !== null && sub.trial_start >= paceStart && sub.trial_start < nowSec) {
-      newTrialCentsPerDay += (netCents * conversion[plan].rate) / NEW_TRIAL_PACE_DAYS;
+    if (sub.trial_start !== null && sub.trial_start < nowSec) {
+      everStarted += 1;
+      everStartedCents += netCents * conversion[plan].rate;
+      if (sub.trial_start >= paceStart) recentStarts += 1;
     }
   }
+  const newTrialCentsPerDay =
+    everStarted > 0 ? (recentStarts / NEW_TRIAL_PACE_DAYS) * (everStartedCents / everStarted) : 0;
 
   const windowTo = (end: number): ForecastWindow => {
     const sumWithin = (charges: Charge[]) =>

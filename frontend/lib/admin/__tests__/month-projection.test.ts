@@ -1134,6 +1134,50 @@ describe('buildCashForecast', () => {
     expect(month.newTrials).toBe(1.85);
   });
 
+  it("values each trial yet to start at the mix of every trial ever started, not the last fortnight's", () => {
+    const started = (id: string, interval: 'month' | 'year', daysAgo: number) =>
+      sub({
+        id,
+        status: 'canceled',
+        interval,
+        unitAmount: interval === 'year' ? 6999 : 699,
+        trialStart: nowSec - daysAgo * day,
+        trialEnd: nowSec - (daysAgo - 7) * day,
+      });
+    const subs = [
+      ...['m1', 'm2', 'm3', 'm4'].map((id) => started(id, 'month', 60)),
+      started('y-old', 'year', 60),
+      started('y-new', 'year', 3),
+    ];
+    // The one start in the last fortnight is worth the average of all six,
+    // (4 × 649 × 0.5 + 2 × 6766 × 0.4) / 6 ≈ 1118.47 cents, over 14 days, for the 7 days of starts
+    // that finish within 14 days.
+    expect(forecast(subs).windows.fortnight.newTrials).toBe(5.59);
+    // A second recent start doubles the pace; the six trials and their average are the same.
+    const twoRecent = subs.map((s) => (s.id === 'm1' ? started('m1', 'month', 3) : s));
+    expect(forecast(twoRecent).windows.fortnight.newTrials).toBe(11.18);
+  });
+
+  it("leaves an internal account's recent trial out of the pace", () => {
+    const subs = [
+      sub({ id: 'old', status: 'canceled', trialStart: nowSec - 60 * day, trialEnd: nowSec - 53 * day }),
+      sub({
+        id: 'owner',
+        status: 'canceled',
+        email: 'owner@example.com',
+        trialStart: nowSec - 3 * day,
+        trialEnd: nowSec + 4 * day,
+      }),
+    ];
+    expect(forecast(subs, { excludedEmails: INTERNAL }).windows.fortnight.newTrials).toBe(0);
+  });
+
+  it('adds no new trials, rather than NaN, when no trial was ever started', () => {
+    const { fortnight } = forecast([sub({ id: 'renews', currentPeriodEnd: nowSec + 4 * day })]).windows;
+    expect(fortnight.newTrials).toBe(0);
+    expect(fortnight.total).toBe(5.84);
+  });
+
   it('adds no new trials to a month with a week or less left', () => {
     const started = [sub({ id: 'in', status: 'canceled', trialStart: nowSec - 3 * day, trialEnd: nowSec + 4 * day })];
     const lastWeek = new Date(Date.UTC(2026, 8, 24, 7));
