@@ -34,6 +34,30 @@ const window = (over: Partial<CohortWindow> & Pick<CohortWindow, 'subs' | 'now'>
   ...over,
 });
 
+const HISTORY_PAID = new Set(['paid-a', 'paid-b', 'paid-then-left']);
+const INTERNAL = new Set(['owner@example.com']);
+/**
+ * Seven ended 7-day trials started at `start`, plus two from an internal account.
+ * With the internal ones left out, five had not asked to cancel by day 2, three of
+ * them paid; by day 5 four had not.
+ */
+const trialHistory = (start: number, paidThenLeftInterval: 'month' | 'year' = 'month') => {
+  const askedOnDay = (n: number) => start + n * SECONDS_PER_DAY + 3600;
+  const ended = (id: string, over: Parameters<typeof sub>[0] = {}) =>
+    sub({ id, status: 'canceled', trialStart: start, trialEnd: start + 7 * SECONDS_PER_DAY, ...over });
+  return [
+    ended('first-hour-a', { canceledAt: askedOnDay(0) }),
+    ended('first-hour-b', { canceledAt: askedOnDay(0) }),
+    ended('day-four', { canceledAt: askedOnDay(4) }),
+    ended('declined', { status: 'past_due' }),
+    ended('paid-a', { status: 'active' }),
+    ended('paid-b', { status: 'active' }),
+    ended('paid-then-left', { canceledAt: askedOnDay(20), interval: paidThenLeftInterval }),
+    ended('internal-a', { email: 'owner@example.com' }),
+    ended('internal-b', { email: 'owner@example.com' }),
+  ];
+};
+
 describe('collectPaidSubscriptionIds', () => {
   it('ignores the $0 invoice that opens a trial', () => {
     const invoices = [
@@ -458,9 +482,11 @@ describe('computeTrialProjection', () => {
   const septTrial = (id: string, startDay: number) =>
     sub({ id, trialStart: sept(startDay), trialEnd: sept(startDay + 7) });
   const eleven = () => [1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 4].map((d, i) => septTrial(`s${i}`, d));
+  const project = (subs: Stripe.Subscription[], at: Date, paidSubIds: Set<string>, excludedEmails: Set<string>) =>
+    computeTrialProjection(window({ subs, now: at.getTime() / 1000, paidSubIds, excludedEmails }), 0.5);
 
   it('extrapolates the run rate across the whole month', () => {
-    const result = computeTrialProjection(eleven(), now, NONE, NONE);
+    const result = project(eleven(), now, NONE, NONE);
     expect(result.trialsToDate).toBe(11);
     expect(result.daysElapsed).toBe(4);
     expect(result.dayOfMonth).toBe(5);
@@ -470,32 +496,32 @@ describe('computeTrialProjection', () => {
   });
 
   it('pins the band to the sampling error of the observed count', () => {
-    const result = computeTrialProjection(eleven(), now, NONE, NONE);
+    const result = project(eleven(), now, NONE, NONE);
     const margin = 1.2816 * Math.sqrt(11);
     expect(result.low).toBeCloseTo((11 - margin) * 7.5, 4);
     expect(result.high).toBeCloseTo((11 + margin) * 7.5, 4);
   });
 
   it('never reports a negative lower bound', () => {
-    expect(computeTrialProjection([septTrial('a', 1)], now, NONE, NONE).low).toBe(0);
+    expect(project([septTrial('a', 1)], now, NONE, NONE).low).toBe(0);
   });
 
   it('keeps a positive upper bound when nothing has arrived yet', () => {
-    const result = computeTrialProjection([], now, NONE, NONE);
+    const result = project([], now, NONE, NONE);
     expect(result.projected).toBe(0);
     expect(result.high).toBeCloseTo(1.6094 * 7.5, 4);
   });
 
   it('excludes trials started in a previous month from the run rate', () => {
     const subs = [sub({ id: 'aug', trialStart: aug(30), trialEnd: sept(6) }), septTrial('sep', 2)];
-    expect(computeTrialProjection(subs, now, NONE, NONE).trialsToDate).toBe(1);
+    expect(project(subs, now, NONE, NONE).trialsToDate).toBe(1);
   });
 
   it('counts a resolved carry-in trial as an observed conversion', () => {
     // Started Aug 25, converted Sept 1 — the cash landed in September even
     // though the trial did not start here.
     const subs = [sub({ id: 'carry', trialStart: aug(25), trialEnd: sept(1) })];
-    const result = computeTrialProjection(subs, now, new Set(['carry']), NONE);
+    const result = project(subs, now, new Set(['carry']), NONE);
     expect(result.trialsToDate).toBe(0);
     expect(result.landedConverted).toBe(1);
     expect(result.landingUnresolved).toBeCloseTo(0, 5);
@@ -503,7 +529,7 @@ describe('computeTrialProjection', () => {
 
   it('does not count a resolved trial that never activated', () => {
     const subs = [sub({ id: 'carry', trialStart: aug(25), trialEnd: sept(1) })];
-    const result = computeTrialProjection(subs, now, NONE, NONE);
+    const result = project(subs, now, NONE, NONE);
     expect(result.landedConverted).toBe(0);
     expect(result.landingUnresolved).toBeCloseTo(0, 5);
   });
@@ -513,12 +539,14 @@ describe('computeTrialProjection', () => {
       sub({ id: 'live', trialStart: sept(2), trialEnd: sept(9) }),
       sub({ id: 'quitting', trialStart: sept(2), trialEnd: sept(9), cancelAtPeriodEnd: true }),
     ];
-    const result = computeTrialProjection(subs, now, NONE, NONE);
+    const result = project(subs, now, NONE, NONE);
     // Both are still running, but one has told us it will not convert.
     expect(result.trialsToDate).toBe(2);
     // Only the live one is unresolved; the run rate of 0.5/day still projects
     // over the 19 remaining start-days.
     expect(result.landingUnresolved).toBeCloseTo(1 + 0.5 * 19, 5);
+    // Only the live one is expected to convert, at the 0.5 passed in.
+    expect(result.landingOpenExpected).toBeCloseTo(0.5, 5);
   });
 
   it('treats a trial set to cancel through cancel_at alone as not converting', () => {
@@ -526,9 +554,10 @@ describe('computeTrialProjection', () => {
       sub({ id: 'live', trialStart: sept(2), trialEnd: sept(9) }),
       sub({ id: 'quitting', trialStart: sept(2), trialEnd: sept(9), cancelAt: sept(9) }),
     ];
-    const result = computeTrialProjection(subs, now, NONE, NONE);
+    const result = project(subs, now, NONE, NONE);
     expect(result.trialsToDate).toBe(2);
     expect(result.landingUnresolved).toBeCloseTo(1 + 0.5 * 19, 5);
+    expect(result.landingOpenExpected).toBeCloseTo(0.5, 5);
   });
 
   it('treats a trial already canceled before its trial end as not converting', () => {
@@ -536,14 +565,32 @@ describe('computeTrialProjection', () => {
       sub({ id: 'live', trialStart: sept(2), trialEnd: sept(9) }),
       sub({ id: 'gone', status: 'canceled', trialStart: sept(2), trialEnd: sept(9), cancelAtPeriodEnd: true }),
     ];
-    const result = computeTrialProjection(subs, now, NONE, NONE);
+    const result = project(subs, now, NONE, NONE);
     expect(result.trialsToDate).toBe(2);
     expect(result.landingUnresolved).toBeCloseTo(1 + 0.5 * 19, 5);
+    expect(result.landingOpenExpected).toBeCloseTo(0.5, 5);
+  });
+
+  it('expects each running trial at the rate of past trials that had not asked to cancel as far in', () => {
+    const twoDaysIn = septTrial('two', 3);
+    const fiveDaysIn = sub({ id: 'five', trialStart: aug(31), trialEnd: sept(7) });
+    const result = project([...trialHistory(aug(1)), twoDaysIn, fiveDaysIn], now, HISTORY_PAID, INTERNAL);
+    expect(result.landingOpen).toBe(2);
+    // Day 2: five had not asked to cancel, three paid, so 0.6. Day 5: four is below the sample
+    // floor, so the 0.5 passed in stands.
+    expect(result.landingOpenExpected).toBeCloseTo(0.6 + 0.5, 5);
+  });
+
+  it('pools both plans when measuring that rate', () => {
+    // The annual trial that paid still counts toward a monthly trial's day-2 rate.
+    const history = trialHistory(aug(1), 'year');
+    const result = project([...history, septTrial('two', 3)], now, HISTORY_PAID, INTERNAL);
+    expect(result.landingOpenExpected).toBeCloseTo(0.6, 5);
   });
 
   it('leaves a trial still running as unresolved rather than counting it', () => {
     const subs = [sub({ id: 'live', trialStart: sept(2), trialEnd: sept(9) })];
-    const result = computeTrialProjection(subs, now, new Set(['live']), NONE);
+    const result = project(subs, now, new Set(['live']), NONE);
     expect(result.landedConverted).toBe(0);
     expect(result.landingUnresolved).toBeGreaterThanOrEqual(1);
   });
@@ -553,17 +600,17 @@ describe('computeTrialProjection', () => {
       ...eleven(),
       sub({ id: 'internal', email: 'owner@example.com', trialStart: sept(2), trialEnd: sept(9) }),
     ];
-    const result = computeTrialProjection(subs, now, NONE, new Set(['owner@example.com']));
+    const result = project(subs, now, NONE, new Set(['owner@example.com']));
     expect(result.trialsToDate).toBe(11);
   });
 
   it('excludes subscriptions that never had a trial', () => {
     const subs = [sub({ id: 'none' }), septTrial('sep', 2)];
-    expect(computeTrialProjection(subs, now, NONE, NONE).trialsToDate).toBe(1);
+    expect(project(subs, now, NONE, NONE).trialsToDate).toBe(1);
   });
 
   it('projects only the starts early enough to finish inside the month', () => {
-    const result = computeTrialProjection(eleven(), now, NONE, NONE);
+    const result = project(eleven(), now, NONE, NONE);
     // 11 in flight, plus the run rate over the 19 remaining start-days whose
     // 7-day trial still closes before month end.
     expect(result.landingUnresolved).toBeCloseTo(11 + 2.75 * 19, 5);
@@ -572,7 +619,7 @@ describe('computeTrialProjection', () => {
   it('drops late-month starts whose trial ends after the month does', () => {
     const lateInMonth = new Date(Date.UTC(2026, 8, 28, 19, 0, 0));
     const subs = Array.from({ length: 84 }, (_, i) => septTrial(`s${i}`, Math.floor(i / 3) + 1));
-    const result = computeTrialProjection(subs, lateInMonth, new Set(subs.map((s) => s.id)), NONE);
+    const result = project(subs, lateInMonth, new Set(subs.map((s) => s.id)), NONE);
     expect(result.trialsToDate).toBe(84);
     // Starts on days 1-21 have ended by midday on the 28th (63 of them, all
     // paid); days 22-23 are still running; days 24-28 convert in October and
@@ -584,7 +631,7 @@ describe('computeTrialProjection', () => {
   it('stays finite on the last day of the month', () => {
     const lastDay = new Date(Date.UTC(2026, 8, 30, 19, 0, 0));
     const subs = Array.from({ length: 60 }, (_, i) => septTrial(`s${i}`, (i % 28) + 1));
-    const result = computeTrialProjection(subs, lastDay, NONE, NONE);
+    const result = project(subs, lastDay, NONE, NONE);
     expect(Number.isFinite(result.landingUnresolved)).toBe(true);
     expect(Number.isFinite(result.projected)).toBe(true);
     expect(result.daysElapsed).toBe(29.5);
@@ -596,7 +643,7 @@ describe('computeTrialProjection', () => {
     const subs = [
       sub({ id: 'f', trialStart: Date.UTC(2026, 1, 2, 7) / 1000, trialEnd: Date.UTC(2026, 1, 9, 7) / 1000 }),
     ];
-    expect(computeTrialProjection(subs, feb, NONE, NONE).daysInMonth).toBe(28);
+    expect(project(subs, feb, NONE, NONE).daysInMonth).toBe(28);
   });
 
   it('measures the month in America/Phoenix, not the UTC the server runs in', () => {
@@ -604,7 +651,7 @@ describe('computeTrialProjection', () => {
     // UTC put this trial in September and rolled the day counter over seven
     // hours early, which is how the dashboard came to show the 6th on the 5th.
     const augustEvening = sub({ id: 'aug31', trialStart: Date.UTC(2026, 8, 1, 0, 30) / 1000, trialEnd: sept(8) });
-    const result = computeTrialProjection([augustEvening, septTrial('sep', 2)], now, NONE, NONE);
+    const result = project([augustEvening, septTrial('sep', 2)], now, NONE, NONE);
     expect(result.trialsToDate).toBe(1);
   });
 
@@ -614,7 +661,7 @@ describe('computeTrialProjection', () => {
     // made the projection drop at the moment the day ticked over.
     const justAfterMidnight = new Date(Date.UTC(2026, 8, 6, 7, 1, 0));
     const subs = Array.from({ length: 15 }, (_, i) => septTrial(`s${i}`, (i % 5) + 1));
-    const result = computeTrialProjection(subs, justAfterMidnight, NONE, NONE);
+    const result = project(subs, justAfterMidnight, NONE, NONE);
     expect(result.dayOfMonth).toBe(6);
     expect(result.daysElapsed).toBeCloseTo(5, 2);
     expect(result.dailyRate).toBeCloseTo(3, 2);
@@ -626,7 +673,7 @@ describe('computeTrialProjection', () => {
     // is held to what a full first day would show until one has passed.
     const dayOne = new Date(Date.UTC(2026, 8, 1, 7, 30, 0));
     const subs = [septTrial('a', 1), septTrial('b', 1)];
-    const result = computeTrialProjection(subs, dayOne, NONE, NONE);
+    const result = project(subs, dayOne, NONE, NONE);
     expect(result.dailyRate).toBe(2);
     expect(result.projected).toBe(60);
     expect(result.high).toBeLessThan(150);
@@ -712,6 +759,8 @@ describe('buildMonthProjection', () => {
     high: 115,
     landedConverted: 10,
     landingUnresolved: 40,
+    landingOpen: 0,
+    landingOpenExpected: 0,
   };
   const rate = (r: number): RateEstimate => ({ rate: r, observed: 10, sample: 50, excluded: 0, isFallback: false });
 
@@ -730,6 +779,11 @@ describe('buildMonthProjection', () => {
   it('counts conversions that already happened and estimates only the rest', () => {
     const result = build();
     expect(result.grossNewSubs).toBeCloseTo(10 + 40 * 0.5); // 30
+  });
+
+  it('takes trials already running at their own rates and only the rest at the plain rate', () => {
+    const result = build({ trials: { ...trials, landingOpen: 4, landingOpenExpected: 3 } });
+    expect(result.grossNewSubs).toBeCloseTo(10 + 3 + 36 * 0.5); // 31
   });
 
   it('does not re-estimate a resolved conversion', () => {
@@ -991,11 +1045,32 @@ describe('buildCashForecast', () => {
     expect(forecast(subs).windows.week.renewals).toBe(0);
   });
 
-  it('counts a trial on its end at its own plan rate, set to cancel or not', () => {
+  it('counts an open trial on its end at its own plan rate', () => {
     expect(forecast([trial('m', { interval: 'month', unitAmount: 699 })]).windows.week.trials).toBe(3.25);
-    const leaving = trial('y', { interval: 'year', unitAmount: 6999, cancelAtPeriodEnd: true });
     // 6766 net × 0.4.
-    expect(forecast([leaving]).windows.week.trials).toBe(27.06);
+    expect(forecast([trial('y', { interval: 'year', unitAmount: 6999 })]).windows.week.trials).toBe(27.06);
+  });
+
+  it('expects nothing from a trial already set to cancel, either way it was set', () => {
+    expect(forecast([trial('flag', { cancelAtPeriodEnd: true })]).windows.week.trials).toBe(0);
+    expect(forecast([trial('date', { cancelAt: nowSec + 2 * day })]).windows.week.trials).toBe(0);
+  });
+
+  it('takes an open trial at the rate of past trials that had not asked to cancel as far in', () => {
+    const past = trialHistory(nowSec - 30 * day);
+    const paidSubIds = HISTORY_PAID;
+    const excludedEmails = INTERNAL;
+
+    const twoDaysIn = trial('two', { trialStart: nowSec - 2 * day, trialEnd: nowSec + 5 * day });
+    const early = forecast([...past, twoDaysIn], { paidSubIds, excludedEmails }).windows;
+    // Five had not asked to cancel by day 2 with internal accounts left out, three paid: 649 net × 0.6.
+    expect(early.week.trials).toBe(3.89);
+    // Trials yet to start keep the 0.5 passed in: 324.5 cents over 14 days, 7 days of starts.
+    expect(early.fortnight.newTrials).toBe(1.62);
+
+    const fiveDaysIn = trial('five', { trialStart: nowSec - 5 * day, trialEnd: nowSec + 2 * day });
+    // Four on day 5 is below the sample floor, so the 0.5 passed in stands.
+    expect(forecast([...past, fiveDaysIn], { paidSubIds, excludedEmails }).windows.week.trials).toBe(3.25);
   });
 
   it('leaves out internal accounts', () => {

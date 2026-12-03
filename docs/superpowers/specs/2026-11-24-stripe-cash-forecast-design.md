@@ -59,6 +59,13 @@ in `[now, window end)`. Internal emails (`HARDCODED_EXCLUDED_EMAILS`) are exclud
 - *Annual renewals:* they use the same rate until annual renewal history exists.
 
 **Current trials.**
+- **Superseded (owner, 2026-12-03): a trial already set to cancel counts $0, and an open trial
+  takes its plan's rate among ended trials that had not asked to cancel as far into theirs.** That
+  answers both objections below: the open pipeline is scored at a rate measured on past trials in
+  the same position, which is neither the all-trials rate nor the never-cancelled one. Below `MIN_COHORT_SAMPLE` such trials it falls back to the lifetime rate, which trials
+  yet to start still use. Month Projection's New Subs matches its running trials on elapsed time
+  too, but over its own 180-day window with both plans pooled, falling back to that window's rate.
+  The original design follows.
 - *Which trials:* every `trialing` subscription, including those already set to cancel.
 - *Date and amount:* dated at `trial_end`, at the plan's price.
 - *Scaling:* the plan's lifetime conversion rate (below).
@@ -127,7 +134,8 @@ The code differs from the design above in these ways:
 
 ## Calls made by Claude (owner to check)
 
-- Current trials are counted including those set to cancel, at the lifetime rate.
+- **Superseded (owner, 2026-12-03): see Current trials above.** Current trials are counted
+  including those set to cancel, at the lifetime rate.
 - Renewals are scaled by a measured collection rate, not counted in full.
 - New trials use a trailing 14-day rate. The month-to-date rate is empty on the 1st.
 - Placement is below Month Projection, with a single figure per card.

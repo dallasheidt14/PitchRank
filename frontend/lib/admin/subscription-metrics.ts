@@ -633,7 +633,7 @@ export async function getSubscriptionMetrics(): Promise<SubscriptionMetrics> {
   );
   const arpu = paidCohort.length > 0 ? computeMrr(paidCohort) / paidCohort.length : MONTHLY_LIST_PRICE;
   const monthProjection = buildMonthProjection({
-    trials: computeTrialProjection(cohortWindow.subs, now, paidSubIds, excludedEmails),
+    trials: computeTrialProjection(cohortWindow, conversionEstimate.rate),
     conversion: conversionEstimate,
     churn: churnEstimate,
     arpu,

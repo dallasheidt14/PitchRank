@@ -87,6 +87,10 @@ export type TrialProjection = {
   landedConverted: number;
   /** Trials landing inside this month whose outcome is not yet known. */
   landingUnresolved: number;
+  /** Of `landingUnresolved`, the trials already running rather than yet to start. */
+  landingOpen: number;
+  /** Conversions expected from `landingOpen`, each at the open-trial rate for how far in it is. */
+  landingOpenExpected: number;
 };
 
 export type MonthProjection = {
@@ -216,6 +220,28 @@ export function computeTrialConversionRate({
   const { trials, excluded } = trialsIn(subs, 'trial_end', windowStart, now, excludedEmails);
   const observed = trials.filter((sub) => paidSubIds.has(sub.id)).length;
   return finalizeRate(observed, trials.length, excluded, FALLBACK_CONVERSION_RATE);
+}
+
+/**
+ * The chance that `trial`, still open, will pay: conversion over the window's ended
+ * trials that had not asked to cancel as far into theirs as it is into its own, or
+ * `fallback` when too few had.
+ */
+function computeOpenTrialConversionRate(window: CohortWindow, trial: Stripe.Subscription, fallback: number): number {
+  const elapsed = trial.trial_start === null ? 0 : window.now - trial.trial_start;
+  const estimate = computeTrialConversionRate({
+    ...window,
+    subs: window.subs.filter((sub) => !cancelRequestedWithin(sub, elapsed)),
+  });
+  return estimate.isFallback ? fallback : estimate.rate;
+}
+
+/**
+ * `canceled_at` holds when the latest cancellation request was made, not when service ended:
+ * documented for `cancel_at_period_end`, observed for `cancel_at` alone.
+ */
+function cancelRequestedWithin(sub: Stripe.Subscription, elapsed: number): boolean {
+  return sub.trial_start !== null && sub.canceled_at !== null && sub.canceled_at < sub.trial_start + elapsed;
 }
 
 /**
@@ -425,23 +451,22 @@ function monthBounds(now: Date): {
  * are picked up and this month's are not. They split by whether the outcome is
  * already known: a trial that has ended either activated or did not, and
  * `landedConverted` counts those rather than estimating them, so the figure
- * converges on the actual as the month fills instead of drifting from it.
+ * converges on the actual as the month fills instead of drifting from it. A
+ * trial still running and not set to cancel is expected at the conversion of the
+ * window's ended trials that had not asked to cancel as far into theirs, or at
+ * `conversionRate` when too few had.
  *
  * Month boundaries are the business timezone's, so the month the operator is
  * living in is the month this counts.
  */
-export function computeTrialProjection(
-  subs: Stripe.Subscription[],
-  now: Date,
-  paidSubIds: Set<string>,
-  excludedEmails: Set<string>
-): TrialProjection {
-  const { monthStart, monthEnd, daysInMonth, daysElapsed, dayOfMonth } = monthBounds(now);
-  const nowSec = Math.floor(now.getTime() / 1000);
+export function computeTrialProjection(window: CohortWindow, conversionRate: number): TrialProjection {
+  const { subs, paidSubIds, now: nowSec, excludedEmails } = window;
+  const { monthStart, monthEnd, daysInMonth, daysElapsed, dayOfMonth } = monthBounds(new Date(nowSec * 1000));
 
   let trialsToDate = 0;
   let landedConverted = 0;
-  let landingKnownUnresolved = 0;
+  let landingOpen = 0;
+  let landingOpenExpected = 0;
   for (const sub of subs) {
     if (isExcluded(sub, excludedEmails)) continue;
     const { trial_start: trialStart, trial_end: trialEnd } = sub;
@@ -451,8 +476,9 @@ export function computeTrialProjection(
       if (paidSubIds.has(sub.id)) landedConverted += 1;
     } else if (sub.status !== 'canceled' && !isCancellationScheduled(sub)) {
       // A trial already canceled or set to cancel has a known outcome: it will
-      // not convert. Leaving it unresolved would multiply it by the conversion rate.
-      landingKnownUnresolved += 1;
+      // not convert.
+      landingOpen += 1;
+      landingOpenExpected += computeOpenTrialConversionRate(window, sub, conversionRate);
     }
   }
 
@@ -483,7 +509,9 @@ export function computeTrialProjection(
     low: Math.max(0, (trialsToDate - margin) * scale),
     high: trialsToDate > 0 ? (trialsToDate + margin) * scale : POISSON_ZERO_UPPER * scale,
     landedConverted,
-    landingUnresolved: landingKnownUnresolved + dailyRate * remainingLandingDays,
+    landingUnresolved: landingOpen + dailyRate * remainingLandingDays,
+    landingOpen,
+    landingOpenExpected,
   };
 }
 
@@ -572,7 +600,10 @@ export function buildMonthProjection(input: {
   const { trials, conversion, churn, arpu, activeMonthly, annualRenewalsAhead, observedChurn } = input;
   const { daysInMonth, daysElapsed } = trials;
 
-  const grossNewSubs = trials.landedConverted + trials.landingUnresolved * conversion.rate;
+  const grossNewSubs =
+    trials.landedConverted +
+    trials.landingOpenExpected +
+    (trials.landingUnresolved - trials.landingOpen) * conversion.rate;
   const remainingShare = (daysInMonth - daysElapsed) / daysInMonth;
   const churnedSubs = observedChurn + activeMonthly * churn.rate * remainingShare + annualRenewalsAhead * churn.rate;
   const netSubs = grossNewSubs - churnedSubs;
@@ -692,14 +723,18 @@ export function computeLifetimeConversionByPlan(
   excludedEmails: Set<string>
 ): Record<Plan, RateEstimate> {
   const forPlan = (plan: Plan) =>
-    computeTrialConversionRate({
-      subs: subs.filter((sub) => getInterval(sub) === plan),
-      paidSubIds,
-      now,
-      windowStart: 0,
-      excludedEmails,
-    });
+    computeTrialConversionRate(lifetimePlanWindow(subs, plan, paidSubIds, now, excludedEmails));
   return { month: forPlan('month'), year: forPlan('year') };
+}
+
+function lifetimePlanWindow(
+  subs: Stripe.Subscription[],
+  plan: Plan,
+  paidSubIds: Set<string>,
+  now: number,
+  excludedEmails: Set<string>
+): CohortWindow {
+  return { subs: subs.filter((sub) => getInterval(sub) === plan), paidSubIds, now, windowStart: 0, excludedEmails };
 }
 
 /**
@@ -708,11 +743,11 @@ export function computeLifetimeConversionByPlan(
  *
  * Every expected charge is dated and lands in each window that contains it: a
  * renewal on its item's period end, at the renewal collection rate; a trial on
- * its end, at its plan's lifetime conversion rate; and trials yet to start at
- * the pace of the last `NEW_TRIAL_PACE_DAYS`, in the part of a window long
- * enough for one to finish. Trials already set to cancel are counted at the same rate,
- * because the rate was measured over every trial, those that cancelled midway
- * included. Month Projection deliberately treats them as lost instead.
+ * its end, at its plan's open-trial rate (`computeOpenTrialConversionRate`) over
+ * lifetime history, falling back to the plan's lifetime rate; and trials yet to
+ * start at the pace of the last `NEW_TRIAL_PACE_DAYS`, at the lifetime rate, in
+ * the part of a window long enough for one to finish. A trial already set to
+ * cancel is expected to bring nothing.
  *
  * A renewal is forecast only for a subscriber who has paid before, the
  * population the collection rate is measured on; annual renewals take the
@@ -734,6 +769,10 @@ export function buildCashForecast(input: {
   const { now, subs, paidSubIds, conversion, renewalRate, excludedEmails } = input;
   const nowSec = Math.floor(now.getTime() / 1000);
   const paceStart = nowSec - NEW_TRIAL_PACE_DAYS * SECONDS_PER_DAY;
+  const planWindows: Record<Plan, CohortWindow> = {
+    month: lifetimePlanWindow(subs, 'month', paidSubIds, nowSec, excludedEmails),
+    year: lifetimePlanWindow(subs, 'year', paidSubIds, nowSec, excludedEmails),
+  };
 
   const renewalCharges: Charge[] = [];
   const trialCharges: Charge[] = [];
@@ -748,12 +787,13 @@ export function buildCashForecast(input: {
     }
     const plan = getInterval(sub);
     if (plan === null) continue;
-    const trialCents = netOfStripeFee(sumCents(priced)) * conversion[plan].rate;
-    if (sub.status === 'trialing' && sub.trial_end !== null) {
-      trialCharges.push({ at: sub.trial_end, cents: trialCents });
+    const netCents = netOfStripeFee(sumCents(priced));
+    if (sub.status === 'trialing' && sub.trial_end !== null && !isCancellationScheduled(sub)) {
+      const rate = computeOpenTrialConversionRate(planWindows[plan], sub, conversion[plan].rate);
+      trialCharges.push({ at: sub.trial_end, cents: netCents * rate });
     }
     if (sub.trial_start !== null && sub.trial_start >= paceStart && sub.trial_start < nowSec) {
-      newTrialCentsPerDay += trialCents / NEW_TRIAL_PACE_DAYS;
+      newTrialCentsPerDay += (netCents * conversion[plan].rate) / NEW_TRIAL_PACE_DAYS;
     }
   }
 
