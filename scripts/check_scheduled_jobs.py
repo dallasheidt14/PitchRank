@@ -9,10 +9,17 @@ and the GitHub run history, and emails ALERT_EMAIL only when something did not d
   1. rankings: this week's publication refreshed every row, at least 95% as many as the last snapshot
   2. imports: every provider a scheduled workflow imports logged an import, or a scheduled run of
      its workflow did its work, since the import was due
-  3. quiet imports: no busy provider brought almost nothing for two weeks running
-  4. scrape queue: nothing is stuck in processing, and the drainer is still completing requests
-  5. scheduled jobs: every daily-or-weekly schedule had a run that did its work, and no run
-     failed since the last one that did
+  3. quiet imports: no busy provider brought almost nothing for two weeks running after a week that
+     was not quiet, reported for one week only, because a league's season ending looks the same
+  4. unscored games: no provider left most of the games it played over a week ago, within the last
+     four weeks, without a score
+  5. scrape queue: nothing is stuck in processing, and the drainer is still completing requests
+  6. scheduled jobs: every daily-or-weekly workflow had a run that did its work since its latest due
+     time, allowing a day and a half for GitHub's late starts, and no run failed since the last one
+     that did. So a skipped run followed within the grace by one that did its work is not reported.
+     In a workflow with several schedules (a daylight-saving pair counts as one), a failed run stays
+     reported until a later run gets through the steps it failed, since each schedule can run
+     different steps.
 
 The schedules, and the providers each workflow imports, are read from the workflow files and the
 importer scripts they run, so a new workflow is checked without editing this. A schedule shape it
@@ -74,16 +81,17 @@ UTC = timezone.utc
 
 RUN_HISTORY_DAYS = 15
 MAX_RUN_PAGES = 10
-GRACE = timedelta(hours=24)
+# GitHub often starts a scheduled run here most of a day after its due time.
+GRACE = timedelta(hours=36)
 # Runs of a daylight-saving pair count from the earlier hour, and the deadline allows the later.
-DST_GRACE = timedelta(hours=25)
-# Slots start this long before the run window, so a run early in the window still finds the slot
-# it answers, due up to a week plus the grace before it.
-SLOT_LEAD = timedelta(days=8)
+DST_GRACE = GRACE + timedelta(hours=1)
 FREQUENT_WINDOW = timedelta(days=7)
 
 RANKINGS_DEADLINE = timedelta(hours=30)
 QUIET_MIN_WEEKLY = 50
+UNSCORED_MIN_PLAYED = 20
+UNSCORED_MIN_AGE_DAYS = 8
+UNSCORED_MAX_AGE_DAYS = 28
 STUCK_HOURS = 6
 PENDING_STALL = timedelta(hours=2)
 
@@ -95,11 +103,12 @@ GITHUB_OWN_STEP_NAMES = frozenset({"Set up job", "Complete job", "Initialize con
 SETUP_USES = ("actions/checkout", "actions/setup-", "actions/cache")
 SETUP_COMMANDS = ("pip install", "pip3 install", "python -m pip install", "npm ci", "npm install", "mkdir")
 
-CHECKS = ("rankings", "imports", "quiet", "queue", "schedules")
+CHECKS = ("rankings", "imports", "quiet", "unscored", "queue", "schedules")
 CHECK_TITLES = {
     "rankings": "Rankings",
     "imports": "Imports",
     "quiet": "Quiet imports",
+    "unscored": "Unscored games",
     "queue": "Scrape queue",
     "schedules": "Scheduled jobs",
     "incomplete": "Checks that could not finish",
@@ -131,21 +140,43 @@ SELECT current_setting('transaction_read_only') AS read_only,
        ) x), '[]'::jsonb) AS heartbeats
 """
 
-GAME_WINDOWS = ("last_week", "week_before", "baseline_4_weeks")
+GAME_WINDOWS = ("last_week", "week_before", "week_before_that", "baseline_4_weeks")
 GAME_WINDOWS_QUERY = """
 SELECT current_setting('transaction_read_only') AS read_only,
        coalesce((SELECT jsonb_agg(jsonb_build_object('code', x.code, 'last_week', x.last_week,
                                                      'week_before', x.week_before,
+                                                     'week_before_that', x.week_before_that,
                                                      'baseline_4_weeks', x.baseline_4_weeks) ORDER BY x.code) FROM (
            SELECT p.code,
                   count(*) FILTER (WHERE g.created_at >= now() - interval '7 days') AS last_week,
                   count(*) FILTER (WHERE g.created_at >= now() - interval '14 days'
                                      AND g.created_at < now() - interval '7 days') AS week_before,
+                  count(*) FILTER (WHERE g.created_at >= now() - interval '21 days'
+                                     AND g.created_at < now() - interval '14 days') AS week_before_that,
                   count(*) FILTER (WHERE g.created_at < now() - interval '14 days') AS baseline_4_weeks
            FROM public.games g JOIN public.providers p ON p.id = g.provider_id
            WHERE g.created_at >= now() - interval '42 days' AND g.created_at < now()
            GROUP BY p.code
        ) x), '[]'::jsonb) AS game_windows
+"""
+
+# Games played over a week ago, so a score a league posts in the days after a game is not yet
+# missing, counted in Arizona days as the email's dates are. Hidden games are out of the rankings,
+# so their scores do not matter here.
+ARIZONA_TODAY = "(now() AT TIME ZONE 'America/Phoenix')::date"
+UNSCORED_GAMES_QUERY = f"""
+SELECT current_setting('transaction_read_only') AS read_only,
+       coalesce((SELECT jsonb_agg(jsonb_build_object('code', x.code, 'played', x.played,
+                                                     'unscored', x.unscored) ORDER BY x.code) FROM (
+           SELECT p.code,
+                  count(*) AS played,
+                  count(*) FILTER (WHERE g.home_score IS NULL OR g.away_score IS NULL) AS unscored
+           FROM public.games g JOIN public.providers p ON p.id = g.provider_id
+           WHERE g.game_date BETWEEN {ARIZONA_TODAY} - {UNSCORED_MAX_AGE_DAYS}
+                                 AND {ARIZONA_TODAY} - {UNSCORED_MIN_AGE_DAYS}
+             AND NOT coalesce(g.is_excluded, false)
+           GROUP BY p.code
+       ) x), '[]'::jsonb) AS unscored_games
 """
 
 # A failed row also carries completed_at, so only completed rows count as progress.
@@ -181,8 +212,8 @@ class UnmappedImporter(Exception):
     """A workflow runs an importer whose provider code cannot be read from the step or the script."""
 
 
-class UnmatchableSchedules(ValueError):
-    """A workflow's schedules form a combination whose runs cannot be filed by start time (see `build_series`)."""
+class UncombinableSchedules(ValueError):
+    """A workflow's schedules form a combination this check cannot judge as one (see `build_series`)."""
 
 
 class NonUtcSchedule(ValueError):
@@ -210,20 +241,19 @@ class Cron:
 
 @dataclass(frozen=True)
 class Series:
-    label: str
-    cron: Cron
+    crons: tuple[Cron, ...]
     grace: timedelta
     frequent: bool
 
     def due_times(self, start: datetime, end: datetime) -> list[datetime]:
-        return due_times(self.cron, start, end)
+        return sorted({due for cron in self.crons for due in due_times(cron, start, end)})
 
 
 @dataclass(frozen=True)
 class Workflow:
     file: str
     name: str
-    series: tuple[Series, ...]
+    series: Series
     guarded: bool
     chain: bool
     productive_names: frozenset[str]
@@ -235,12 +265,6 @@ class Workflow:
 class WorkflowState:
     state: str
     created_at: datetime
-
-
-@dataclass(frozen=True)
-class Assignment:
-    runs: dict[Series, list[dict]]
-    slots: dict[tuple[Series, datetime], dict]
 
 
 @dataclass(frozen=True)
@@ -366,39 +390,24 @@ def _daylight_saving_pair(a: Cron, b: Cron) -> bool:
     return (a.minutes, a.weekdays) == (b.minutes, b.weekdays) and single_hours and abs(min(a.hours) - min(b.hours)) == 1
 
 
-def _told_apart(a: Cron, b: Cron) -> bool:
-    """Whether runs of two crons can be filed by start time: they share at most one weekday, and
-    not at the same time of day. More shared days let one cron's runs fill the other's slots day
-    after day, so a miss is charged to the wrong schedule."""
-    shared = a.weekdays & b.weekdays
-    same_time = bool(a.hours & b.hours and a.minutes & b.minutes)
-    return len(shared) <= 1 and not (shared and same_time)
+def build_series(crons: tuple[str, ...]) -> Series:
+    """The workflow's schedules as one series, due at every time any of its crons fires, because the
+    run list does not say which cron started a run.
 
-
-def build_series(crons: tuple[str, ...]) -> list[Series]:
-    """One series per cron, except a daylight-saving pair: two crons one hour apart on the same
-    days, of which the guard lets only one do its work.
-
-    Several series are supported only when none fires more than daily, none is a pair, and every
-    two can be told apart (`_told_apart`)."""
+    A daylight-saving pair (two crons one hour apart on the same days, of which the guard lets only
+    one do its work) is due at the earlier hour and allows the later. A cron firing more than once
+    on a day it fires is judged by its fire count rather than by due times, so it must stand alone,
+    as must a pair."""
     parsed = [parse_cron(text) for text in crons]
-    series, paired = [], set()
-    for i, cron in enumerate(parsed):
-        if i in paired:
-            continue
-        partners = (j for j in range(i + 1, len(parsed)) if j not in paired and _daylight_saving_pair(cron, parsed[j]))
-        partner = next(partners, None)
-        if partner is None:
-            series.append(Series(cron.text, cron, GRACE, len(cron.minutes) * len(cron.hours) > 1))
-            continue
-        paired.add(partner)
-        first, second = sorted((cron, parsed[partner]), key=lambda c: min(c.hours))
-        series.append(Series(f"{first.text} / {second.text}", first, DST_GRACE, False))
-    if len(series) > 1:
-        crons_apart = all(_told_apart(a.cron, b.cron) for i, a in enumerate(series) for b in series[i + 1 :])
-        if paired or not crons_apart or any(s.frequent for s in series):
-            raise UnmatchableSchedules(f"schedules {', '.join(crons)} cannot be told apart")
-    return series
+    frequent = [len(cron.minutes) * len(cron.hours) > 1 for cron in parsed]
+    if len(parsed) == 1:
+        return Series((parsed[0],), GRACE, frequent[0])
+    paired = any(_daylight_saving_pair(a, b) for i, a in enumerate(parsed) for b in parsed[i + 1 :])
+    if any(frequent) or (paired and len(parsed) > 2):
+        raise UncombinableSchedules(f"schedules {', '.join(crons)} cannot be judged as one")
+    if paired:
+        return Series((min(parsed, key=lambda c: min(c.hours)),), DST_GRACE, False)
+    return Series(tuple(parsed), GRACE, False)
 
 
 def display_name(step: dict) -> str | None:
@@ -500,7 +509,7 @@ def _load_workflow(path: Path, root: Path) -> Workflow | None:
     return Workflow(
         file=path.name,
         name=str(doc.get("name") or path.name),
-        series=tuple(build_series(crons)),
+        series=build_series(crons),
         guarded=guarded,
         chain=is_chain(text, path.name),
         productive_names=frozenset(gated if guarded else ()),
@@ -520,8 +529,8 @@ def load_workflows(root: Path) -> tuple[list[Workflow], dict[str, str]]:
             broken[path.name] = "YAML that could not be read"
         except UnicodeDecodeError:
             broken[path.name] = "a workflow or importer file that is not UTF-8 text"
-        except UnmatchableSchedules:
-            broken[path.name] = "schedules this check cannot tell apart"
+        except UncombinableSchedules:
+            broken[path.name] = "schedules this check cannot judge as one"
         except NonUtcSchedule:
             broken[path.name] = "a schedule timezone other than UTC"
         except ValueError:
@@ -540,7 +549,7 @@ def load_workflows(root: Path) -> tuple[list[Workflow], dict[str, str]]:
 
 
 # --------------------------------------------------------------------------- #
-# GitHub runs, and the schedules they answer
+# GitHub runs and due times
 # --------------------------------------------------------------------------- #
 
 _github_failed = False
@@ -640,44 +649,6 @@ def is_counted(run: dict, wf: Workflow, jobs_cache: dict) -> bool:
     )
 
 
-def assign_runs(
-    series_list: list[Series], runs: list[dict], created_at: datetime, since: datetime, now: datetime
-) -> Assignment:
-    """File each scheduled run under a series. With several series, each run in start order fills
-    the earliest-due open slot, so a late run is not filed under a series that fired after it was due.
-    A run with no open slot is filed under the series due most recently before it, without a slot.
-
-    The run list does not say which cron started a run, so timing is all there is. When a weekly
-    run never fires, a daily run starting within that slot's grace fills it: the miss shows only as
-    a one-day alarm on the daily series, and the weekly series reads on time."""
-    ordered = sorted(runs, key=started)
-    if len(series_list) == 1:
-        return Assignment({series_list[0]: ordered}, {})
-    slots = sorted(
-        (
-            (due, i, s)
-            for i, s in enumerate(series_list)
-            for due in s.due_times(since - SLOT_LEAD, now)
-            if due >= created_at
-        ),
-        key=lambda slot: (slot[0], slot[1]),
-    )
-    filed: dict[Series, list[dict]] = {s: [] for s in series_list}
-    filled: dict[tuple[Series, datetime], dict] = {}
-    for run in ordered:
-        at = started(run)
-        open_slots = ((s, due) for due, _, s in slots if due <= at < due + s.grace and (s, due) not in filled)
-        open_slot = next(open_slots, None)
-        if open_slot is not None:
-            filled[open_slot] = run
-            filed[open_slot[0]].append(run)
-            continue
-        before = [s for due, _, s in slots if due <= at]
-        if before:
-            filed[before[-1]].append(run)
-    return Assignment(filed, filled)
-
-
 def latest_due(series: Series, created_at: datetime, now: datetime) -> datetime | None:
     dues = [
         due
@@ -687,23 +658,29 @@ def latest_due(series: Series, created_at: datetime, now: datetime) -> datetime 
     return dues[-1] if dues else None
 
 
-def missed_due(series: Series, due: datetime, assignment: Assignment, counted) -> bool:
-    """Whether no counted run answers `due`, the series' latest due time whose grace has passed:
-    with several series, the run filling its slot; with one, any run started since."""
-    if len(assignment.runs) > 1:
-        run = assignment.slots.get((series, due))
-        return run is None or not counted(run)
-    runs = sorted(assignment.runs[series], key=started, reverse=True)
+def missed_due(due: datetime, runs: list[dict], counted) -> bool:
+    """Whether no run started since `due`, the latest due time whose grace has passed, did its
+    work. A skipped run followed within the grace by one that did its work is therefore no miss."""
     return not any(counted(run) for run in runs if started(run) >= due)
 
 
-def failure_flag(runs: list[dict], counted, bad: frozenset[str] = FAILED) -> dict | None:
-    """The newest run whose conclusion is in `bad`, unless a later run did its work."""
+def failure_flag(runs: list[dict], clears, bad: frozenset[str] = FAILED) -> dict | None:
+    """The newest run whose conclusion is in `bad` and that no later run clears. A run clearing a
+    newer failure need not clear an older one that failed at other steps."""
     newest_first = sorted(runs, key=started, reverse=True)
     for i, run in enumerate(newest_first):
-        if run.get("conclusion") in bad:
-            return None if any(counted(later) for later in newest_first[:i]) else run
+        if run.get("conclusion") in bad and not any(clears(later, run) for later in newest_first[:i]):
+            return run
     return None
+
+
+def steps_ended(run: dict, conclusions: frozenset[str], jobs_cache: dict) -> set[str]:
+    return {
+        text_of(step["name"])
+        for job in run_jobs(run["id"], jobs_cache)
+        for step in records_of(job["steps"])
+        if step["conclusion"] in conclusions
+    }
 
 
 def frequent_counts(series: Series, runs: list[dict], created_at: datetime, now: datetime) -> tuple[int, int, int]:
@@ -728,7 +705,6 @@ def _skipped_its_work(runs: list[dict], since: datetime, counted) -> dict | None
 
 
 def series_line(
-    title: str,
     wf: Workflow,
     failed: dict | None,
     missed: datetime | None,
@@ -737,10 +713,8 @@ def series_line(
     *,
     chained: bool = False,
 ) -> Finding:
-    """One line for a series, or for a chain's links. With several series a run fills one due
-    time's slot, so a counted run can follow a missed slot; the line then names the slot and the
-    last counted run before it, rather than claiming "since"."""
-    by_slot = len(wf.series) > 1
+    """One line for the workflow's schedules, or for a chain's links."""
+    title = f"{wf.name} (chained runs)" if chained else wf.name
     parts, labels = [], []
     if failed is not None:
         label = f"run started {az_date(started(failed))}"
@@ -748,13 +722,13 @@ def series_line(
         labels.append(label)
     if missed is not None:
         label = f"due {az_date(missed)}"
-        parts.append(f"no counted run {'for' if by_slot else 'since'} the one {label}")
+        parts.append(f"no counted run since the one {label}")
         labels.append(label)
-        previous = last_counted([run for run in runs if started(run) < missed], counted)
+        previous = last_counted(runs, counted)
         if previous is not None:
             parts.append(f"last counted run {az_date(started(previous))}")
         else:
-            parts.append(f"no {'earlier ' if by_slot else ''}counted run in {RUN_HISTORY_DAYS} days")
+            parts.append(f"no counted run in {RUN_HISTORY_DAYS} days")
         skipped = _skipped_its_work(runs, missed, counted)
         if skipped is not None:
             parts.append(f"ran on {az_date(started(skipped))} but skipped its work")
@@ -765,37 +739,41 @@ def series_line(
 def evaluate_workflow(
     wf: Workflow, created_at: datetime, runs: list[dict], links: list[dict], now: datetime, jobs_cache: dict
 ) -> tuple[list[Finding], int]:
-    """The workflow's schedule findings, and how many of its daily-or-weekly series were on time."""
+    """The workflow's schedule findings, and 1 when it is a daily-or-weekly workflow that was on time."""
+    series = wf.series
 
     def counted(run: dict) -> bool:
         return is_counted(run, wf, jobs_cache)
 
-    since = now - timedelta(days=RUN_HISTORY_DAYS)
-    multi = len(wf.series) > 1
-    assignment = assign_runs(list(wf.series), runs, created_at, since, now)
+    def clears(later: dict, failed: dict) -> bool:
+        """With several schedules (a daylight-saving pair is one) a later run must also get through
+        the steps that failed, since a schedule can run steps the others skip."""
+        if not counted(later):
+            return False
+        if len(series.crons) == 1:
+            return True
+        return steps_ended(failed, FAILED, jobs_cache) <= steps_ended(later, frozenset({"success"}), jobs_cache)
+
     findings, on_time = [], 0
-    for series in wf.series:
-        title = f"{wf.name} ({series.label})" if multi else wf.name
-        series_runs = assignment.runs[series]
-        failed = failure_flag(series_runs, counted, FREQUENT_FAILED if series.frequent else FAILED)
-        due = None if series.frequent else latest_due(series, created_at, now)
-        missed = due if due is not None and missed_due(series, due, assignment, counted) else None
-        if series.frequent:
-            fired, expected, succeeded = frequent_counts(series, series_runs, created_at, now)
-            text = f"{title}: fired {fired} of {expected} scheduled times in the last 7 days ({succeeded} succeeded)"
-            findings.append(Finding("schedules", text, kind="ok"))
-        elif due is None:
-            added = f"added {az_date(created_at)}"
-            text = f"{title}: awaiting its first scheduled run ({added})"
-            findings.append(Finding("schedules", text, added, workflow_page(wf.file), "awaiting"))
-        if failed is not None or missed is not None:
-            findings.append(series_line(title, wf, failed, missed, series_runs, counted))
-        elif due is not None:
-            on_time += 1
+    failed = failure_flag(runs, clears, FREQUENT_FAILED if series.frequent else FAILED)
+    due = None if series.frequent else latest_due(series, created_at, now)
+    missed = due if due is not None and missed_due(due, runs, counted) else None
+    if series.frequent:
+        fired, expected, succeeded = frequent_counts(series, runs, created_at, now)
+        text = f"{wf.name}: fired {fired} of {expected} scheduled times in the last 7 days ({succeeded} succeeded)"
+        findings.append(Finding("schedules", text, kind="ok"))
+    elif due is None:
+        added = f"added {az_date(created_at)}"
+        text = f"{wf.name}: awaiting its first scheduled run ({added})"
+        findings.append(Finding("schedules", text, added, workflow_page(wf.file), "awaiting"))
+    if failed is not None or missed is not None:
+        findings.append(series_line(wf, failed, missed, runs, counted))
+    elif due is not None:
+        on_time = 1
     if wf.chain:
-        failed = failure_flag(links, counted)
+        failed = failure_flag(links, clears)
         if failed is not None:
-            findings.append(series_line(f"{wf.name} (chained runs)", wf, failed, None, links, counted, chained=True))
+            findings.append(series_line(wf, failed, None, links, counted, chained=True))
     return findings, on_time
 
 
@@ -885,8 +863,7 @@ def heartbeat_findings(
             dues = [
                 due
                 for wf in workflows
-                for series in wf.series
-                if (due := latest_due(series, states[wf.file].created_at, now)) is not None
+                if (due := latest_due(wf.series, states[wf.file].created_at, now)) is not None
             ]
             if not dues:
                 continue
@@ -919,13 +896,17 @@ def heartbeat_findings(
 
 def quiet_findings(expected, windows: dict[str, dict], now: datetime) -> list[Finding]:
     """A provider that averaged `QUIET_MIN_WEEKLY` or more new games a week over the four weeks
-    before the last two, and brought under a tenth of that in each of the last two weeks."""
+    before the last two, and brought under a tenth of that in each of the last two weeks but not in
+    the week before them. A league whose season ended stays quiet, so the line shows for one week
+    only."""
     findings = []
     for code, workflows in sorted(expected.items()):
         # A provider with no games in the six weeks has no row; a row it does have carries every count.
         counts = windows.get(code, dict.fromkeys(GAME_WINDOWS, 0))
-        last, before, baseline = (count_of(counts[k]) for k in GAME_WINDOWS)
+        last, before, before_that, baseline = (count_of(counts[k]) for k in GAME_WINDOWS)
         if baseline < 4 * QUIET_MIN_WEEKLY or last * 40 >= baseline or before * 40 >= baseline:
+            continue
+        if before_that * 40 < baseline:
             continue
         label = f"in the two weeks to {az_date(now)}"
         text = (
@@ -933,6 +914,23 @@ def quiet_findings(expected, windows: dict[str, dict], now: datetime) -> list[Fi
             f"before, against a usual {baseline / 4:g} a week, {label}"
         )
         findings.append(Finding("quiet", text, label, workflow_page(workflows[0].file)))
+    return findings
+
+
+def unscored_findings(expected, counts: dict[str, dict], now: datetime) -> list[Finding]:
+    """A provider with `UNSCORED_MIN_PLAYED` or more games in the age window, more than half of them
+    still without a score: its fixtures arrive and its results do not."""
+    findings = []
+    ages = f"{UNSCORED_MIN_AGE_DAYS} to {UNSCORED_MAX_AGE_DAYS} days ago"
+    for code, workflows in sorted(expected.items()):
+        if code not in counts:
+            continue
+        played, unscored = (count_of(counts[code][k]) for k in ("played", "unscored"))
+        if played < UNSCORED_MIN_PLAYED or unscored * 2 <= played:
+            continue
+        label = f"checked {az_date(now)}"
+        text = f"{code} ({workflows[0].name}): {unscored} of {played} games played {ages} have no score, {label}"
+        findings.append(Finding("unscored", text, label, workflow_page(workflows[0].file)))
     return findings
 
 
@@ -986,8 +984,7 @@ def read_and_evaluate(
     merged and the workflow is judged on the merged lists."""
     # A frequent workflow's lines use only its last week, and fifteen days of a quarter-hour cron
     # would pass the pager's limit.
-    frequent = all(series.frequent for series in wf.series)
-    since = now - (FREQUENT_WINDOW if frequent else timedelta(days=RUN_HISTORY_DAYS))
+    since = now - (FREQUENT_WINDOW if wf.series.frequent else timedelta(days=RUN_HISTORY_DAYS))
     runs: dict[int, dict] = {}
     links: dict[int, dict] = {}
     for _ in range(2):
@@ -1018,7 +1015,10 @@ def collect(now: datetime) -> list[Finding]:
     try:
         states = workflow_states()
     except CHECK_ERRORS:
-        incomplete("GitHub's workflow list could not be read, so the schedule and import checks did not run")
+        incomplete(
+            "GitHub's workflow list could not be read, so the schedule, import, quiet-import and unscored-game "
+            "checks did not run"
+        )
         states = None
 
     for file, reason in sorted(broken.items()):
@@ -1050,7 +1050,7 @@ def collect(now: datetime) -> list[Finding]:
         problems = [f for f in schedule_lines if f.kind == "problem"]
         findings += problems
         if schedule_ok and not problems:
-            findings.append(Finding("schedules", f"{plural(on_time, 'daily-or-weekly schedule')} on time", kind="ok"))
+            findings.append(Finding("schedules", f"{plural(on_time, 'daily-or-weekly workflow')} on time", kind="ok"))
         findings += [f for f in schedule_lines if f.kind == "ok"]
         switched_off = sorted(file for file, state in states.items() if state.state != "active")
         findings.append(Finding("schedules", f"Switched off in GitHub: {', '.join(switched_off) or 'none'}", kind="ok"))
@@ -1074,6 +1074,14 @@ def collect(now: datetime) -> list[Finding]:
             incomplete("the new-game counts could not be read")
         else:
             findings += lines or [Finding("quiet", "No busy provider went quiet", kind="ok")]
+
+        try:
+            row = read_only_query(UNSCORED_GAMES_QUERY, source="the unscored-game counts", columns=("unscored_games",))
+            lines = unscored_findings(expected, {text_of(r["code"]): r for r in records_of(row["unscored_games"])}, now)
+        except CHECK_ERRORS:
+            incomplete("the unscored-game counts could not be read")
+        else:
+            findings += lines or [Finding("unscored", "No provider left most of its recent games unscored", kind="ok")]
 
     try:
         row = read_only_query(

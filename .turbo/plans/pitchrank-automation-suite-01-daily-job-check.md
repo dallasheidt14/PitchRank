@@ -10,6 +10,29 @@ spec: .turbo/specs/pitchrank-automation-suite.md
 Implemented on `feat/scheduled-jobs-check` on 2026-11-25. Where the code differs from the steps
 below:
 
+- **Update (2026-12-03)**: the first emails were mostly lines for jobs that were not broken, so
+  `fix/job-check-noise` changed the checker. Where this note and the bullets below disagree, this
+  note holds.
+  - **Grace** is 36 hours (37 for a daylight-saving pair), for the reason in the spec's R6 update.
+  - **One series per workflow**, due at each of its crons and judged on whether any run did its
+    work since the latest due time, so a skipped weekly-only run is no longer reported (owner's
+    choice). In a workflow with several crons (a daylight-saving pair counts as one) a failed run
+    stays reported until a later run gets through the steps it failed (owner's choice), since
+    Compare's Monday review runs steps the daily captures skip. Lines no longer carry a cron in
+    brackets, every miss reads "no counted run since the one due D", and the weekly line reads
+    "N daily-or-weekly workflows on time".
+  - **Removed:** the slot matching (`assign_runs`, `Assignment`, `_told_apart`), its 8-day slot
+    lead and `Series.label`. Two daily crons are now accepted; only a daylight-saving pair beside
+    another cron, or a more-than-daily cron beside another, is refused, as `UncombinableSchedules`
+    with the reason "schedules this check cannot judge as one". The mutation that switched the
+    multi-series cadence back to a start-time test is now the shipped rule.
+  - **New signatures:** `build_series(crons) -> Series`, `missed_due(due, runs, counted)`,
+    `failure_flag(runs, clears, bad)`, `series_line(wf, failed, missed, runs, counted, *, chained)`.
+  - **Quiet imports** show only in the week after a provider goes quiet. A sixth check lists a
+    provider whose games played 8 to 28 Arizona days ago are mostly unscored, so the count line
+    reads `checks 6`, and an unreadable workflow list names the schedule, import, quiet-import and
+    unscored-game checks as not run.
+
 - **The SQL ran locally after all.** PostgreSQL 16 and 17 are installed under
   `C:\Program Files\PostgreSQL\`, though not on PATH. The integration tests and all four SQL
   mutations ran against a throwaway PostgreSQL 17 cluster in the scratchpad, so the four

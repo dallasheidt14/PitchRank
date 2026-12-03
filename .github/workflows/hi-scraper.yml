@@ -7,10 +7,12 @@ on:
     - cron: '30 9 * * 1'
   workflow_dispatch:
     inputs:
+      # HYSA posts scores more than a week after its games. A wider window loads
+      # no extra pages: every flight is read whatever the window.
       days_back:
         description: 'Number of days back to scrape'
         required: false
-        default: '7'
+        default: '21'
       days_forward:
         description: 'Number of days ahead to scrape (unplayed fixtures)'
         required: false
@@ -59,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          DAYS_BACK="${DAYS_BACK_INPUT:-7}"
+          DAYS_BACK="${DAYS_BACK_INPUT:-21}"
           DAYS_FORWARD="${DAYS_FORWARD_INPUT:-30}"
           TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
           OUT_DIR="data/raw/affinity_hi"
@@ -172,7 +174,7 @@ jobs:
           echo "===================="
           echo "Affinity HI Scraper completed"
           echo "===================="
-          echo "Days back: ${DAYS_BACK_INPUT:-7}"
+          echo "Days back: ${DAYS_BACK_INPUT:-21}"
           echo "Days forward: ${DAYS_FORWARD_INPUT:-30}"
           echo "Dry run: ${DRY_RUN_INPUT:-false}"
           echo "Output rows: ${ROW_COUNT:-unknown}"

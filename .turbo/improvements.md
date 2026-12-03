@@ -3844,3 +3844,33 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `buildCashForecast` (trial charges) and `computeTrialProjection` (`landingOpen`) in `frontend/lib/admin/month-projection.ts`, both of which treat any `isCancellationScheduled` trial as converting $0
 - **Why**: Stripe still invoices at `trial_end` when `cancel_at` falls after it, since the first paid period runs until `cancel_at` (prorated under flexible billing). Only a custom cancel date set by hand in the Stripe Dashboard or API produces this: the portal sets `cancel_at` to the trial end, and no repo code writes `cancel_at`. Live Stripe on 2026-12-03 showed no trial in this state, so review of the open-trial-rate change skipped it. To fix, compare the effective cancellation date with `trial_end` through one shared predicate used in both places.
 - **Noted**: 2026-12-03
+
+### Re-base the job check's rankings deadline if ranking runs keep starting later
+
+- **ID**: IMP-428
+- **Status**: open
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `RANKINGS_DEADLINE` in `scripts/check_scheduled_jobs.py` (30 hours after the Monday 12:30 UTC slot), and the Tuesday `0 19 * * 2` all-clear cron in `.github/workflows/scheduled-jobs-check.yml` that sits after it
+- **Why**: Scheduled `calculate-rankings.yml` runs started later and later after their slot over the 15 Mondays to 2026-11-30: about 5-9 hours in Sep-Oct, 9-10 in early Nov, 11.6 on 11-23 and 14.3 on 11-30 (`gh run list --event schedule`, read 2026-12-03). With a 2.5-3.7 hour run that still fits 30 hours, but daily crons started 20-21 hours late on 2026-12-01..02; if the Monday run starts that late, the Tuesday all-clear reports a complete publication as stale. The other jobs' grace became 36 hours on `fix/job-check-noise`; this deadline was left at 30. Moving it also moves the Tuesday cron, which is the owner's call.
+- **Noted**: 2026-12-03
+
+### Count the unscored-games window from the job check's printed date
+
+- **ID**: IMP-429
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `UNSCORED_GAMES_QUERY` (its `ARIZONA_TODAY` anchor) and `unscored_findings` in `scripts/check_scheduled_jobs.py`
+- **Why**: The SQL takes today's Arizona date from the database's `now()` when the query runs, while the line's "checked" date is `az_date(now)` from the start of the script. A run that straddles 07:00 UTC (Arizona midnight) counts games 8 to 28 days before one date and prints the other, which can change the verdict for a provider at the 20-game or majority threshold. Build the query from the report's own Arizona date. Rare: the daily cron is 06:41 UTC and a run takes minutes.
+- **Noted**: 2026-12-03
+
+### Let a renamed step stop holding an old failure on the job check
+
+- **ID**: IMP-430
+- **Status**: open
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `clears` in `evaluate_workflow` and `steps_ended` in `scripts/check_scheduled_jobs.py`
+- **Why**: In a workflow with several crons (today Compare Live Monitoring and the job check itself), a failed run is cleared only when a later counted run succeeded every step name that failed. A fix that renames the failed step, edits an unnamed `run:` step's first line or bumps an action's version (GitHub names unnamed steps `Run <first line>` / `Run <action>@<ref>`) leaves the old name in no later run, so the failure stays on every email until it leaves the 15-day history. Treating an absent name as cleared would instead let a daily capture clear a renamed Monday-review failure, so the rule needs a decision.
+- **Noted**: 2026-12-03

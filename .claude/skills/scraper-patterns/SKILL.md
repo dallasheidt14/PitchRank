@@ -1485,7 +1485,9 @@ published. Teams held as conflicts are reported and do not turn the run red; a f
 Each state association has a site at `<site>.sportsaffinity.com`, public HTML behind Incapsula. The first hit answers
 a 302 to the same URL plus cookies, so use `requests`, which keeps cookies across a redirect; `curl` without a cookie
 jar loops. `scripts/scrape_affinity_or_tournament.py` is the shared engine, and the WA scraper is a separate copy. A new
-state runs weekly on Sunday night by default, as a copy of `hi-scraper.yml`. Its cron has to fire at or after `HARD_STOP_AT`
+state runs weekly on Sunday night by default, as a copy of `hi-scraper.yml` with its look-back set to the other states'
+7 (the `days_back` input default and the `${DAYS_BACK_INPUT:-21}` fallbacks, which scheduled runs use) unless that
+league also posts scores late. Its cron has to fire at or after `HARD_STOP_AT`
 (`scripts/team_cleanup/apply_stage.py`), and the workflow joins `WRITER_WORKFLOWS` there.
 
 ### Finding a state's leagues
@@ -1527,7 +1529,9 @@ state runs weekly on Sunday night by default, as a copy of `hi-scraper.yml`. Its
 - The weekly workflows default `DAYS_BACK` to 7, and the engine drops a past game whose score is still blank, so a score
   the league posts after the next weekly run falls outside every later window and never lands. The window only filters
   rows: `main()` in `scrape_affinity_or_tournament.py`, which the GA, HI and UT scrapers reuse, reads every matched
-  flight whatever the window. A wider look-back therefore costs no extra page loads. To catch up, dispatch the state's
+  flight whatever the window. A wider look-back therefore costs no extra page loads. `hi-scraper.yml` defaults to 21,
+  because HYSA posts scores more than a week after its games (owner, 2026-12-03). The daily job check's Unscored games
+  line flags a scheduled provider whose recent games are mostly unscored (thresholds in `scripts/check_scheduled_jobs.py`). To catch up, dispatch the state's
   workflow once with a larger window (`gh workflow run or-scraper.yml --ref main -f days_back=60`). The import fills a
   stored blank in place, except where the team's provider id now points at another team row; then it adds a row beside
   the old blank. Confirm from the data, not the run log: unhidden past blanks fall and no second copy of a game appears.
