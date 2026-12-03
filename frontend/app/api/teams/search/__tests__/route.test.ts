@@ -245,19 +245,19 @@ describe('GET /api/teams/search', () => {
   it('loosens only the terms of three or more letters or digits', async () => {
     service.current!.queueRpc({ data: [], error: null }, { data: [ROW], error: null });
 
-    await GET(request("q=fc%20rebles%2020'"));
+    await GET(request("q=nj%20rebles%2020'"));
 
-    expect(rpcArgs(0)[1]).toMatchObject({ p_mode: 'exact', p_terms: ['fc', 'rebles', "20'"] });
+    expect(rpcArgs(0)[1]).toMatchObject({ p_mode: 'exact', p_terms: ['nj', 'rebles', "20'"] });
     expect(rpcArgs(1)[1]).toMatchObject({ p_mode: 'similar', p_terms: ['rebles'] });
   });
 
   it('keeps a query of short words to the exact pass, without the name-side age regex', async () => {
     service.current!.queueRpc({ data: [], error: null }, { data: [ROW], error: null });
 
-    const body = await (await GET(request('q=fc%20sc%20u13'))).json();
+    const body = await (await GET(request('q=nj%20ny%20u13'))).json();
 
     expect(service.current!.rpc).toHaveBeenCalledTimes(1);
-    expect(rpcArgs(0)[1]).toMatchObject({ p_terms: ['fc', 'sc'], p_age_groups: ['u13'], p_age_regex: null });
+    expect(rpcArgs(0)[1]).toMatchObject({ p_terms: ['nj', 'ny'], p_age_groups: ['u13'], p_age_regex: null });
     expect(body).toEqual({ teams: [], match: 'exact' });
   });
 
@@ -308,6 +308,107 @@ describe('GET /api/teams/search', () => {
     await GET(request('q=rebels&limit=500'));
 
     expect(rpcArgs(0)[1].p_limit).toBe(100);
+  });
+
+  it('also searches a club short form spelled out, with the same constraints', async () => {
+    const spelledOut = {
+      ...ROW,
+      team_id_master: 'team-9',
+      team_name: 'Rebels Soccer Club 2014 Premier',
+      club_name: 'Rebels Soccer Club',
+    };
+    service.current!.queueRpc({ data: [], error: null }, { data: [spelledOut], error: null });
+
+    const res = await GET(request('q=rebels%20sc%20u13&limit=15'));
+    const body = await res.json();
+
+    expect(service.current!.rpc).toHaveBeenCalledTimes(2);
+    const { p_terms: literal, ...literalRest } = rpcArgs(0)[1];
+    const { p_terms: spelled, ...spelledRest } = rpcArgs(1)[1];
+    expect(literal).toEqual(['rebels', 'sc']);
+    expect(spelled).toEqual(['rebels', 'soccer club']);
+    expect(spelledRest).toEqual(literalRest);
+    expect(literalRest).toMatchObject({ p_mode: 'exact', p_age_groups: ['u13'], p_limit: 15 });
+    expect(body.match).toBe('exact');
+    expect(body.teams.map((t: { team_id_master: string }) => t.team_id_master)).toEqual(['team-9']);
+  });
+
+  it('merges the readings in search_teams order, keeping each team once at its earliest match', async () => {
+    const team = (id: string, name: string, match_pos: number, is_ranked = true) => ({
+      ...ROW,
+      team_id_master: id,
+      team_name: name,
+      match_pos,
+      is_ranked,
+    });
+    const blue = (match_pos: number) => team('team-1', 'Dallas FC Blue', match_pos);
+    service.current!.queueRpc(
+      { data: [team('team-5', 'Aardvark', 1, false), blue(3)], error: null },
+      { data: [team('team-8', 'Dallas Football Club Gold', 1)], error: null },
+      { data: [team('team-7', 'Dallas Futbol Club Navy', 1), blue(5)], error: null },
+      {
+        data: [team('team-6', 'Dallas Futbol Club Navy', 1), team('team-4', 'Dallas Futebol Club Red', 4)],
+        error: null,
+      }
+    );
+
+    const body = await (await GET(request('q=dallas%20fc'))).json();
+
+    expect(
+      service.current!.rpc.mock.calls.map((c) => (c as unknown as [string, { p_terms: string[] }])[1].p_terms)
+    ).toEqual([
+      ['dallas', 'fc'],
+      ['dallas', 'football club'],
+      ['dallas', 'futbol club'],
+      ['dallas', 'futebol club'],
+    ]);
+    expect(body.teams.map((t: { team_id_master: string }) => t.team_id_master)).toEqual([
+      'team-8',
+      'team-6',
+      'team-7',
+      'team-5',
+      'team-1',
+      'team-4',
+    ]);
+  });
+
+  it('cuts the merged readings to the limit', async () => {
+    const other = { ...ROW, team_id_master: 'team-2', match_pos: 2 };
+    service.current!.queueRpc({ data: [other], error: null }, { data: [ROW], error: null });
+
+    const body = await (await GET(request('q=rebels%20sc&limit=1'))).json();
+
+    expect(body.teams.map((t: { team_id_master: string }) => t.team_id_master)).toEqual(['team-1']);
+  });
+
+  it('reads a negative limit as one, as search_teams does', async () => {
+    service.current!.queueRpc({ data: [ROW], error: null }, { data: [], error: null });
+
+    const body = await (await GET(request('q=rebels%20sc&limit=-1'))).json();
+
+    expect(rpcArgs(0)[1].p_limit).toBe(1);
+    expect(body.teams.map((t: { team_id_master: string }) => t.team_id_master)).toEqual(['team-1']);
+  });
+
+  it('fails the search when any reading fails, without falling back to the typo passes', async () => {
+    service.current!.queueRpc(
+      { data: [ROW], error: null },
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    );
+
+    const res = await GET(request('q=rebels%20sc'));
+
+    expect(res.status).toBe(500);
+    expect(service.current!.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the typo passes only when no reading finds a team', async () => {
+    service.current!.queueRpc({ data: [], error: null }, { data: [], error: null }, { data: [ROW], error: null });
+
+    const body = await (await GET(request('q=rebles%20sc'))).json();
+
+    expect(rpcArgs(2)[1]).toMatchObject({ p_mode: 'similar', p_terms: ['rebles'] });
+    expect(body.match).toBe('similar');
   });
 
   it('returns the match pass and state as the state code', async () => {

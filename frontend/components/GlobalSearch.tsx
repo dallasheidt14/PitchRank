@@ -79,7 +79,7 @@ export function GlobalSearch({ inputId }: { inputId?: string }) {
     isError,
     error,
     refetch,
-  } = useTeamSearch(deferredSearchQuery, { limit: 8 });
+  } = useTeamSearch(deferredSearchQuery, { limit: 15 });
 
   // selectedIndex is reset to 0 when search query changes (in handleSearchChange below)
 

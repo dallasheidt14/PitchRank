@@ -5,7 +5,8 @@ import ts from 'typescript';
 import { makeRankingRow } from '@/test/fixtures';
 import { stubRegExpWithoutLookbehind } from '@/test/noLookbehind';
 
-import { clubInLine, lineCount, rankingsName } from './rankingsDisplayName';
+import { CLUB_SHORT_FORMS, clubInLine, lineCount, rankingsName } from './rankingsDisplayName';
+import { shortFormReadings } from './teamSearchQuery';
 import { teamDisplayName } from './utils';
 
 type Gender = 'Male' | 'Female';
@@ -617,6 +618,15 @@ describe('a browser without regex lookbehind', () => {
 
       expect(literals.length).toBeGreaterThan(0);
       expect(literals.filter((literal) => /\(\?<[=!]/.test(literal))).toEqual([]);
+    }
+  });
+});
+
+describe('club short forms', () => {
+  it('writes only short forms the site search can spell out again', () => {
+    expect(CLUB_SHORT_FORMS.length).toBeGreaterThan(0);
+    for (const short of CLUB_SHORT_FORMS) {
+      expect(shortFormReadings([short.toLowerCase()]), short).not.toEqual([]);
     }
   });
 });

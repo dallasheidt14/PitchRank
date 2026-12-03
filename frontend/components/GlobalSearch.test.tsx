@@ -200,7 +200,7 @@ describe('GlobalSearch result rows', () => {
     await flushRender(root!);
     await typeQuery(container!, 'dynamos');
 
-    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('dynamos', { limit: 8 });
+    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('dynamos', { limit: 15 });
   });
 
   // The label sits outside the listbox: the keyboard scroll indexes the listbox's children
