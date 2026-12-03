@@ -82,6 +82,10 @@ in `[now, window end)`. Internal emails (`HARDCODED_EXCLUDED_EMAILS`) are exclud
 - *Fallback:* `FALLBACK_CONVERSION_RATE` when a plan's sample is below `MIN_COHORT_SAMPLE`.
 
 **Trials not yet started.**
+- **Superseded (owner, 2026-12-03): the daily rate counts every trial started in the trailing 14
+  days, and each is worth the average, over every trial ever started, of its plan's conversion rate
+  × its price after fee, so the plan mix is all-time rather than the trailing 14 days'.** The owner judged the all-time mix the more realistic expectation. The original
+  design follows.
 - *Daily rate per plan:* trials started in the trailing 14 days, divided by 14.
 - *Which window it affects:* a new trial ends `TRIAL_DAYS` after it starts, so a window of `L`
   days gains `rate × max(0, L − TRIAL_DAYS)` trial endings per plan.
