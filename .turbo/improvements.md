@@ -3849,16 +3849,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: Stripe still invoices at `trial_end` when `cancel_at` falls after it, since the first paid period runs until `cancel_at` (prorated under flexible billing). Only a custom cancel date set by hand in the Stripe Dashboard or API produces this: the portal sets `cancel_at` to the trial end, and no repo code writes `cancel_at`. Live Stripe on 2026-12-03 showed no trial in this state, so review of the open-trial-rate change skipped it. To fix, compare the effective cancellation date with `trial_end` through one shared predicate used in both places.
 - **Noted**: 2026-12-03
 
-### Fix the stray punctuation and dropped club initials the rankings name formatter leaves
-
-- **ID**: IMP-425
-- **Status**: open
-- **Type**: plan
-- **Category**: reliability
-- **Where**: `rankingsName` and its steps (`tidy`, `stripYears`, `stripClassYears`, `clubInitialsWord`) in `frontend/lib/rankingsDisplayName.ts`
-- **Why**: Checked on 24,383 live national rows (2026-12-02), 32 shown names carry a stray bracket or separator ("Carolina United (CUSA) Lightning - U12 B (Gomez)" shows "Carolina United SA ) Lightning - B (Gomez)"; "Manhattan Kickers FC - 2015's" shows "Manhattan Kickers FC 's"); "VISTA HL92 Soccer Academy U12B Yellow" loses its club to "HL92 SA Yellow"; a removed class year leaves "Class of" behind. The module is an exact port of a frozen, owner-approved formatter, so a fix goes through the owner's research process: a fresh untouched set read row by row plus the programme-word check, then the port's parity harness.
-- **Noted**: 2026-12-02
-
 ### Re-base the job check's rankings deadline if ranking runs keep starting later
 
 - **ID**: IMP-428
@@ -3889,9 +3879,39 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: In a workflow with several crons (today Compare Live Monitoring and the job check itself), a failed run is cleared only when a later counted run succeeded every step name that failed. A fix that renames the failed step, edits an unnamed `run:` step's first line or bumps an action's version (GitHub names unnamed steps `Run <first line>` / `Run <action>@<ref>`) leaves the old name in no later run, so the failure stays on every email until it leaves the 15-day history. Treating an absent name as cleared would instead let a daily capture clear a renamed Monday-review failure, so the rule needs a decision.
 - **Noted**: 2026-12-03
 
-### Key the MLS NEXT Kitman club tables by Kitman club id, not club name
+### Tidy the punctuation the rankings name formatter still leaves after IMP-425
 
 - **ID**: IMP-431
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `tidy`, `tidyPunctuation` and `dropRosterGenderWord` in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
+- **Why**: Left after IMP-425. An underscore is left when the roster-word step removes Boys/Girls after `tidy` has run: "TSC U13 Boys_Johnson (24-25)" shows "Topton SC U13 _Johnson (24-25)", 1 of 96,961 live national rows on 2026-12-04. A "*" left by a removed age stays ("GR SPURS 12U*" shows "GREEN RIVER SPURS *"), and so does a registration's own "•" ("Teton FC U11 Girls • Lund" shows "Teton FC • Lund"; whether a written bullet should go is the owner's call); both were found in the 2026-12-04 blind review of untouched boards. A dash or underscore next to an accented letter is not tidied, because the rules read `[A-Za-z0-9]`: a made-up "Hawks U12 _Águilas" keeps its "_" (no live row has one).
+- **Noted**: 2026-12-04
+
+### Keep a programme word that the club's name also ends with
+
+- **ID**: IMP-432
+- **Status**: open
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: the club-run and repeated-word steps of `rankingsName` (`clubAndSquad`, `dedupe`) in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
+- **Why**: The 2026-12-04 blind review of untouched boards found one identity failure in its 276 ordinary rows, and it predates IMP-425. "GSA U11 Academy I Green" stored under the club Global Sports Academy shows "Global Sports Academy I Green", so the Academy squad reads like the club's other team ("GSA U11G Green 2" shows "Global Sports Academy Green 2"). The owner's release criterion treats a lost programme word as a failure.
+- **Noted**: 2026-12-04
+
+### Let the vetted club-name applier fill a blank club
+
+- **ID**: IMP-433
+- **Status**: open
+- **Type**: direct
+- **Category**: dx
+- **Where**: `scripts/apply_vetted_club_names.py` `load_vetted` (`REQUIRED_FIELDS`), the guarded write in `main` (`.eq("club_name", entry["from_club"])`), and the `--revert` branch of `main`
+- **Why**: `load_vetted` raises when an entry's `from_club` is empty or null, so one blank-club team stops the whole file, and the write guard cannot match NULL anyway. The `--revert` branch skips `load_vetted`, so a log row with an empty `from_club` would be written back as an empty string, not NULL. On 2026-12-04 one of 40 owner-typed club fixes had a blank club and needed a hand-guarded SQL update and a hand-written log, the workaround the `normalizing-club-names` skill now documents. Accept a null `from_club`, guard that write with `.is_("club_name", "null")`, and have `--revert` write NULL back under a guard on the written value.
+- **Noted**: 2026-12-04
+
+### Key the MLS NEXT Kitman club tables by Kitman club id, not club name
+
+- **ID**: IMP-434
 - **Status**: open
 - **Type**: plan
 - **Category**: reliability
@@ -3901,7 +3921,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 
 ### Cache the importer's team age check for the run
 
-- **ID**: IMP-432
+- **ID**: IMP-435
 - **Status**: open
 - **Type**: direct
 - **Category**: performance

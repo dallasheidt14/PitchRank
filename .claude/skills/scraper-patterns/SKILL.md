@@ -772,7 +772,7 @@ filter the network requests by the iframe's host, and drop the `?_t=` cache-bust
   club under another spelling, usually means Kitman renamed the club (2026-12-04: `Columbus Crew` became
   `Columbus Crew SC`). Near spellings can be different clubs, so first check that the held squad's `club_id`
   in `squads.csv` matches squads already linked under the old spelling; then add the new spelling with the same
-  state, and to `config/mlsnext_kitman_play_up_clubs.json` too if the old one is there. IMP-431 tracks keying
+  state, and to `config/mlsnext_kitman_play_up_clubs.json` too if the old one is there. IMP-434 tracks keying
   the tables by club id.
   Provider code `mlsnext_kitman`, alias keys `<squad id>:<season>`.
 - After the import, `link_mlsnext_kitman_teams.py --names --execute` gives a team carrying a league squad's alias

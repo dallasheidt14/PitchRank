@@ -235,6 +235,76 @@ const SECOND_PASS_LEAVE_ALONE: Case[] = [
   ['SA Athenians 15/16 Girls', 'AC River', ['TX', 12, 'Female'], 'AC River SA Athenians'], // SA is San Antonio here
 ];
 
+// ---- punctuation a removal leaves behind, and the "Class of" before a class year
+const REMOVALS_LEAVE_NO_PUNCTUATION: Case[] = [
+  ['LSDSC Vipers BU12 (Baker)', 'LSDSC Vipers BU12 (Baker)', ['WA', 12, 'Male'], 'LSDSC Vipers (Baker)'],
+  [
+    'Carolina United (CUSA) Lightning - U12 B (Gomez)',
+    'Carolina United SA',
+    ['NC', 12, 'Male'],
+    'Carolina United SA Lightning - B (Gomez)',
+  ],
+  ['Hawks BU12 [Smith]', 'Hawks BU12 [Smith]', ['WA', 12, 'Male'], 'Hawks [Smith]'],
+  [
+    'Golden Ball Soccer Academy 2016 U9)Black TASL',
+    'Golden Ball Soccer Academy',
+    ['VA', 10, 'Male'],
+    'Golden Ball SA U9 Black TASL', // the words stay apart
+  ],
+  ['Newmarket (NYSA) U12 Boys', 'Newmarket Youth Soccer Assoc', ['NH', 12, 'Male'], 'Newmarket YS Assoc Newmarket'],
+  ['Hawks [U12] Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  ['MCYSA - B2014/15-Maroon', 'MC Posse', ['MT', 12, 'Male'], 'MC Posse MCYSA - Maroon'],
+  ["Manhattan Kickers FC - 2015's", 'Manhattan Kickers FC', ['NY', 12, 'Male'], 'Manhattan Kickers FC'],
+  ['(OREM) BU12-AJ', 'Utah Athletic Club South (Orem)', ['UT', 12, 'Male'], 'Utah Athletic Club South (Orem) AJ'],
+  ['Hawks U12 _Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  ['Hawks-U12B Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  [
+    'NVYSL[Ramirez]_U12B_F26',
+    'North Valley Youth Soccer League',
+    ['CA', 12, 'Male'],
+    'North Valley YS League [Ramirez] F26',
+  ],
+  ['Riverside FC Class of 2033', 'Riverside FC', ['CA', 12, 'Male'], 'Riverside FC'],
+  ['Riverside FC Class Of 2033 Boys Blue', 'Riverside FC', ['CA', 12, 'Male'], 'Riverside FC Blue'],
+  // a leftover whose removal leaves a new pair: the merges run again
+  ["Sacramento Republic FC U16 (2011's)", 'Sacramento Republic FC', ['CA', 16, 'Male'], 'Sacramento Republic FC'],
+  ["Hawks ( 2015's ) Blue", 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  ['Hawks - [U12] - Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks - Blue'],
+  ['Hawks, [U12], Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks, Blue'],
+  ['Hawks ([U12]) Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  // each position the leftover rules read, and their order: the closer goes before the dash beside it
+  ['Hawks )-Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  ['Hawks Blue_U12B', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  ['Hawks (Smith)-U12B Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks (Smith) Blue'],
+  ['_Blue U12B', '', ['TN', 12, 'Male'], 'Blue'],
+  ["2015's Blue", '', ['TN', 12, 'Male'], 'Blue'],
+  ['Hawks[U12]Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  ['Manhattan Kickers FC - 2015’s', 'Manhattan Kickers FC', ['NY', 12, 'Male'], 'Manhattan Kickers FC'],
+  // a dash glued to the roster word is tidied first, so the roster's Boys goes
+  ['PVSC U13 Boys- Lopez', 'PVSC United (GCYSL)', ['ID', 14, 'Male'], 'PVSC United (GCYSL) U13 Lopez'],
+];
+
+const ROUND5_RULES_LEAVE_ALONE: Case[] = [
+  [
+    'Carolina United (CUSA) Lightning - U12 Coed EAST (Kahn - EAST)',
+    'Carolina United SA',
+    ['NC', 12, 'Male'],
+    'Carolina United SA Lightning - Coed EAST (Kahn - EAST)', // spaced dashes and brackets it wrote
+  ],
+  [
+    'Chicago Soccer Academy (CSA) Pre-ECNL G2014/15',
+    'Chicago Soccer Academy (CSA)',
+    ['IL', 12, 'Female'],
+    'Chicago SA (CSA) Pre-ECNL',
+  ],
+  ['Blue (Smith', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Blue (Smith'], // an opening bracket is the registration's
+  ['Riverside FC Class of 2032', 'Riverside FC', ['CA', 12, 'Male'], 'Riverside FC Class of 2032'], // another board's year
+  ['Riverside FC Claſs of 2033', 'Riverside FC', ['CA', 12, 'Male'], 'Riverside FC Claſs of'], // a look-alike is no "s"
+  ["St. Mary's Blue", 'Rush SC', ['TN', 12, 'Male'], "Rush SC St. Mary's Blue"], // a name's own possessive
+  ["Hawks Boy's Club Blue", 'Rush SC', ['TN', 12, 'Male'], "Rush SC Hawks Boy's Club Blue"],
+  ['Blue- Boys Club Hawks', 'Blue- Boys Club', ['TX', 12, 'Male'], 'Blue Boys Club Hawks'], // the club, dash tidied
+];
+
 // ---- years: birth years and class years off; club numbers, seasons and other boards' class years stay
 const YEARS: [name: string, club: string, board: Board, season: number, want: string][] = [
   ['Chesapeake United SC 2016B Black', 'Chesapeake United SC', ['VA', 12, 'Male'], 2026, 'Chesapeake United SC Black'],
@@ -282,6 +352,8 @@ const LABEL_CASES: [string, Case[]][] = [
   ['gender word kept in names', GENDER_WORD_KEPT_IN_NAMES],
   ['parsing gaps', PARSING_GAPS],
   ['second pass rules leave these alone', SECOND_PASS_LEAVE_ALONE],
+  ['removals leave no punctuation', REMOVALS_LEAVE_NO_PUNCTUATION],
+  ['round 5 rules leave these alone', ROUND5_RULES_LEAVE_ALONE],
 ];
 
 for (const [title, cases] of LABEL_CASES) {
@@ -426,7 +498,10 @@ describe('a row with no state', () => {
   });
 
   it.each([null, ''])('builds no pattern from the empty state, so "()" is not read as one (%j)', (state) => {
-    expect(rankingsName(row('2014 Red', 'Falcons ()'), cohort(state)).label).toBe('Falcons () Red');
+    // the "()" reaches the line, where it goes as punctuation rather than as a state code
+    const falcons = rankingsName(row('2014 Red', 'Falcons ()'), cohort(state));
+    expect(falcons.label).toBe('Falcons Red');
+    expect(falcons.reasons).toContain('punctuation left by removals tidied');
     expect(rankingsName(row('Falcons () 2014 Red', 'Falcons -'), cohort(state)).label).toBe('Falcons - Red');
   });
 
@@ -514,8 +589,8 @@ describe('programme words survive formatting', () => {
   const withProgramme = ALL_ORDINARY.filter(([name]) => hasProgramme(name));
 
   it('covers every ordinary case, and every one with a programme word', () => {
-    expect(ALL_ORDINARY.length).toBe(110);
-    expect(withProgramme.length).toBe(38);
+    expect(ALL_ORDINARY.length).toBe(145);
+    expect(withProgramme.length).toBe(40);
   });
 
   it.each(withProgramme)('%s', (name, club, board) => {

@@ -403,6 +403,15 @@ const TIDY: [RegExp, string][] = [
   [pattern(`,(?:${S}*,)+`, 'g'), ','],
   [pattern(`(?<=[^${WS}])-${S}+-(?=[^${WS}])`, 'g'), '-'],
   [DOUBLE_DASH, ' - '],
+  [pattern(String.raw`\(${S}*\)|\[${S}*\]`, 'g'), ' '],
+];
+// After unmatched closing brackets go: the "'s" of a removed "2015's", and a dash or underscore joined to one word with
+// a space on the other side: left by a removed marker ("BU12-AJ", "Hawks-U12B"; "MCYSA - -Maroon"), or written that way
+// ("Blue- Foxes")
+const TIDY_LEFTOVERS: [RegExp, string][] = [
+  [pattern(String.raw`(?:(?<=${S})|^)['’]s(?=${S}|$|[)\]])`, 'g'), ' '],
+  [pattern(`(?:(?<=${S})|^)[-_]+(?=[A-Za-z0-9])`, 'g'), ''],
+  [pattern(String.raw`(?<=[A-Za-z0-9)\]])[-_]+(?=${S}|$)`, 'g'), ''],
 ];
 const ROSTER_TOKEN = /[A-Za-z0-9][A-Za-z0-9'’.-]*|&|\+|\//g;
 const ROSTER_FORM = /^(?:[a-e]|\d+(?:st|nd|rd|th)?|[a-z]{0,2}\d+[a-z]{0,2}\d*|[bg]?u-?\d{1,2}[bg]?)$/;
@@ -572,7 +581,8 @@ function cohortRules(age: number, gender: Gender, season: number): CohortRules {
     genderWordAt: pattern(`(?<![A-Za-z0-9])${word}(?![A-Za-z0-9])`),
     genderBesideHole: pattern(String.raw`\x00${S}*${word}(?![A-Za-z])|(?<![A-Za-z])${word}${S}*\x00`, 'g'),
     rosterGender: g === 'B' ? /^boys?$/i : /^girls?$/i,
-    classYears: classPats.map((pat) => pattern(`${SEP_L}(?:${pat})${SEP_R}`, 'gi')),
+    // "Class of 2033" goes whole
+    classYears: classPats.map((pat) => pattern(`${SEP_L}(?:class${S}+of${S}+)?(?:${pat})${SEP_R}`, 'gi')),
     forms,
   };
   cohortCache.set(cacheKey, rules);
@@ -1448,6 +1458,46 @@ function clubInitialsWord(word: string, ident: string[]): boolean {
   return forms.some((f) => ORG_LETTERS.test(w.slice(f.length)));
 }
 
+/**
+ * A ")" or "]" that closes nothing: most often left when the club's opening bracket was cut off with the club
+ * ("LSDSC Vipers (Baker) )", "Carolina United SA ) Lightning"). It becomes a space, so the words it stood between stay
+ * apart ("U9)Black").
+ */
+function dropUnmatchedClosers(text: string): string {
+  const depth = { ')': 0, ']': 0 };
+  let out = '';
+  for (const ch of text) {
+    if (ch === '(' || ch === '[') depth[ch === '(' ? ')' : ']']++;
+    else if (ch === ')' || ch === ']') {
+      if (!depth[ch]) {
+        out += ' ';
+        continue;
+      }
+      depth[ch]--;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** ", ,", "- -" and empty brackets. */
+function mergePunctuation(text: string): string {
+  let t = text;
+  for (const [re, to] of TIDY) t = t.replace(re, to);
+  return t;
+}
+
+/**
+ * Punctuation left behind by removals. The merges run again at the end: a leftover that goes can leave a new pair
+ * ("Hawks - [ ] - Blue", "( 's)").
+ */
+function tidyPunctuation(text: string): string {
+  let t = dropUnmatchedClosers(mergePunctuation(text));
+  for (const [re, to] of TIDY_LEFTOVERS) t = t.replace(re, to);
+  t = mergePunctuation(t);
+  return stripChars(t.replace(SPACE_RUN, ' '), ' ,-–/|');
+}
+
 /** After the club: a capitalised word spelling the club again goes, and punctuation left by removals is tidied. */
 function tidy(label0: string, r: Row): [string, string[]] {
   let label = label0;
@@ -1483,9 +1533,7 @@ function tidy(label0: string, r: Row): [string, string[]] {
     const punct = PUNCT_AFTER.exec(label.slice(prefix.length));
     if (punct) label = `${prefix} ${label.slice(prefix.length + punct[0].length)}`;
   }
-  let t = label;
-  for (const [re, to] of TIDY) t = t.replace(re, to);
-  t = stripChars(t.replace(SPACE_RUN, ' '), ' ,-–/|');
+  const t = tidyPunctuation(label);
   if (t !== label) notes.push('punctuation left by removals tidied');
   return [t || label, notes];
 }
@@ -1499,7 +1547,10 @@ function dropRosterGenderWord(label: string, r: Row): [string, string[]] {
   for (let i = 0; i < words.length; i++) {
     const [w, s, e] = words[i];
     if (!r.rules.rosterGender.test(w)) continue;
-    shields ??= Array.from(new Set([r.club, compact(r.club)]))
+    // the club as tidy left it too ("Blue- Boys Club" reads "Blue Boys Club" on the line)
+    shields ??= Array.from(
+      new Set([r.club, compact(r.club), tidyPunctuation(r.club), tidyPunctuation(compact(r.club))])
+    )
       .filter((c) => strip(c))
       .flatMap((c) => spansOf(pattern(`(?<![A-Za-z0-9])${escapeRegex(strip(c))}(?![A-Za-z0-9])`, 'gi'), label));
     if (insideAny(s, e, shields)) continue;
