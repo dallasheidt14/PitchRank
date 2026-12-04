@@ -11,7 +11,8 @@ This script makes those claims executable. Run it before trusting the skill.
 
 ASSERTIONS fail the run. Each one is a behaviour the skill's guidance depends on, phrased so
 that a fix to the underlying bug fails the check and sends you to the skill to update it.
-A failure here does not mean the codebase is broken -- it means the skill is now wrong.
+A failure here does not mean the codebase is broken -- it means the skill is now wrong, or, for the
+pinned revert_team_merge digest, must be re-read against the changed function.
 
 MEASUREMENTS never fail. They print current counts and warn when one has drifted far from the
 figure the skill quotes, which is the signal to re-measure the prose.
@@ -25,6 +26,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -44,6 +46,11 @@ from supabase import create_client  # noqa: E402
 SKILL_DIR = ROOT / ".claude" / "skills" / "merging-duplicate-teams"
 WORKFLOW = ROOT / ".github" / "workflows" / "data-hygiene-weekly.yml"
 ENQUEUE_MIGRATION = "20260822000000_resolve_merges_in_scrape_enqueue_rpcs.sql"
+MIGRATIONS = ROOT / "supabase" / "migrations"
+# Digest of revert_team_merge's body with comments and `public.` removed and whitespace collapsed: the
+# function pipeline-gotchas "Reverting" is written against. Any other edit to the body fails the
+# check; re-read that section, then re-pin with the digest the failure prints.
+REVERT_BODY_SHA256 = "3a9cf98f816c2a07f584400ba0607807f4582093c1994cfd5eb19fb2b50dc4a2"
 
 DRIFT_TOLERANCE = 0.20
 
@@ -294,9 +301,44 @@ def check_workflow_flags(r: Result) -> None:
         )
 
 
+def _newest_function_body(name: str, migrations: Path) -> tuple[str | None, str | None]:
+    """(file, body) of a SQL function's newest definition, comments removed; (None, None) when no
+    migration defines it, (file, None) when no dollar-quoted body follows its header. Migrations
+    supersede a function by redefining it in a later file, so resolve it by name across all of them;
+    files sort by their timestamp prefix."""
+    header = re.compile(rf'CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?"?{name}"?\s*\(', re.I)
+    found = None
+    for path in sorted(migrations.glob("*.sql")):
+        text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        text = re.sub(r"--[^\n]*", "", text)
+        for match in header.finditer(text):
+            found = (path.name, text, match.end())
+    if not found:
+        return None, None
+    file_name, text, start = found
+    quoted = re.compile(r"(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)(.*?)\1", re.S).search(text, start)
+    return file_name, quoted.group(2) if quoted else None
+
+
+def check_revert_rpc_alias_rule(
+    r: Result, migrations: Path = MIGRATIONS, expected: str = REVERT_BODY_SHA256
+) -> None:
+    file_name, body = _newest_function_body("revert_team_merge", migrations)
+    if body is None:
+        detail = "no migration defines it" if file_name is None else f"{file_name}: body could not be parsed"
+        r.check("revert_team_merge is defined in a migration whose body can be read", False, detail)
+        return
+    digest = hashlib.sha256(" ".join(body.replace("public.", "").split()).encode()).hexdigest()
+    r.check(
+        "revert_team_merge's body is the one pipeline-gotchas 'Reverting' was written against",
+        digest == expected,
+        f"{file_name}: body sha256 {digest}, pinned {expected}",
+    )
+
+
 def check_enqueue_migration_applied(r: Result, sb) -> None:
     """Step 7's stranded-fixture repair is obsolete once this is applied, not merely on disk."""
-    on_disk = (ROOT / "supabase" / "migrations" / ENQUEUE_MIGRATION).exists()
+    on_disk = (MIGRATIONS / ENQUEUE_MIGRATION).exists()
     version = ENQUEUE_MIGRATION.split("_")[0]
     name = "Step 7's stranded-fixture repair is obsolete (enqueue migration applied)"
     try:
@@ -507,6 +549,7 @@ def main() -> int:
     check_doorway_c_club_matching(result)
     check_scorer_backend(result)
     check_workflow_flags(result)
+    check_revert_rpc_alias_rule(result)
     note_self_play_unverifiable(result)
     note_doorway_c_calibration_unverifiable(result)
 

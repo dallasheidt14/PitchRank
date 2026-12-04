@@ -904,9 +904,9 @@ EXEMPT_WRITERS = {
     "tgs-score-reconcile.yml": "corrects the stored score of TGS games, or hides a row a corrected copy "
     "supersedes, found by provider team ids; it never changes a team's club, state or age and reads none of them. "
     "Its Tuesday and Friday crons sit inside the apply week, before the Monday import the hard stop is set by",
-    "refresh-team-scrape-activity.yml": "writes only the teams' derived activity columns (last_played_at, "
-    "last_fixture_at, game_row_count, scrape_attempts), which no stage writes or reads; its Sunday cron sits "
-    "inside the apply week, before the Monday import the hard stop is set by",
+    "refresh-team-scrape-activity.yml": "writes only the teams' six derived activity columns (last_played_at, "
+    "last_fixture_at, game_row_count, scrape_attempts, own_scraped_at, sighted_at), which no stage writes or "
+    "reads; its daily cron fires inside every apply window",
 }
 # The checked writers the freeze guard's detector does not find, pinned by name with why each is checked,
 # since nothing else would notice one moved into NOT_A_WRITER.

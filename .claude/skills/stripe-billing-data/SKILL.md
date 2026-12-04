@@ -65,7 +65,10 @@ finalization and does not move when a partial payment lands.
 
 `canceled_at` is the **request** time for a scheduled cancellation; `ended_at` is when
 service actually stopped. They can be a year apart on an annual plan. Prefer `ended_at`, falling
-back to `canceled_at` only when no end was recorded.
+back to `canceled_at` only when no end was recorded. `canceled_at` holds the "most recent update
+request" (the pinned typings' wording): editing a pending cancellation (switching `cancel_at` to
+`cancel_at_period_end`, say) moves it to the edit, which live events showed on 2026-12-03, so it
+cannot date the first time a customer asked.
 
 Falling back is not enough on its own. A subscription with a pending cancellation is **still
 `active`** and already carries `canceled_at`, so any loop that resolves an end timestamp must also
@@ -84,11 +87,13 @@ subscriptions created on API version `2025-09-30.clover` or later (the client pi
 Treat a subscription that still grants premium (`active`, `trialing`, `past_due`) as canceling
 when either is set, through `isCancellationScheduled` (`frontend/lib/stripe/server.ts`) rather than
 reading either field yourself. The stored `user_profiles.cancel_at_period_end` column holds that
-helper's result, so it will not match Stripe's raw `cancel_at_period_end`. Write it only from the
-webhook handlers that also route the Beehiiv lifecycle (subscription updated and deleted, checkout
-fulfillment). They detect a canceling or reactivation transition by comparing against the stored
-flag, so a write from anywhere else, such as the sync route, `invoice.paid` or the reconcile job,
-swallows that email.
+helper's result, so it will not match Stripe's raw `cancel_at_period_end`. The subscription update
+handler detects a canceling or reactivation transition by comparing against that stored flag, so
+write it only there and in the handlers that route the matching lifecycle in the same step
+(subscription deleted, checkout fulfillment). A write from anywhere else, such as the sync route,
+`invoice.paid` or the reconcile job, swallows that email. `invoice.paid` is no exception: it routes
+`canceling` only for a subscriber Beehiiv does not already read as `paid`, so a paying subscriber's
+Cancellation Save still depends on the update handler finding the old flag.
 
 **Who cancelled** a scheduled cancellation is readable off `cancellation_details`. A `feedback`
 reason (sometimes with a `comment`) comes from the Customer Portal's cancellation survey, so the
@@ -108,6 +113,36 @@ Stripe keeps scheduling retries that execute only once a new payment method arri
 There is no fixed retry ceiling to compare against: the count is an account-level Smart Retries
 setting. Read the scheduled/not-scheduled state off the invoice, and treat a count of unscheduled
 invoices as a floor on the work outstanding rather than the whole of it.
+
+## A failed card's last retry sends two events at once
+
+When the final retry fails and the account's failed-payment setting cancels the subscription, Stripe
+ends it and then sends `invoice.payment_failed` and `customer.subscription.deleted` together (one second
+apart on an ended subscription read on 2026-11-24); the webhook handles them in either order. (The other
+settings, marking it `unpaid` or leaving it `past_due`, send `customer.subscription.updated` instead. On
+2026-11-25 this account held failed-payment cancellations and no `unpaid` subscriptions, so it cancels.)
+The stored `user_profiles.subscription_status` does not reliably show that the subscription has ended:
+handled first, it still holds the old status, as for a failure Stripe will retry; handled second, it
+says `canceled`. Decide from the live subscription (`stripe.subscriptions.retrieve` on the invoice's
+subscription id), as `handleInvoicePaymentFailed` does when it skips a `canceled` one; deciding from
+stored state moves an ended subscriber back to the `past_due` lifecycle and into Beehiiv's Dunning
+(update-your-card) automation.
+
+The handler's re-delivery check (`prior.status === 'past_due'`) still reads stored state, and has a gap
+the other way: when `customer.subscription.updated` is handled before the first `invoice.payment_failed`,
+it has already stored `past_due`, so the first Dunning email is skipped as a re-delivery.
+`.turbo/improvements.md` tracks it.
+
+## A trial converts an hour before it is charged
+
+When a trial ends, Stripe sends `customer.subscription.updated` (trialing → active) at once and
+`invoice.paid` about an hour later, when it charges the card (every conversion read on 2026-11-30 showed
+that gap). So by `invoice.paid` the stored `subscription_status` already reads `active`, and a rule
+that waits for a stored `trialing` to see `active` never fires. `handleInvoicePaid` decides from the
+subscriber's Beehiiv lifecycle instead (`setLifecycle` with `unlessAlready`): a real charge on an active
+subscription moves anyone not already `paid` or `canceling` to `canceling` when a cancellation is
+scheduled, otherwise to `paid`. Do not move the `paid` routing to the subscription update: the card
+has not been charged yet, and a decline an hour later makes it `past_due`.
 
 ## Measuring trial conversion
 
@@ -140,7 +175,7 @@ figure. It leaves `unpaid` out, as `mrr` does, because Stripe records no time at
 subscription stopped paying. Stripe does not document `canceled_at` for a cancellation set through
 `cancel_at` alone, but measured on 2026-11-24, every such cancellation in live Stripe data (flexible
 billing, from the Customer Portal) carried the request time, at or before `ended_at`, so Growth drops
-it when it was requested.
+it at its latest request (see Cancellation timestamps).
 
 Trials by Month also reads the unbounded status lists (active, trialing, past_due, canceled and
 unpaid), never the 187-day cohort: its first bar is fixed at June 2026 while the cohort window
@@ -158,13 +193,23 @@ dated at each item's `current_period_end`, skip scheduled cancellations, and cou
 subscribers who have paid before, the population `computeRenewalCollectionRate` measures (its doc
 comment has the scoring rules), so a past-due subscription whose first charge was declined books no
 renewal. That rate sees only paid invoices, so a miss means no paid renewal invoice near the rebuilt
-date, not a failed attempt. Current trials are dated at `trial_end` at their plan's lifetime trial →
-paid rate (`computeLifetimeConversionByPlan`), and trials already set to cancel count at that rate
-too, because it was measured over every trial, including those that cancelled midway. Month
-Projection's New Subs counts them as lost instead, so the two sections differ there on purpose.
-Trials yet to start come from the trailing 14 days' pace. Each rate falls back below
-`MIN_COHORT_SAMPLE`: conversion to `FALLBACK_CONVERSION_RATE`, renewal collection to
-`FALLBACK_RENEWAL_RATE` (one minus the churn fallback).
+date, not a failed attempt. Current trials are dated at `trial_end`. A trial already set to cancel
+counts $0. An open trial takes its plan's trial → paid rate among ended trials that had not asked
+to cancel as far into theirs as it is into its own (`computeOpenTrialConversionRate`), because most
+cancellations come early and a trial still open late is likelier to pay. That timing comes from
+`canceled_at`, which holds only the latest cancellation request, so a cancellation edited later
+dates from the edit. With fewer than `MIN_COHORT_SAMPLE` such trials it falls back to the plan's
+lifetime rate (`computeLifetimeConversionByPlan`). The Forecast's trials yet to start come from the
+trailing 14 days' count of starts, each worth the average trial ever started (price after fee ×
+its plan's lifetime rate, the lifetime rate because they can still cancel at any point). So the
+annual/monthly mix is all-time, not the trailing 14 days': the owner chose that on 2026-12-03 as the
+more realistic expectation, knowing the recent mix ran more annual. Leave it; "Measuring a shift in
+the plan mix" below is for reporting a shift, not for this forecast.
+Month Projection's New Subs uses the same open-trial function for its running trials, but over its
+own 180-day window with both plans pooled, falling back to that window's rate, so its running
+trials and its trials yet to start are measured on the same trials. Below `MIN_COHORT_SAMPLE` the lifetime and 180-day conversion
+rates fall back to `FALLBACK_CONVERSION_RATE`, and renewal collection to `FALLBACK_RENEWAL_RATE`
+(one minus the churn fallback).
 
 `.turbo/reports/2026-09-04-stripe-month-projection-baseline.md` carries Month Projection's dated
 figures and the derivation of the fallback rates. Read numbers from there rather than from this file, and re-measure before quoting them.
@@ -326,7 +371,19 @@ required path parameters: id".
 `GetSubscriptions`, `GetInvoices` and `GetEvents` responses run to hundreds of KB and will overflow a
 tool result; they are written to a file instead. Analyse that file with `jq` or a Python script
 rather than reading it, and page by passing the file's last `data[].id` as `starting_after` until
-`has_more` is false.
+`has_more` is false. A page of 100 subscriptions with `expand: ['data.customer']` runs to about
+466K characters, and a lifetime invoice pull runs to many pages. `GetInvoicesSearch` with
+`status:'paid' AND total>0` skips the $0 trial-opening invoices, and with them the fully discounted
+activations, which count as conversions.
+
+To explain a dashboard figure built from a rate you cannot see (a forecast's trial dollars, say),
+skip the full invoice pull: each rate is observed / sample with a sample you can count from the
+subscription list (or the fallback rate, below `MIN_COHORT_SAMPLE`), so enumerate the candidates
+that reproduce the figure to the cent, then rule them out with bounds from subscription states
+(active with its trial ended more than a few hours before has converted, since Stripe marks a trial
+`active` about an hour before charging it; ended within its trial has not), reading every state
+and elapsed time as of the page's `generatedAt`. Say which candidate survived and that it was
+found by elimination.
 
 The fee Stripe took on a charge is on its balance transaction (`fee`, `net`). Read it with
 `GetBalanceTransactions` and `type: 'charge'`. Charges checked on 2026-11-24 matched standard US card pricing

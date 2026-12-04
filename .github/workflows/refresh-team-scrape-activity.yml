@@ -2,11 +2,12 @@ name: Refresh Team Scrape Activity
 
 on:
   schedule:
-    # Sunday 12:19 UTC, ahead of the discovery enqueue (14:41) and the safety net
-    # (16:56) so both read fresh activity columns. Minute 19, not 0: minute 0 is
-    # the most contended slot on GitHub's scheduler and scheduled runs are dropped
-    # under load. The four enqueue jobs use spread minutes for the same reason.
-    - cron: '19 12 * * 0'
+    # Daily 12:19 UTC. The drainers' top-up reads own_scraped_at and sighted_at to
+    # order every run, so they are refreshed daily; on Sunday this also lands ahead
+    # of the discovery enqueue (14:41) and the safety net (16:56). Minute 19, not 0:
+    # minute 0 is the most contended slot on GitHub's scheduler and scheduled runs
+    # are dropped under load. The enqueue jobs use spread minutes for the same reason.
+    - cron: '19 12 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -109,5 +110,5 @@ jobs:
           echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Rows changed | $ROWS_CHANGED |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Refreshes teams.last_played_at / last_fixture_at / game_row_count / scrape_attempts," >> $GITHUB_STEP_SUMMARY
-          echo "which the scrape-eligibility functions read." >> $GITHUB_STEP_SUMMARY
+          echo "Refreshes teams.last_played_at / last_fixture_at / game_row_count / scrape_attempts /" >> $GITHUB_STEP_SUMMARY
+          echo "own_scraped_at / sighted_at, which the scrape-eligibility functions read." >> $GITHUB_STEP_SUMMARY

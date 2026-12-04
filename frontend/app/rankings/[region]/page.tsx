@@ -5,6 +5,7 @@ import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { US_STATES, AGE_GROUPS, BASE_URL } from '@/lib/constants';
 import { safeJsonLd } from '@/lib/schema-utils';
 import { api } from '@/lib/api';
+import { boardTeamName, clubBesideName } from '@/lib/rankingsBoardName';
 import { formatPowerScore, formatCountLong, formatCountShort } from '@/lib/utils';
 import { getPublicStats } from '@/lib/stats';
 
@@ -188,8 +189,8 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
         age,
         teams: boysData.map((t) => ({
           team_id_master: t.team_id_master,
-          team_name: t.team_name,
-          club_name: t.club_name,
+          team_name: boardTeamName(t).label,
+          club_name: clubBesideName(t),
           power_score_final: t.power_score_final,
         })),
       });
@@ -198,8 +199,8 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
         age,
         teams: girlsData.map((t) => ({
           team_id_master: t.team_id_master,
-          team_name: t.team_name,
-          club_name: t.club_name,
+          team_name: boardTeamName(t).label,
+          club_name: clubBesideName(t),
           power_score_final: t.power_score_final,
         })),
       });

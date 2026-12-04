@@ -49,7 +49,7 @@ function isPermanentError(error: unknown): boolean {
 /**
  * Read current subscription_status + cancel_at_period_end from user_profiles
  * BEFORE the webhook update overwrites them. Used to detect transitions
- * (trialing → active, canceling → reactivated, etc.) for Beehiiv routing.
+ * (trialing → canceled, canceling → reactivated, etc.) for Beehiiv routing.
  */
 async function getPriorState(customerId: string): Promise<{ status: string | null; canceling: boolean }> {
   const { data } = await getSupabaseAdmin()
@@ -75,6 +75,19 @@ async function getCustomerEmail(customerId: string): Promise<string | null> {
     console.warn(`[webhook] Failed to retrieve customer ${customerId}: ${err}`);
     return null;
   }
+}
+
+/**
+ * The subscription an invoice bills, or null for a one-time payment. Reads
+ * invoice.parent.subscription_details.subscription, falling back to the top-level
+ * invoice.subscription that events rendered before API version 2025-03-31.basil carry.
+ */
+function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
+  const parentSub = invoice.parent?.subscription_details?.subscription;
+  if (typeof parentSub === 'string') return parentSub;
+  if (parentSub) return parentSub.id;
+  const legacySub = (invoice as unknown as Record<string, unknown>).subscription;
+  return typeof legacySub === 'string' ? legacySub : null;
 }
 
 /**
@@ -111,15 +124,26 @@ async function enrollInLifecycleAutomation(email: string, lifecycle: Lifecycle):
 
 /**
  * Set the Beehiiv lifecycle field for a customer by email AND enroll them
- * into the matching automation (if its env var is configured). Non-fatal —
- * Beehiiv errors are logged but don't fail the webhook (Stripe shouldn't
- * retry a successful state update just because an email tag failed).
+ * into the matching automation (if its env var is configured). With
+ * `unlessAlready`, a subscriber whose lifecycle is already in the set is left
+ * alone, and enrollment follows only a successful write, so a failed write is
+ * retried whole on a later event.
+ * Non-fatal — Beehiiv errors are logged but don't fail the webhook (Stripe
+ * shouldn't retry a successful state update just because an email tag failed).
  */
-async function syncLifecycle(customerId: string, lifecycle: Lifecycle): Promise<void> {
+async function syncLifecycle(
+  customerId: string,
+  lifecycle: Lifecycle,
+  unlessAlready?: ReadonlySet<string>
+): Promise<void> {
   try {
     const email = await getCustomerEmail(customerId);
     if (!email) return;
-    await setLifecycle(email, lifecycle);
+    if (unlessAlready) {
+      if (!(await setLifecycle(email, lifecycle, unlessAlready))) return;
+    } else {
+      await setLifecycle(email, lifecycle);
+    }
     await enrollInLifecycleAutomation(email, lifecycle);
   } catch (err) {
     console.error(`[webhook] syncLifecycle(${lifecycle}) failed (non-fatal):`, err);
@@ -369,6 +393,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Webhook handler failed' }, { status: 500 });
   }
 }
+
+/**
+ * What a direct-to-paid checkout leaves as it is. Checkout reads the cancellation
+ * fresh from Stripe, so a `canceling` it finds with none scheduled is stale and is overwritten.
+ */
+const ALREADY_PAID: ReadonlySet<string> = new Set<Lifecycle>(['paid']);
 
 /**
  * Handle successful checkout - activate subscription.
@@ -746,22 +776,33 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   //
   // Idempotency: tagSubscriber + setLifecycle are upserts (same value = no
   // observable change), but enrollInAutomation creates a fresh journey on
-  // every call. Skip enrollment when prior subscription_status already
-  // matches the new one — that means this is a Stripe webhook re-delivery,
-  // not a genuine state change.
+  // every call.
   const rawEmail = (customer as Stripe.Customer).email;
   if (rawEmail) {
     try {
+      // First: setLifecycle only updates an existing subscriber, and this creates a missing one.
       await tagSubscriber(rawEmail);
       // A late checkout event can find the paid subscription already set to
       // cancel; it stores that flag, so it must also route the matching lifecycle.
       const lifecycle: Lifecycle =
         subscription.status === 'trialing' ? 'trialing' : baseUpdates.cancel_at_period_end ? 'canceling' : 'paid';
-      await setLifecycle(rawEmail, lifecycle);
-      if (priorStatus !== subscription.status) {
-        await enrollInLifecycleAutomation(rawEmail, lifecycle);
+      if (lifecycle === 'paid' && subscription.status === 'active') {
+        // invoice.paid also writes `paid` and enrolls Paid Drip, and when it runs
+        // first it has already stored `active`; both key on the Beehiiv lifecycle,
+        // so the first to write `paid` enrolls (two handled at the same moment can
+        // both enroll; Paid Drip admits one).
+        if (await setLifecycle(rawEmail, lifecycle, ALREADY_PAID)) {
+          await enrollInLifecycleAutomation(rawEmail, lifecycle);
+        }
       } else {
-        console.log(`[webhook] Skipping enrollment — already in status=${priorStatus} (webhook re-delivery)`);
+        await setLifecycle(rawEmail, lifecycle);
+        // A matching stored status is read as a Stripe webhook re-delivery. Another
+        // webhook storing the status first matches too, which the paid branch avoids.
+        if (priorStatus !== subscription.status) {
+          await enrollInLifecycleAutomation(rawEmail, lifecycle);
+        } else {
+          console.log(`[webhook] Skipping enrollment — already in status=${priorStatus} (webhook re-delivery)`);
+        }
       }
     } catch (tagError) {
       console.error('[webhook] Beehiiv sync failed (non-fatal):', tagError);
@@ -920,29 +961,20 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription) {
   }
 }
 
+/** Lifecycles that already record a subscriber as paying; a charge leaves them as they are. */
+const PAYING_LIFECYCLES: ReadonlySet<string> = new Set<Lifecycle>(['paid', 'canceling']);
+
 /**
  * Handle successful invoice payment (subscription renewal)
  */
 async function handleInvoicePaid(invoice: Stripe.Invoice) {
   const customerId = invoice.customer as string;
-  // Get subscription ID - handle both new (dahlia+) and old (clover) API versions
-  // New: invoice.parent.subscription_details.subscription
-  // Old: invoice.subscription (top-level, removed in dahlia)
-  const parentSub = invoice.parent?.subscription_details?.subscription;
-  const legacySub = (invoice as unknown as Record<string, unknown>).subscription;
-  const subscriptionId =
-    (typeof parentSub === 'string'
-      ? parentSub
-      : typeof parentSub === 'object' && parentSub !== null
-        ? (parentSub as { id: string }).id
-        : null) ?? (typeof legacySub === 'string' ? legacySub : null);
+  const subscriptionId = getInvoiceSubscriptionId(invoice);
 
   if (!subscriptionId) {
     // One-time payment, not a subscription
     return;
   }
-
-  const prior = await getPriorState(customerId);
 
   // Fetch subscription to get updated period end
   const subscriptionData = await stripe.subscriptions.retrieve(subscriptionId);
@@ -952,11 +984,14 @@ async function handleInvoicePaid(invoice: Stripe.Invoice) {
     subscription_period_end: extractPeriodEnd(subscriptionData),
   });
 
-  // Flip lifecycle to `paid` only on trial→paid or past_due→paid transitions.
-  // Renewals (active → active) are no-ops so subscribers stay in Paid Drip
-  // instead of re-entering it every billing cycle.
-  if (subscriptionData.status === 'active' && (prior.status === 'trialing' || prior.status === 'past_due')) {
-    await syncLifecycle(customerId, 'paid');
+  // Decided from the Beehiiv lifecycle, not the stored status: Stripe marks a
+  // converting trial active about an hour before it charges the card, so the
+  // subscription update has already stored `active` by the time this arrives.
+  // Guarding on the paying lifecycles rather than on `trialing` also moves the
+  // `free_drip` the report-card sequence can write over a trial.
+  if (subscriptionData.status === 'active' && invoice.amount_paid > 0) {
+    const lifecycle: Lifecycle = isCancellationScheduled(subscriptionData) ? 'canceling' : 'paid';
+    await syncLifecycle(customerId, lifecycle, PAYING_LIFECYCLES);
   }
 
   console.log(`[webhook] Invoice paid for customer ${customerId}`);
@@ -977,6 +1012,19 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice) {
   if (prior.status === 'past_due') {
     console.log(`[webhook] Skipping Dunning enrollment — already past_due (webhook re-delivery)`);
     return;
+  }
+
+  // When a failed payment ends the subscription, Stripe sends this event alongside
+  // customer.subscription.deleted, in either order, so the stored status may still hold the old
+  // value or already say canceled. Read the live status so an ended subscriber is not moved to
+  // past_due and into Dunning.
+  const subscriptionId = getInvoiceSubscriptionId(invoice);
+  if (subscriptionId) {
+    const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+    if (subscription.status === 'canceled') {
+      console.log(`[webhook] Skipping Dunning enrollment — subscription ${subscriptionId} already ended`);
+      return;
+    }
   }
 
   // Order matters:

@@ -113,6 +113,11 @@ PitchRank is a **youth soccer ranking platform** that scrapes game data from mul
   and assert on a sample of each. Where the same construct already has a detector —
   `review-workflows/scripts/audit_workflows.py` carries several — read that one first
   rather than deriving a second.
+- **A test that dates its fixtures from a fixed day must hand that day to every clock the code reads.**
+  `compute_rankings` counts its 365-day window back from the real clock unless given `today=`, so
+  fixtures dated off a constant age out and the test turns red months later with no code change: the
+  merge gate went red that way on 2026-11-26. Pass the fixture's own date, and keep it over a year in
+  the past so a call that forgets the pin sees no data and fails the day it is written.
 - **A scheduled job reporting success is not evidence the step did its work.** When a
   step catches its own failure and falls back, the run's status describes the fallback,
   not the outcome. `backfill_total_game_stats` was "fixed" twice in March 2026 and never
@@ -401,6 +406,13 @@ re-maps itself every Aug 1 with no code change.
 year — never stamp it onto `teams.birth_year`. `CURRENT_YEAR` is fixed at
 import, so a process running across Aug 1 keeps last season's map until restart.
 
+**A "played this season" filter empties at every rollover.** On Aug 1 no team has a
+new-season game, and the season fills slowly: 4,982 teams had a scored game by
+2025-08-08 and 36,260 by 2025-08-31. Any selector that requires a game since Aug 1 runs
+nearly dry for the first weeks of each season. Bridge it with a trailing window, as the
+top-up does (`last_played_at >= LEAST(<season start>, CURRENT_DATE - 75)`), or confirm the
+August gap with the owner before shipping.
+
 ### Gender Normalization
 
 `B/Boys/Boy/Male/M` → `Male` | `G/Girls/Girl/Female/F` → `Female`
@@ -418,7 +430,7 @@ import, so a process running across Aug 1 keeps last season's map until restart.
 | GotSport | `gotsport` | REST API | 25K+ teams (primary) |
 | TGS | `tgs` | Event scraping | Tournament data |
 | Modular11 | `modular11` | Scrapy spider | MLS NEXT/HD leagues through 2025-26; Kitman squads find their existing teams through these aliases, so keep them |
-| MLS NEXT (Kitman) | `mlsnext_kitman` | JSON files | MLS NEXT Homegrown (HD) + Academy (AD) Divisions from 2026-27; ids are `<squad id>:<season>` because a squad id is not known to carry over between seasons; weekly via `mlsnext-kitman-scraper.yml` |
+| MLS NEXT (Kitman) | `mlsnext_kitman` | JSON files | MLS NEXT Homegrown (HD) + Academy (AD) Divisions from 2026-27, plus MLS NEXT Fest; ids are `<squad id>:<season>` because a squad id is not known to carry over between seasons; weekly via `mlsnext-kitman-scraper.yml` |
 | SincSports | `sincsports` | HTML scraping | Supplementary |
 | AthleteOne | `athleteone` | API client | Conference schedules |
 | PlayMetrics | `playmetrics` | League JSON API | SECL + state leagues (events use `playmetrics_tournament`) |
@@ -707,7 +719,7 @@ two-line edit in `.github/workflows/claude-code-review.yml`.
 | `enqueue-active-teams.yml` | Daily 10:28 UTC | Queue teams active in the last 3 days (priority 2) |
 | `enqueue-discovery.yml` | Sun 14:41 UTC | Queue teams with no future games (priority 3) |
 | `enqueue-safety-net.yml` | Sun 16:56 UTC | Queue never-scraped / 90d+ teams (priority 4) |
-| `refresh-team-scrape-activity.yml` | Sun 12:19 UTC | Recompute the `teams` activity columns the scrape-eligibility rules read |
+| `refresh-team-scrape-activity.yml` | Daily 12:19 UTC | Recompute the six `teams` activity columns the scrape selectors read: four for the eligibility rules, plus our own last GotSport scrape (`own_scraped_at`) and the newest sighting of the team's registration on any page but its own, event schedules included (`sighted_at`), which order the drainers' top-up |
 | `process-missing-games.yml` | Every 15 min | Drain the queue, 40 teams per run |
 | `investigate-missing-game-requests.yml` | Every 3 hours at :50 UTC | Email the owner a report on each team users clicked "find missing game" on that no earlier email covered (so a run GitHub skips leaves its clicks for the next one), from the 3-hour windows closed at least 50 minutes ago: what its scrape added that was not on record before (games first saved while it ran, scores filled onto stored fixtures), and why a GotSport scrape may not be the fix (a duplicate row, a wrong age board, a provider the scrape never reads). Reads clicks from `missing_game_clicks`, which `/api/scrape-missing-game` writes once per queued click, because the queue reuses a waiting request without marking it; writes only `missing_game_clicks.reported_at`, on the clicks it emailed |
 | `clear-queue.yml` | Manual dispatch | "Help Clear Queue" — bulk drain + teams-table top-up |
@@ -728,7 +740,7 @@ two-line edit in `.github/workflows/claude-code-review.yml`.
 | `demosphere-scraper.yml` | Mon 5:23 AM UTC (Sun 10:23 PM Arizona) | NCSL and North Puget Sound League (Demosphere) scrape, roster pass and import, one league after the other — played games and the next 28 days of fixtures (`--days-forward`); teams whose link matches another squad's team are held, and a division a club lists that has no schedule page is skipped, both reported without turning the run red; red when a page could not be loaded, a link errored, a page or played game could not be read, the walk read no division with a schedule page, the site lists neither the current season nor the one before it, or an in-season run read no scored games |
 | `yssl-scraper.yml` | Mon 8:15 AM UTC | YSSL scrape, roster pass and import — scored games only; red when a team has no decided club-map row, a team's link errored or conflicted, a played game could not be read (rainouts excepted), or an in-season run read no scored games |
 | `heartland-scraper.yml` | Mon 8:45 AM UTC | Heartland Soccer Premier league scrape, roster pass and import — scored games only; new teams whose club's state is unsettled, and teams whose link matches another squad's team, are held and reported without turning the run red; red when a link errored, a page, team or game could not be read, a game number is listed twice with different results, the pages span two half-seasons, or an in-season run read no scored games |
-| `mlsnext-kitman-scraper.yml` | Mon 5:45 AM UTC | MLS NEXT (Homegrown (HD) + Academy (AD)) scrape + import from Kitman's public standings files; links exact-club teams, creates teams for clubs with a state in `config/mlsnext_kitman_club_states.json`, holds review squads, new squads whose club has no state, and every unlinked squad of a club in `config/mlsnext_kitman_play_up_clubs.json` (clubs that play a year up, whose teams may sit one board below their squad); after the import, renames linked teams to their squad's Kitman name where they fit it, at the team's own age for a play-up club (red when a rename does not take). Manual runs write nothing unless `execute` is set |
+| `mlsnext-kitman-scraper.yml` | Mon 5:45 AM UTC | MLS NEXT (Homegrown (HD) + Academy (AD), plus the MLS NEXT Fest file) scrape + import from Kitman's public standings files; a Fest file that cannot be read is skipped with a warning in the summary without turning the run red; links exact-club teams, creates teams for clubs with a state in `config/mlsnext_kitman_club_states.json`, holds review squads, new squads whose club has no state, and every unlinked squad of a club in `config/mlsnext_kitman_play_up_clubs.json` (clubs that play a year up, whose teams may sit one board below their squad); after the import, renames linked teams to their squad's Kitman name where they fit it, at the team's own age for a play-up club (red when a rename does not take). Manual runs write nothing unless `execute` is set |
 | `ea-scraper.yml` | Mon 5:00 AM UTC | Modular11 Elite Academy League scrape + import, u11–u17 one after another (u19 manual until its first-import cleanup); links confident teams, creates no-match teams, holds review teams and their games. Manual runs take one age |
 | `playmetrics-scrape-import.yml` | Mon 6:30 AM UTC | PlayMetrics league scrape + import (deliberately ungated by `AGE_ROLLOVER_FREEZE`) |
 | `update-missing-club-and-state.yml` | Mon 10:00 AM UTC | Backfill missing `club_name` and standardize existing spellings — **every `state_code` step is `if: false`** (see below) |
@@ -937,7 +949,7 @@ workflow is now a manual escape hatch for bootstrap and recovery only.
 | `enqueue_viewed_teams.py` | Daily | 2 | Teams a signed-in subscriber opened in the last 36h, GotSport-servable only — admin views excluded, and skips any team already holding a pending user click |
 | `enqueue_yesterday_games.py` | Daily | 2 | One team per yesterday game with a null score — a greedy cover, not both sides — excluding any already scraped today or holding a conflicting queue row |
 | `enqueue_opponent_frontier.py` | Daily | 2 | GotSport-servable teams (an own GotSport id or an approved GotSport alias) that appeared as an opponent in a game saved in the last 7 days and have no scrape of their own this season (a success or partial `team_scrape_log` row since Aug 1); ranking-excluded teams are skipped and teams that failed in the last 7 days wait a week. On a day with none, up to the 1,000 cap of the same window's opponents that we did scrape this season, last 14+ days ago, and that have been sighted again since, as `opponent_frontier_rescrape` |
-| `enqueue_active_teams.py` | Daily | 2 | Teams that played in the last 3 days |
+| `enqueue_active_teams.py` | Daily | 2 | Teams that played in the last 3 days and that we have not scraped ourselves in 6 days (a GotSport success or partial `team_scrape_log` row, merges resolved) |
 | `enqueue_discovery_teams.py` | Weekly | 3 | Teams with no future games on record |
 | `discover_teams_from_opponents.py` | Weekly | 3 | Teams it newly creates while resolving "Unknown" opponents (run by `unknown-opponent-hygiene-weekly.yml`) |
 | `enqueue_safety_net.py` | Weekly | 4 | Never scraped, or not in 90+ days |
@@ -962,11 +974,17 @@ behaviour-driven selector that way silently discards teams. Gate on "has a GotSp
 approved GotSport alias", not on the provider column alone.
 
 - `process_missing_games.py` — the automatic drainer, every 15 min, `--limit 40`.
+  When the queue is empty it tops up with the same rule as `drain_queue.py` below.
 - `drain_queue.py` — **this is the "Help Clear Queue" action** (`clear-queue.yml`).
   Manual only. `--limit` is a total scrape target: it claims queue rows via
   `claim_queue_items` (`FOR UPDATE SKIP LOCKED`), then tops the batch up from the
-  `teams` table, most-recently-scraped first past a 14-day gate. Queue claims are
-  parallel-safe; the top-up is not, so run one at a time.
+  `teams` table through `find_topup_teams`. The top-up skips teams whose
+  `last_scraped_at` falls in the last 14 days, merged-away rows, and teams with no scored game since this season's
+  Aug 1 or the last 75 days, whichever reaches further back. It takes sighted teams
+  first, then teams that played in the last 30 days, then the rest. A sighted team
+  usually waits the full 14 days, because the importer stamps `last_scraped_at` on
+  both teams of every game it saves. Queue claims are parallel-safe; the top-up is
+  not, so run one at a time.
 
 A claimed row is set to `processing` and **nothing ever reclaims it** — there is no
 lease, expiry, or reaper, and `claim_queue_items` only selects `pending`. Any path that
@@ -988,6 +1006,13 @@ into `processing` in a single second on 2026-08-23. `scripts/retire_stranded_scr
 clears them (report-only by default, `--execute` to write), retiring them to `failed`
 rather than `pending` so days-old requests do not jump ahead of current work.
 
+**A producer's cooldown must be shorter than the gap between the runs it is meant to allow,
+by more than the drain delay.** A queued team is scraped hours after the run that queued it
+(a median 9.4 hours for active-team requests, November 2026). So a 7-day cooldown on a daily
+job still covers the same weekday's run a week later: the team is held back a day, and its
+scrape slides later every week. `enqueue_active_teams.py` uses 6 days for teams that play
+weekly.
+
 #### Scrape volume is capped by limits, not by who is eligible
 
 Every selector on the path is fixed-N: `enqueue_safety_net.py` and
@@ -998,7 +1023,10 @@ Every selector on the path is fixed-N: `enqueue_safety_net.py` and
 the eligible pool exceeds it, which it always does — the never-scraped teams alone number in
 the tens of thousands. `enqueue_opponent_frontier.py`'s main rule is the exception: it is
 limited by supply (about 110 never-scraped teams first appear as an opponent each day,
-November 2026), while a day its fallback runs fills the cap. `process_missing_games` tops a
+November 2026), while a day its fallback runs fills the cap. `enqueue_active_teams.py` is
+limited by supply too: its own-scrape cooldown leaves it well under its 2,000 cap (599 in a
+2026-11-30 dry run of the 7-day version), so its rows displace top-ups rather than adding
+scrapes. `process_missing_games` tops a
 run up from `teams` only when it finds no pending row, so these rows change a run's count only
 through what else is waiting. Beside 40 or more other pending rows they change nothing. Beside
 1 to 39 they add scrapes, up to 40, to a run that would have skipped the top-up. With none,

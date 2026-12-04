@@ -2,11 +2,21 @@ import { createServerSupabase } from '@/lib/supabase/server';
 import { sendWelcomeEmail } from '@/lib/email';
 import { checkRateLimit, getClientIp } from '@/lib/api/rateLimit';
 import { isValidEmail } from '@/lib/validation';
-import { NextRequest, NextResponse } from 'next/server';
+import { subscribeNewsletterSignup } from '@/lib/beehiiv';
+import { NextRequest, NextResponse, after } from 'next/server';
+
+const MAX_EMAIL_LENGTH = 254;
 
 export async function POST(request: NextRequest) {
   try {
     const ip = getClientIp(request);
+
+    // request.json() parses any body, so without this a page on another site could
+    // post plain text from each visitor's browser with no CORS preflight.
+    if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+      return NextResponse.json({ error: 'Content-Type must be application/json' }, { status: 415 });
+    }
+
     if (!checkRateLimit(`newsletter:${ip}`)) {
       return NextResponse.json({ error: 'Too many requests. Please try again later.' }, { status: 429 });
     }
@@ -19,7 +29,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 });
     }
 
-    if (!isValidEmail(email)) {
+    // Length first: the email pattern backtracks quadratically on a long malformed value.
+    if (email.length > MAX_EMAIL_LENGTH || !isValidEmail(email)) {
       return NextResponse.json({ error: 'Please enter a valid email address' }, { status: 400 });
     }
 
@@ -36,8 +47,11 @@ export async function POST(request: NextRequest) {
     if (error) {
       console.error('Newsletter subscription error:', error);
 
-      // Check if it's a duplicate email error (unique constraint violation)
+      // Check if it's a duplicate email error (unique constraint violation). Retry the
+      // Beehiiv sync in case it failed on the first signup; it changes nothing for an email
+      // Beehiiv already has.
       if (error.code === '23505') {
+        after(subscribeNewsletterSignup(normalizedEmail));
         return NextResponse.json({ error: "You're already subscribed!" }, { status: 409 });
       }
 
@@ -53,10 +67,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to subscribe. Please try again.' }, { status: 500 });
     }
 
-    // Send welcome email (non-blocking - subscription succeeds even if email fails)
-    sendWelcomeEmail(normalizedEmail).catch((err) => {
-      console.error('Failed to send welcome email:', err);
-    });
+    after(
+      sendWelcomeEmail(normalizedEmail).catch((err) => {
+        console.error('Failed to send welcome email:', err);
+      })
+    );
+
+    after(subscribeNewsletterSignup(normalizedEmail));
 
     return NextResponse.json({ success: true, message: "You're subscribed! Welcome to PitchRank." }, { status: 201 });
   } catch (error) {

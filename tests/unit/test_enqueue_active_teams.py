@@ -27,7 +27,7 @@ def test_default_limit_is_2000():
 
 def test_default_window_and_cooldown():
     assert DEFAULT_WINDOW_DAYS == 3
-    assert DEFAULT_COOLDOWN_HOURS == 20
+    assert DEFAULT_COOLDOWN_HOURS == 144
 
 
 def test_find_teams_to_enqueue_dedups_team_ids():

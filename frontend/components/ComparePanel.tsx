@@ -256,6 +256,7 @@ export function ComparePanel() {
               selectedTeam={team1Data}
               onChange={handleTeam1Change}
               excludeTeamId={team2Id || undefined}
+              pairedTeam={team2Data}
             />
             <div className="flex items-end">
               {team1Id && team2Id && (
@@ -270,6 +271,7 @@ export function ComparePanel() {
               selectedTeam={team2Data}
               onChange={handleTeam2Change}
               excludeTeamId={team1Id || undefined}
+              pairedTeam={team1Data}
             />
           </div>
 

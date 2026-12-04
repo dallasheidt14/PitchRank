@@ -45,7 +45,12 @@ gh run view <run-id> --repo dallasheidt14/PitchRank --log-failed
 ## Runs GitHub Never Started
 
 - GitHub skips scheduled runs here, often most of them, and a skipped run leaves nothing in
-  `gh run list`; many that do fire start one to three hours after their slot.
+  `gh run list`; many that do fire start hours after their slot. Daily crons can run most of a day
+  late: `enqueue-yesterday-games` (`13 7 * * *`) started 8-13 hours after its slot from 2026-11-18
+  to 11-30, and on 2026-12-02 at 04:20 UTC, before that day's slot, so 21 hours after the
+  previous one. A run that starts an hour or two after a slot can be that slot's, or the
+  previous slot's a day late: the run list cannot tell which. The daily job check allows a day
+  and a half after a due time for this.
   `investigate-missing-game-requests.yml` (`50 */3 * * *`) ran 16 of about 42 scheduled runs from
   2026-11-18 to 11-23, every one green. Before trusting a green "nothing to do" from a job that
   covers only the window just before it, count its runs against the cron's slots over a stretch of
@@ -113,6 +118,16 @@ gh api repos/dallasheidt14/PitchRank/actions/runs/<run-id>/jobs -q '.jobs[] | se
 gh run rerun --repo dallasheidt14/PitchRank --job <job-id>
 ```
 An aggregate job reruns in seconds, reusing the results of the jobs it needs (rerunning an upstream job reruns its whole suite). The merge state then turns `CLEAN`, and `scripts/pr_wait.py` can merge.
+
+### 9. Ranking Run Red With the "Calculate Rankings" Step Green
+**Error:** `calculate-rankings.yml` ends `failure` or `cancelled`, but its steps (`gh api repos/dallasheidt14/PitchRank/actions/runs/<run-id>/jobs --jq '.jobs[].steps[] | "\(.name) \(.conclusion)"'`) show "Calculate Rankings" `success` and "Preserve verified prediction inputs privately" `failure` or `cancelled`.
+**Cause:** The rankings are saved; only the private input archive (`scripts/publish_ranking_input_archive.py` → `publish_archive` in `src/rankings/archive_storage.py`) did not publish. A `cancelled` step there is usually the job's 6-hour cap.
+**Fix:** For a `failure`, read the step's traceback; a `cancelled` step's log just stops. For either, measure what reached Storage: `storage.objects` counts per hour for `bucket_id = 'prediction-input-archives'` show the upload's pace. A completed ranking archive registers a `prediction_input_archives` row whose `capture_started_at` falls near the start of the run's "Calculate Rankings" step and whose `object_count` is in the thousands; the daily forecast captures also register rows there, of a few hundred objects each, so match on both. Connection errors and Storage replies with status 5xx or 429 are retried, up to four attempts; any other error, or an integrity mismatch, stops the step at once. The manifest and index row are written only after every object is verified, so a stopped run leaves no partial index row to clean up.
+
+### 10. Importer Run Red With "linked team is on the uNN board"
+**Error:** A provider importer's log names teams that errored, and the team report in the run artifact (`*_teams.csv`) gives the reason `linked team is on the uNN board, this team is uMM`.
+**Cause:** `off_board_links` refuses a link whose stored team sits on another board than the one this run files the team on. When the same link passed the week before, check first whether the stored team moved: a lone birth year fits two boards, and an operator band-cohort batch can move a team to the other one.
+**Fix:** Compare the team's current `teams.age_group` with its newest `ranking_history` rows (`age_group` by `snapshot_date` for its `team_id`; a move since the last ranking run shows only in `teams`), and look for the move in the operator batches under `data/exports/fix_band_cohorts_apply_*.csv`, which are gitignored and live in the main `C:\PitchRank` checkout. Settle which board is right from opponents whose names carry a U-age or a two-year band, since an opponent named by a bare year repeats the question (CLAUDE.md, "A stored birth year does not pick out one cohort"), before changing the team or the link; the driver's held list in the artifact, where it writes one, names those opponents. Heartland files such a team on the other board a lone birth year fits (`file_on_stored_board` in `scripts/import_heartland.py`); every other driver refuses a link off the board its own reading gives.
 
 ## PitchRank Workflows
 

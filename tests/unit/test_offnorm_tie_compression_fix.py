@@ -15,7 +15,7 @@ because off_norm compression + circular SOS inflation in a regional bubble.
 import pytest
 import pandas as pd
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import timedelta
 from copy import deepcopy
 
 from src.etl.v53e import (
@@ -24,6 +24,11 @@ from src.etl.v53e import (
     _percentile_norm,
 )
 from tests.conftest import make_game_pair
+
+# The scenarios' games are dated before this day, so rank as of it: compute_rankings otherwise
+# counts its 365-day window back from the real clock. Keeping it over a year in the past makes a
+# call that leaves out today= see no games and fail at once, rather than once the games age out.
+SCENARIO_DATE = pd.Timestamp("2020-01-15")
 
 
 # ---------------------------------------------------------------------------
@@ -42,7 +47,7 @@ def _build_regional_bubble(bubble_teams, num_games_per_team=12, seed=42,
                     defaults to random Poisson(1.5) scores
     """
     rng = np.random.RandomState(seed)
-    base_date = base_date or datetime(2026, 1, 15)
+    base_date = base_date or SCENARIO_DATE
     rows = []
     game_counter = 0
     n = len(bubble_teams)
@@ -78,7 +83,7 @@ def _build_national_league(national_teams, num_games_per_team=15, seed=99,
         dominant_teams: set of team IDs that tend to win (higher scoring)
     """
     rng = np.random.RandomState(seed)
-    base_date = base_date or datetime(2026, 1, 15)
+    base_date = base_date or SCENARIO_DATE
     rows = []
     game_counter = 5000  # offset to avoid collision with bubble game IDs
     n = len(national_teams)
@@ -126,7 +131,7 @@ def _build_arkansas_rising_scenario():
 
     all_rows = []
     rng = np.random.RandomState(42)
-    base_date = datetime(2026, 1, 15)
+    base_date = SCENARIO_DATE
     gc = 0
 
     def add_game(home, away, hs, aws):
@@ -304,7 +309,7 @@ class TestArkansasRisingScenario:
             _build_arkansas_rising_scenario()
         cfg = V53EConfig()  # Uses the fixed defaults
         result = compute_rankings(
-            games_df, cfg=cfg, team_state_map=team_state_map
+            games_df, cfg=cfg, team_state_map=team_state_map, today=SCENARIO_DATE
         )
         teams = result["teams"]
         return teams, rl_teams, ecnl_teams, filler_teams
@@ -411,7 +416,7 @@ class TestSOSHybridNormalization:
         games_df, rl_teams, ecnl_teams, filler_teams, team_state_map = \
             _build_arkansas_rising_scenario()
         cfg = V53EConfig()  # SOS_NORM_HYBRID_ENABLED=True
-        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map)
+        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map, today=SCENARIO_DATE)
         return result["teams"]
 
     @pytest.fixture
@@ -420,7 +425,7 @@ class TestSOSHybridNormalization:
         games_df, rl_teams, ecnl_teams, filler_teams, team_state_map = \
             _build_arkansas_rising_scenario()
         cfg = V53EConfig(SOS_NORM_HYBRID_ENABLED=False)
-        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map)
+        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map, today=SCENARIO_DATE)
         return result["teams"]
 
     def test_hybrid_sos_has_wider_spread(self, scenario_with_hybrid, scenario_without_hybrid):
@@ -461,11 +466,11 @@ class TestClipThreshold:
 
         # Run with 3.0σ (current fix)
         cfg_30 = V53EConfig(TEAM_OUTLIER_GUARD_ZSCORE=3.0)
-        result_30 = compute_rankings(games_df, cfg=cfg_30, team_state_map=team_state_map)
+        result_30 = compute_rankings(games_df, cfg=cfg_30, team_state_map=team_state_map, today=SCENARIO_DATE)
 
         # Run with 3.5σ (old)
         cfg_35 = V53EConfig(TEAM_OUTLIER_GUARD_ZSCORE=3.5)
-        result_35 = compute_rankings(games_df, cfg=cfg_35, team_state_map=team_state_map)
+        result_35 = compute_rankings(games_df, cfg=cfg_35, team_state_map=team_state_map, today=SCENARIO_DATE)
 
         clipped_30 = self._count_clipped(result_30["teams"])
         clipped_35 = self._count_clipped(result_35["teams"])
@@ -494,7 +499,7 @@ class TestWeightRebalancing:
         games_df, rl_teams, ecnl_teams, filler_teams, team_state_map = \
             _build_arkansas_rising_scenario()
         cfg = V53EConfig()  # defaults: OFF=0.20, DEF=0.20, SOS=0.60
-        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map)
+        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map, today=SCENARIO_DATE)
         return result["teams"], rl_teams, ecnl_teams
 
     @pytest.fixture
@@ -503,7 +508,7 @@ class TestWeightRebalancing:
         games_df, rl_teams, ecnl_teams, filler_teams, team_state_map = \
             _build_arkansas_rising_scenario()
         cfg = V53EConfig(OFF_WEIGHT=0.25, DEF_WEIGHT=0.25, SOS_WEIGHT=0.50)
-        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map)
+        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map, today=SCENARIO_DATE)
         return result["teams"], rl_teams, ecnl_teams
 
     def test_sos50_rl_leader_rank(self, scenario_sos50):
@@ -617,7 +622,7 @@ class TestPowerScoreBounds:
     def teams(self):
         games_df, _, _, _, team_state_map = _build_arkansas_rising_scenario()
         cfg = V53EConfig()
-        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map)
+        result = compute_rankings(games_df, cfg=cfg, team_state_map=team_state_map, today=SCENARIO_DATE)
         return result["teams"]
 
     def test_powerscore_in_bounds(self, teams):

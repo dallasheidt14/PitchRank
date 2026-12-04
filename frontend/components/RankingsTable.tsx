@@ -29,14 +29,16 @@ import Link from 'next/link';
 import { ArrowUp, ArrowDown, ArrowUpDown, ChevronRight, Search, X } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { InfoTooltip } from '@/components/ui/info-tooltip';
+import { formatPowerScore, publishedRank } from '@/lib/utils';
 import {
-  formatPowerScore,
-  teamDisplayName,
-  formatLeague,
-  formatDistinction,
-  publishedRank,
-  spokenRankingRow,
-} from '@/lib/utils';
+  boardRowMatches,
+  boardTeamContext,
+  boardTeamName,
+  nameBoardRowsWhenIdle,
+  searchTokens,
+  spokenBoardRow,
+  type BoardScope,
+} from '@/lib/rankingsBoardName';
 import { formatGender, genderSlug, MIN_RANKED_GAMES, POWERSCORE_DEFINITION } from '@/lib/constants';
 import type { RankingRow } from '@/types/RankingRow';
 import { trackRankingsViewed, trackSortUsed, trackTeamRowClicked } from '@/lib/events';
@@ -114,6 +116,7 @@ function getRankBorderClass(rank: number | null | undefined): string {
 const RankingsRow = memo(
   ({
     team,
+    scope,
     index,
     href,
     rank,
@@ -124,6 +127,7 @@ const RankingsRow = memo(
     onLeave,
   }: {
     team: RankingRow;
+    scope: BoardScope;
     index: number;
     href: string;
     rank: number | null;
@@ -135,6 +139,7 @@ const RankingsRow = memo(
     onLeave: () => boolean;
   }) => {
     const borderClass = getRankBorderClass(rank);
+    const context = boardTeamContext(team, scope);
     const isTop3 = rank != null && rank <= 3;
     const sosPct = sosRank && totalTeams > 0 ? Math.round((1 - (sosRank - 1) / totalTeams) * 100) : null;
 
@@ -160,7 +165,7 @@ const RankingsRow = memo(
           // this push would follow that page, not the board.
           if (onLeave()) noteTeamOpenedFromRankings(href);
         }}
-        aria-label={spokenRankingRow(team, rank, rankChange)}
+        aria-label={spokenBoardRow(team, rank, rankChange)}
         className={`
           rankings-row-link touch-auto relative min-h-[60px]
           grid ${ROW_GRID_COLUMNS} border-b group
@@ -191,15 +196,15 @@ const RankingsRow = memo(
             </Tooltip>
           )}
         </div>
-        <div className="px-1 sm:px-4 py-2 sm:py-3 min-w-0 overflow-hidden">
-          <span className="font-medium text-primary group-hover:text-primary/80 transition-colors duration-300 text-xs sm:text-sm line-clamp-2 break-words">
-            {teamDisplayName(team)}
+        <div className="px-1 sm:px-4 py-2 sm:py-3 min-w-0 overflow-hidden flex flex-col justify-center gap-0.5">
+          <span className="font-medium text-primary group-hover:text-primary/80 transition-colors duration-300 text-xs sm:text-sm line-clamp-3 break-words">
+            {boardTeamName(team).label}
           </span>
-          {(team.club_name || team.state) && (
-            <div className="text-xs sm:text-sm text-muted-foreground truncate w-full">
-              {team.club_name && <span>{team.club_name}</span>}
-              {team.club_name && team.state && <span> &bull; </span>}
-              {team.state && <span>{team.state.toUpperCase()}</span>}
+          {context && (
+            <div data-testid="rankings-gray-line" className="flex w-full text-xs sm:text-sm text-muted-foreground">
+              {context.club && <span className="min-w-0 truncate">{context.club}</span>}
+              {context.club && context.state && <span className="shrink-0 whitespace-pre"> &bull; </span>}
+              {context.state && <span className="shrink-0">{context.state}</span>}
             </div>
           )}
         </div>
@@ -274,6 +279,9 @@ export function RankingsTable({ region, ageGroup, gender, initialData }: Ranking
   }, [rankings, region, ageGroup, gender]);
 
   const getDisplayRank = useCallback((team: RankingRow) => publishedRank(team, region), [region]);
+  const scope: BoardScope = region ? 'state' : 'national';
+
+  useEffect(() => (rankings ? nameBoardRowsWhenIdle(rankings) : undefined), [rankings]);
 
   const getDisplaySosRank = useCallback(
     (team: RankingRow): number | null | undefined => {
@@ -296,8 +304,8 @@ export function RankingsTable({ region, ageGroup, gender, initialData }: Ranking
           bValue = getDisplayRank(b) ?? Infinity;
           break;
         case 'team':
-          aValue = teamDisplayName(a).toLowerCase();
-          bValue = teamDisplayName(b).toLowerCase();
+          aValue = boardTeamName(a).label.toLowerCase();
+          bValue = boardTeamName(b).label.toLowerCase();
           break;
         case 'powerScore':
           aValue = a.power_score_final ?? 0;
@@ -334,25 +342,11 @@ export function RankingsTable({ region, ageGroup, gender, initialData }: Ranking
     return sorted;
   }, [getDisplayRank, getDisplaySosRank, rankings, sortField, sortDirection]);
 
-  // Filter sorted rankings by search query.
-  // Normalizes hyphens/punctuation to spaces and matches every token as a
-  // substring so "pre elite" finds "Pre-Elite" and "2014 elite" matches
-  // regardless of where the words appear in name/club.
+  // Every search word must appear somewhere in the row; boardRowMatches says where it looks.
   const visibleRankings = useMemo(() => {
-    const normalize = (s: string) =>
-      s
-        .toLowerCase()
-        .replace(/[-_./'"]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    const tokens = normalize(deferredQuery).split(' ').filter(Boolean);
+    const tokens = searchTokens(deferredQuery);
     if (tokens.length === 0) return sortedRankings;
-    return sortedRankings.filter((team) => {
-      const haystack = normalize(
-        `${team.team_name ?? ''} ${team.club_name ?? ''} ${formatLeague(team.league) ?? ''} ${(team.distinction ?? '').replace(/\|/g, ' ')} ${formatDistinction(team.distinction) ?? ''}`
-      );
-      return tokens.every((t) => haystack.includes(t));
-    });
+    return sortedRankings.filter((team) => boardRowMatches(team, tokens));
   }, [sortedRankings, deferredQuery]);
 
   const searchActive = deferredQuery.trim() !== '';
@@ -530,7 +524,7 @@ export function RankingsTable({ region, ageGroup, gender, initialData }: Ranking
     .filter((team) => getDisplayRank(team) != null)
     .slice(0, 10)
     .map((team) => ({
-      teamName: teamDisplayName(team),
+      teamName: boardTeamName(team).label,
       clubName: team.club_name ?? undefined,
       rank: getDisplayRank(team)!,
       powerScore: team.power_score_final ?? undefined,
@@ -722,6 +716,7 @@ export function RankingsTable({ region, ageGroup, gender, initialData }: Ranking
                       )}
                       <RankingsRow
                         team={team}
+                        scope={scope}
                         index={index}
                         href={`/teams/${team.team_id_master}?${rowQuery}`}
                         rank={rank}

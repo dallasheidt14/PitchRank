@@ -86,7 +86,15 @@ Each card shows one dollar figure, after Stripe's fee, and a breakdown:
   collection rate.
 - A **current trial** is dated at its `trial_end` and scaled by its plan's lifetime conversion rate.
   Trials already set to cancel are included, on purpose (see the design doc).
+  > **Superseded (owner, 2026-12-03):** a trial set to cancel now counts $0, and an open trial
+  > takes the rate of past trials that had not asked to cancel as far into theirs; Month
+  > Projection's New Subs does the same. The design doc's Current trials section has the rule, and
+  > it supersedes every later passage here that has the two sections treat these trials differently.
 - **New trials** (those not started yet) come from the trailing 14-day pace.
+  > **Superseded (owner, 2026-12-03):** each trial yet to start is worth the average trial ever
+  > started, so the plan mix is all-time rather than the trailing 14 days'. The design doc's Trials
+  > not yet started section has the rule, and it supersedes the `perDay` sum in Step 7. Step 10's
+  > 15-day-old trial now counts toward that average, though not toward the pace.
 
 The repo is public. Keep live business figures (rates, counts, totals) out of this plan, the design
 doc, tests, commit messages and the PR. Fixture values are invented.

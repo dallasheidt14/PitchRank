@@ -56,11 +56,13 @@ vi.mock('./TeamSelector', async () => {
       label,
       value,
       selectedTeam,
+      pairedTeam,
       onChange,
     }: {
       label: string;
       value: string | null;
       selectedTeam?: { team_name: string } | null;
+      pairedTeam?: { team_name: string } | null;
       onChange: (id: string | null, team: { team_name: string }) => void;
     }) => {
       ReactModule.useEffect(() => {
@@ -73,7 +75,7 @@ vi.mock('./TeamSelector', async () => {
 
       return ReactModule.createElement(
         'div',
-        { 'data-testid': `selector-${label}` },
+        { 'data-testid': `selector-${label}`, 'data-paired': pairedTeam?.team_name ?? 'none' },
         `${label}: ${value} ${selectedTeam?.team_name ?? 'none'}`
       );
     },
@@ -328,5 +330,22 @@ describe('ComparePanel', () => {
 
     expect(selector('Team 1')).toBe('Team 1: team-b Beta FC');
     expect(selector('Team 2')).toBe('Team 2: team-a Alpha FC');
+  });
+
+  it("hands each selector the other box's team, and exchanges them on Swap", async () => {
+    await flushRender(root!);
+
+    const paired = (label: string) =>
+      container!.querySelector(`[data-testid="selector-${label}"]`)?.getAttribute('data-paired');
+    expect(paired('Team 1')).toBe('Beta FC');
+    expect(paired('Team 2')).toBe('Alpha FC');
+
+    const swap = container!.querySelector('button[aria-label="Swap teams"]') as HTMLButtonElement;
+    await act(async () => {
+      swap.click();
+    });
+
+    expect(paired('Team 1')).toBe('Alpha FC');
+    expect(paired('Team 2')).toBe('Beta FC');
   });
 });

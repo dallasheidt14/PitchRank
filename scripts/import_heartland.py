@@ -25,7 +25,9 @@ division is one cohort (owner, 2026-11-14), and is left out in one spanning two 
 A bare or glued two-digit number (``15``, ``10B``) is not read as an age: Heartland names use
 them for U-ages ("Manhattan Surf Blue 10B" plays U-10) as often as for birth years, so such a name
 takes its division's age like a name with none (one with two of them is left out). A four-digit
-year (``2016B``) is still the name's own.
+year (``2016B``) is still the name's own. A single birth year fits two boards (in 2026-27, ``2012``
+is U15, or U14 as the older year of 2012/13), so a linked team named by that year alone, whose
+stored team of its gender is on the other one, is filed there rather than refused (owner, 2026-11-30).
 Its club is the one ``HEARTLAND_CLUBS`` files its leading words under, else the words before its
 age. Every team is matched against the stored teams of Kansas, Missouri and none, so a team linked
 to one keeps that team's state. A team that would be created takes its club's state: one set in
@@ -82,6 +84,7 @@ from scripts.import_tourneycentral_event import (  # noqa: E402
     Outcome,
     ScrapeFetchError,
     TeamRow,
+    _birth_year_on_board,
     _clean_name,
     _division_fallback,
     _fetch,
@@ -150,6 +153,9 @@ HELD_COLUMNS = ["reason", *CROSS_AGE_COLUMNS]
 
 # What ``age_from_name`` reports for a name with two U-ages.
 TWO_U_AGES = "two U-ages, left out"
+# What ``age_from_name`` reports for a name it reads as one birth year.
+ONE_BIRTH_YEAR = "birth year {}"
+_NUMBER = re.compile(r"[0-9]+")
 _NO_SUCH_DIVISION = "Select Subdivision Error"
 _RESULTS_HEADER = "Subdivision Results"
 # ASCII-bound: a team number, a game number and a score reach a database write.
@@ -644,6 +650,40 @@ def register_teams(
     return outcomes
 
 
+def file_on_stored_board(
+    roster: List[HeartlandTeamRow], outcomes: Dict[str, Outcome], teams: Dict[str, Dict], board_season: int
+) -> List[HeartlandTeamRow]:
+    """``roster`` with each linked team named by one birth year moved to its stored team's board, when the year fits it.
+
+    The name reads the year as a band's younger year; the stored team may sit a board younger, on
+    the band where the year is the older one (2012/13 for 2012). A U-age or a two-year band names one
+    board and is left as read.
+    So is a name carrying a second number, which may be a band the reader takes for one year
+    ("2013–12B", "2013 12B"), and a link to the other gender, which ``off_board_links`` refuses.
+    """
+    filed: List[HeartlandTeamRow] = []
+    for row in roster:
+        outcome = outcomes[row.tc_team_id]
+        team = teams.get(outcome.team_id_master, {})
+        team_age = (team.get("age_group") or "").lower()
+        if (
+            outcome.status in ("already_linked", "linked_existing", "relinked")
+            and row.age_source == ONE_BIRTH_YEAR.format(row.birth_year)
+            and len(_NUMBER.findall(row.team_name)) == 1
+            and team_age == board_cohort(row.birth_year + 1, board_season)
+            and team_age != row.age_group
+            and team.get("gender") == row.gender
+        ):
+            row = replace(
+                row,
+                birth_year=_birth_year_on_board(team_age, board_season),
+                age_group=team_age,
+                age_source=f"{row.age_source}, linked team's board used",
+            )
+        filed.append(row)
+    return filed
+
+
 def league_games(pages: List[ResultsPage], half: str, since: date, today: date) -> Tuple[List[EventGame], List[str]]:
     """The scored games dated ``since`` to ``today``, each once, under season-scoped team ids.
 
@@ -873,6 +913,7 @@ def main() -> int:
         proposed = preview[team_id]
         outcomes[team_id] = Outcome("conflict", proposed.team_id_master, proposed.confidence, reason)
     linked = teams_by_id(supabase, sorted({o.team_id_master for o in outcomes.values() if o.team_id_master}))
+    in_scope = file_on_stored_board(in_scope, outcomes, linked, season)
     for team_id, reason in off_board_links(in_scope, outcomes, linked).items():
         outcomes[team_id] = Outcome("error", outcomes[team_id].team_id_master, reason=reason)
 

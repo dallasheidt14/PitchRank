@@ -20,6 +20,8 @@ from postgrest.exceptions import APIError
 from scripts import import_athletes2events_event as a2e_import
 from src.models import athletes2events_matcher as a2em
 from src.models.athletes2events_matcher import Athletes2EventsGameMatcher
+from src.models.heartland_matcher import HeartlandGameMatcher
+from src.models.htgsports_matcher import HtgSportsGameMatcher
 from src.models.tournament_name_gates import canonical_team_name, squad_numbers
 from src.models.tourneycentral_matcher import TourneyCentralGameMatcher
 
@@ -225,6 +227,20 @@ class TestPresplit:
             ("Crossfire ECNL2", "Crossfire ECNL 2"),
             ("Crossfire ECNL-2", "Crossfire ECNL 2"),
             ("Crossfire ENCL B13", "Crossfire ECNL B13"),
+            ("SoCal Reds EA 2", "SoCal Reds EA2"),
+            ("SoCal Reds EA-2", "SoCal Reds EA2"),
+            ("Central Cal Aztecs BU15 EA1", "Central Cal Aztecs BU15 EA"),
+            ("Sporting BV U13 EA 1", "Sporting BV U13 EA 1"),
+            ("Sporting BV U13 EA-1", "Sporting BV U13 EA-1"),
+            ("FRAM SC, GA09/10, Pineda", "FRAM SC, GA 09/10, Pineda"),
+            ("FRAM SC GA09/10G", "FRAM SC GA 09/10G"),
+            ("FRAM SC GA2009/10", "FRAM SC GA 2009/10"),
+            ("FRAM SC GA2009/2010", "FRAM SC GA 2009/2010"),
+            ("FRAM SC GA09/100", "FRAM SC GA09/100"),
+            ("Placer United ECNL-RL2013-2014", "Placer United ECNL-RL 2013-2014"),
+            ("Placer United ECNL09/10", "Placer United ECNL 09/10"),
+            ("Placer United ECRL09/10", "Placer United ECRL 09/10"),
+            ("Placer United ECNL-RL09/10", "Placer United ECNL-RL 09/10"),
             ("XF B-U10B", "XF U10 B"),
             ("XF GU10A", "XF U10 A"),
             ("XF BU9C", "XF U9 C"),
@@ -236,7 +252,20 @@ class TestPresplit:
     def test_the_platforms_glued_marks_are_split(self, raw, expected):
         assert a2em._presplit(raw) == expected
 
-    @pytest.mark.parametrize("raw", ["XF RCL 1", "XF B-U10B", "Crossfire ECNL2", "XF B15C"])
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "XF RCL 1",
+            "XF B-U10B",
+            "Crossfire ECNL2",
+            "XF B15C",
+            "SoCal Reds EA 2",
+            "XF EA1",
+            "FRAM SC GA09/10",
+            "FRAM SC GA09/10B",
+            "Placer United ECNL09/10A",
+        ],
+    )
     def test_presplitting_twice_changes_nothing(self, raw):
         """The gates canonicalise a name more than once; a second pass must be a no-op."""
         once = a2em._presplit(raw)
@@ -300,6 +329,68 @@ class TestSquadMarks:
         """EA and Aspire are not in the shared tier set, so they arrive via the provider's own."""
         assert self._conflict("WW Surf BU13 Academy EA Blue", "WW Surf BU13 Academy Blue") is True
         assert self._conflict("Seattle Celtic G14 GA Aspire", "Seattle Celtic G14 GA") is True
+
+    @pytest.mark.parametrize(
+        "squad, boys, mark, value",
+        [
+            (", ECNL, B2009/10, Russell", True, "tiers", {"ecnl"}),
+            (", ECRL, GU16, Kooiman", False, "tiers", {"ecnl", "rl"}),
+            ("2009/10B ECNL-RL, Bloom", True, "tiers", {"ecnl", "rl"}),
+            ("U19 GA, Mendoza", False, "tiers", {"ga"}),
+            ("G2010/11 Gold, Nunez", False, "colors", {"gold"}),
+            ("B12 North, Smith", True, "directions", {"north"}),
+            ("GA09/10, Pineda", False, "tiers", {"ga"}),
+            ("ECRL09/10", True, "tiers", {"ecnl", "rl"}),
+            ("ECNL-RL09/10", True, "tiers", {"ecnl", "rl"}),
+            ("B12 Blue (ECNL)", True, "tiers", {"ecnl"}),
+            ("2013G GOLD(DPL)", False, "colors", {"gold"}),
+            ("ECNL 09/10Blue", True, "colors", {"blue"}),
+        ],
+    )
+    def test_a_mark_beside_a_comma_bracket_or_band_is_read(self, squad, boys, mark, value):
+        assert a2em._squad_marks(squad, boys)[mark] == frozenset(value)
+
+    def test_a_closing_state_tag_is_not_girls_academy(self):
+        """A stored row can end in its state, "United U14 Blue (GA)", which names no tier."""
+        assert a2em._squad_marks("U14 Blue (GA)")["tiers"] == frozenset()
+
+    @pytest.mark.parametrize(
+        "squad, number",
+        [
+            ("ECNL RL B2009/10, Kumeh", None),
+            ("ECNL RL B2009/10 Kumeh", None),
+            ("ECNL RL B2009-10, Kumeh", None),
+            ("Red 1 B2009/10, Smith", "1"),
+            ("Red 1 B09-10, Smith", "1"),
+        ],
+    )
+    def test_a_birth_year_band_is_no_squad_number(self, squad, number):
+        """The shared reader splits "2009/10" and "09-10" at the separator and takes the "10" for squad 10."""
+        assert a2em._squad_marks(squad, True)["team_number"] == number
+
+    @pytest.mark.parametrize(
+        "provider, candidate, club",
+        [
+            ("Placer United 2009/10B ECNL-RL, Bloom", "Placer United ECNL B2009/10", "Placer United"),
+            ("LV Heat Surf, ECNL, B2009/10, Russell", "LV Heat Surf State B10", "LV Heat Surf"),
+            ("Central Cal Aztecs BU15 EA1", "Central Cal Aztecs 2012 EA2", "Central Cal Aztecs"),
+            ("CC Surf BU16 EA2", "CC Surf B2010 EA", "CC Surf"),
+            ("CC Surf BU16 EA2", "CC Surf Boys 2010", "CC Surf"),
+        ],
+    )
+    def test_a_league_written_this_platforms_way_still_separates_two_squads(self, provider, candidate, club):
+        assert self._conflict(provider, candidate, club=club) is True
+
+    @pytest.mark.parametrize(
+        "provider, candidate, club",
+        [
+            ("Placer United 2009/10B ECNL-RL, Bloom", "Placer United ECNL RL B2009/10", "Placer United"),
+            ("Central Cal Aztecs BU15 EA1", "Central Cal Aztecs 2012 EA", "Central Cal Aztecs"),
+            ("Central Cal Aztecs BU15 EA 2", "Central Cal Aztecs 2012 EA2", "Central Cal Aztecs"),
+        ],
+    )
+    def test_spellings_of_one_league_agree(self, provider, candidate, club):
+        assert self._conflict(provider, candidate, club=club) is False
 
     @pytest.mark.parametrize(
         "short, spelled, direction",
@@ -795,13 +886,15 @@ class TestSquadNumbers:
         "name, numbers",
         [
             ("SoCal Reds EA2", frozenset()),
+            ("SoCal Reds EA 2", frozenset()),
             ("Legends G2010/11 NL1", frozenset()),
             ("XF U10 RCL 2", frozenset()),
             ("XF N1 B13", frozenset()),
             ("Crossfire ECNL2 B13", frozenset({2})),
         ],
     )
-    def test_glued_labels_are_squad_codes_not_numbers_except_ecnl(self, name, numbers):
+    def test_league_and_squad_labels_are_not_squad_numbers_except_ecnl(self, name, numbers):
+        """EA2 is a league and NL1, RCL 2 and N1 are squad codes; only ECNL2 is ECNL's squad 2."""
         assert squad_numbers(canonical_team_name(name, a2em._presplit)) == numbers
 
     @pytest.mark.parametrize("name", ["XF B13 Red İ", "XF B13 Red ı", "XF B13 Red ıı"])
@@ -830,6 +923,84 @@ class TestSquadNumbers:
         result = _register_split(matcher, "Sant Cruz United 14-15 Boys Blue", "u12", "CA")
 
         assert (result["matched"], result["team_id"]) == (True, "blue2")
+
+
+class TestLeaguesInSurfCupNames:
+    """Surf Cup lists a name's parts between commas and glues EA's league number on: "Club, ECNL, B2009/10, Coach"."""
+
+    PLACER = [
+        _candidate("ecnl", "Placer United ECNL B2009/10", "Placer United", "u17", "CA"),
+        _candidate("rl", "Placer United ECNL RL B2009/10", "Placer United", "u17", "CA"),
+    ]
+
+    def _placer(self, rows):
+        return _register_with_club(
+            _matcher(_DB(rows)), "Placer United 2009/10B ECNL-RL, Bloom", "Placer United", "u17", "CA"
+        )
+
+    def test_an_ecnl_rl_team_links_its_clubs_rl_row(self):
+        result = self._placer(self.PLACER)
+
+        assert (result["matched"], result["team_id"]) == (True, "rl")
+
+    def test_an_ecnl_rl_team_never_links_its_clubs_ecnl_row(self):
+        assert self._placer(self.PLACER[:1])["created"] is True
+
+    def test_an_ea1_team_never_links_its_clubs_ea2_row(self):
+        db = _DB([_candidate("ea2", "Central Cal Aztecs 2012 EA2", "Central Cal Aztecs", "u15", "CA")])
+
+        result = _register_with_club(_matcher(db), "Central Cal Aztecs BU15 EA1", "Central Cal Aztecs", "u15", "CA")
+
+        assert result["created"] is True
+
+    def test_an_ea1_team_links_its_clubs_ea_row_beside_the_ea2_row(self):
+        db = _DB(
+            [
+                _candidate("ea", "Central Cal Aztecs 2012 EA", "Central Cal Aztecs", "u15", "CA"),
+                _candidate("ea2", "Central Cal Aztecs 2012 EA2", "Central Cal Aztecs", "u15", "CA"),
+            ]
+        )
+
+        result = _register_split(_matcher(db), "Central Cal Aztecs EA1 BU15", "u15", "CA")
+
+        assert (result["matched"], result["created"], result["team_id"]) == (True, False, "ea")
+
+    @pytest.mark.parametrize("matcher_class", [Athletes2EventsGameMatcher, TourneyCentralGameMatcher])
+    def test_an_ea2_team_never_links_a_row_naming_no_league(self, matcher_class):
+        db = _DB([_candidate("plain", "CC Surf Boys 2010", "CC Surf", "u16", "CA")])
+        matcher = matcher_class(db, provider_id=PROVIDER, registration_mode=True)
+
+        result = _register_with_club(matcher, "CC Surf BU16 EA2", "CC Surf", "u16", "CA")
+
+        assert result["created"] is True
+
+    def test_a_band_ending_in_10_does_not_stop_a_numbered_row_linking(self):
+        """Read as squad 10, "B2009/10," would refuse this row; squad 1 is the unnumbered squad."""
+        db = _DB([_candidate("sting", "Sting SC ECNL RL B2009/10 1", "Sting SC", "u17", "TX")])
+
+        result = _register_with_club(_matcher(db), "Sting SC, ECNL RL B2009/10, Kumeh", "Sting SC", "u17", "TX")
+
+        assert (result["matched"], result["team_id"]) == (True, "sting")
+
+    @pytest.mark.parametrize("matcher_class", [TourneyCentralGameMatcher, HtgSportsGameMatcher, HeartlandGameMatcher])
+    def test_a_spaced_ea_1_keeps_its_number_where_only_both_numbers_count(self, matcher_class):
+        """These compare squad numbers only when both names carry one, so "EA 1" folded to "EA" would link squad 2."""
+        db = _DB([_candidate("blue2", "Sporting BV 2014 EA Blue 2", "Sporting BV", "u13", "KS")])
+        matcher = matcher_class(db, provider_id=PROVIDER, registration_mode=True)
+
+        result = _register_with_club(matcher, "Sporting BV U13 EA 1 Blue", "Sporting BV", "u13", "KS")
+
+        assert result["created"] is True
+
+    def test_a_league_glued_to_the_band_still_lets_the_rows_own_name_vouch_for_its_club(self):
+        """The stored club differs, so only the club read from the row's name, cut at its band, lets it in."""
+        db = _DB([_candidate("rl", "Placer United ECNL-RL09/10", "PUSC Soccer", "u17", "CA")])
+
+        result = _register_with_club(
+            _matcher(db), "Placer United 2009/10B ECNL-RL, Bloom", "Placer United", "u17", "CA"
+        )
+
+        assert (result["matched"], result["team_id"]) == (True, "rl")
 
 
 class TestClubSpacing:

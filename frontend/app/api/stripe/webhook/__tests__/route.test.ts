@@ -129,7 +129,7 @@ vi.mock('@supabase/supabase-js', () => ({
 import { POST } from '../route';
 import { headers } from 'next/headers';
 import { stripe, updateUserProfile } from '@/lib/stripe/server';
-import { setLifecycle, setSubscriberCustomField, enrollInAutomation } from '@/lib/beehiiv';
+import { tagSubscriber, setLifecycle, setSubscriberCustomField, enrollInAutomation } from '@/lib/beehiiv';
 import { sendReturningSubscriberEmail } from '@/lib/email/returning-subscriber';
 import { sendDuplicateSubscriptionEmail } from '@/lib/email/duplicate-subscription';
 import { sendPasswordSetupEmail } from '@/lib/email/password-setup';
@@ -724,25 +724,8 @@ describe('Beehiiv lifecycle routing', () => {
     expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
   });
 
-  it('flips lifecycle to paid only on first invoice after trial', async () => {
-    setPriorState({ subscription_status: 'trialing', cancel_at_period_end: false });
-    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
-      id: 'sub_123',
-      status: 'active',
-      cancel_at: null,
-      cancel_at_period_end: false,
-      items: { data: [{ current_period_end: 1735689600 }] },
-    } as unknown as Stripe.Response<Stripe.Subscription>);
-
-    await fireEvent('invoice.paid', {
-      customer: 'cus_123',
-      parent: { subscription_details: { subscription: 'sub_123' } },
-    });
-
-    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'paid');
-  });
-
-  it('does not flip lifecycle on renewal invoices (active → active)', async () => {
+  it('records a converted trial as paid although the subscription update already stored active', async () => {
+    // Stripe sends the trialing → active update about an hour before it charges the card.
     setPriorState({ subscription_status: 'active', cancel_at_period_end: false });
     vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
       id: 'sub_123',
@@ -754,15 +737,78 @@ describe('Beehiiv lifecycle routing', () => {
 
     await fireEvent('invoice.paid', {
       customer: 'cus_123',
+      amount_paid: 699,
+      parent: { subscription_details: { subscription: 'sub_123' } },
+    });
+
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'paid', new Set(['paid', 'canceling']));
+  });
+
+  it('does not touch the lifecycle on an invoice that charged nothing', async () => {
+    setPriorState({ subscription_status: 'active', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'active',
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1735689600 }] },
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('invoice.paid', {
+      customer: 'cus_123',
+      amount_paid: 0,
       parent: { subscription_details: { subscription: 'sub_123' } },
     });
 
     expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
   });
 
-  it('leaves the canceling flag to subscription updates when an invoice is paid', async () => {
-    // Writing it here would swallow the transition the subscription update
-    // needs in order to start the canceling sequence.
+  it.each(['past_due', 'canceled'])('does not touch the lifecycle while the subscription is %s', async (status) => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status,
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1735689600 }] },
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('invoice.paid', {
+      customer: 'cus_123',
+      amount_paid: 699,
+      parent: { subscription_details: { subscription: 'sub_123' } },
+    });
+
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+  });
+
+  it('records a charged subscriber with a scheduled cancellation as canceling', async () => {
+    // The stored flag was set while the subscription was not active, so no subscription update routes it.
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: true });
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'active',
+      cancel_at: 1735689600,
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1735689600 }] },
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('invoice.paid', {
+      customer: 'cus_123',
+      amount_paid: 699,
+      parent: { subscription_details: { subscription: 'sub_123' } },
+    });
+
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith(
+      'test@example.com',
+      'canceling',
+      new Set(['paid', 'canceling'])
+    );
+  });
+
+  it('leaves the stored cancel_at_period_end to subscription updates when an invoice is paid', async () => {
+    // Storing it here would swallow the transition the subscription update
+    // compares against in order to start the canceling sequence.
     setPriorState({ subscription_status: 'active', cancel_at_period_end: false });
     vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
       id: 'sub_123',
@@ -796,10 +842,11 @@ describe('Beehiiv lifecycle routing', () => {
 
     await fireEvent('invoice.paid', {
       customer: 'cus_123',
+      amount_paid: 699,
       parent: { subscription_details: { subscription: 'sub_123' } },
     });
 
-    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'paid');
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'paid', new Set(['paid', 'canceling']));
   });
 });
 
@@ -880,6 +927,119 @@ describe('Beehiiv automation enrollment', () => {
     });
 
     expect(vi.mocked(enrollInAutomation)).toHaveBeenCalledWith('test@example.com', 'aut_test_trial_cancel');
+  });
+
+  it('enrolls a converted trial in the paid automation when its first charge is paid', async () => {
+    process.env.BEEHIIV_PAID_AUTOMATION_ID = 'aut_test_paid';
+    setPriorState({ subscription_status: 'active', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'active',
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1735689600 }] },
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('invoice.paid', {
+      customer: 'cus_123',
+      amount_paid: 699,
+      parent: { subscription_details: { subscription: 'sub_123' } },
+    });
+
+    expect(vi.mocked(enrollInAutomation)).toHaveBeenCalledWith('test@example.com', 'aut_test_paid');
+  });
+
+  it('does not enroll when a charge leaves the lifecycle unwritten', async () => {
+    // `false` covers both a lifecycle already reading paid and a failed Beehiiv write.
+    process.env.BEEHIIV_PAID_AUTOMATION_ID = 'aut_test_paid';
+    setPriorState({ subscription_status: 'active', cancel_at_period_end: false });
+    vi.mocked(setLifecycle).mockResolvedValueOnce(false);
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'active',
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1735689600 }] },
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    const res = await fireEvent('invoice.paid', {
+      customer: 'cus_123',
+      amount_paid: 699,
+      parent: { subscription_details: { subscription: 'sub_123' } },
+    });
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'paid', new Set(['paid', 'canceling']));
+    expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
+  });
+
+  it('enrolls a direct-to-paid buyer whose invoice.paid already stored active', async () => {
+    // invoice.paid ran first but found no Beehiiv subscriber, so checkout's write is the first.
+    process.env.BEEHIIV_PAID_AUTOMATION_ID = 'aut_test_paid';
+    setPriorState({ id: '1', subscription_status: 'active', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'active',
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1735689600 }] },
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('checkout.session.completed', {
+      customer: 'cus_123',
+      subscription: 'sub_123',
+      payment_status: 'paid',
+    });
+
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'paid', new Set(['paid']));
+    // The guarded write finds no subscriber unless the premium tag has created it first.
+    expect(vi.mocked(tagSubscriber).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(setLifecycle).mock.invocationCallOrder[0]
+    );
+    expect(vi.mocked(enrollInAutomation)).toHaveBeenCalledWith('test@example.com', 'aut_test_paid');
+  });
+
+  it('does not enroll a direct-to-paid buyer whose lifecycle already reads paid', async () => {
+    process.env.BEEHIIV_PAID_AUTOMATION_ID = 'aut_test_paid';
+    setPriorState({ id: '1', subscription_status: null, cancel_at_period_end: false });
+    vi.mocked(setLifecycle).mockResolvedValueOnce(false);
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'active',
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1735689600 }] },
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('checkout.session.completed', {
+      customer: 'cus_123',
+      subscription: 'sub_123',
+      payment_status: 'paid',
+    });
+
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'paid', new Set(['paid']));
+    expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
+  });
+
+  it('does not start Paid Drip from a checkout whose subscription has already ended', async () => {
+    process.env.BEEHIIV_PAID_AUTOMATION_ID = 'aut_test_paid';
+    setPriorState({ id: '1', subscription_status: 'canceled', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'canceled',
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1735689600 }] },
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('checkout.session.completed', {
+      customer: 'cus_123',
+      subscription: 'sub_123',
+      payment_status: 'paid',
+    });
+
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalledWith('test@example.com', 'paid', new Set(['paid']));
+    expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
   });
 
   it('flags async payment failure without provisioning anything', async () => {
@@ -1173,10 +1333,15 @@ describe('Idempotency on Stripe webhook re-delivery', () => {
     process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
     setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
 
-    await fireEvent('invoice.payment_failed', { customer: 'cus_123' });
+    const res = await fireEvent('invoice.payment_failed', {
+      customer: 'cus_123',
+      parent: { subscription_details: { subscription: 'sub_123' } },
+    });
 
+    expect(res.status).toBe(200);
     expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
     expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+    expect(vi.mocked(stripe.subscriptions.retrieve)).not.toHaveBeenCalled();
   });
 
   it('pins payment_failed ordering: invoice URL → Dunning enroll → DB status', async () => {
@@ -1201,6 +1366,65 @@ describe('Idempotency on Stripe webhook re-delivery', () => {
 
     expect(fieldOrder).toBeLessThan(enrollOrder);
     expect(enrollOrder).toBeLessThan(profileOrder);
+  });
+
+  const finalRetryInvoice = {
+    customer: 'cus_123',
+    hosted_invoice_url: 'https://invoice.stripe.com/i/test_final_retry',
+    parent: { subscription_details: { subscription: 'sub_123' } },
+  };
+
+  // 'canceled': the deletion was handled first. 'trialing': this event was, so only Stripe knows it ended.
+  it.each(['canceled', 'trialing'])(
+    'leaves an ended subscriber alone on the final failed retry (stored status %s)',
+    async (storedStatus) => {
+      process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
+      setPriorState({ subscription_status: storedStatus, cancel_at_period_end: false });
+      vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+        id: 'sub_123',
+        status: 'canceled',
+      } as unknown as Stripe.Response<Stripe.Subscription>);
+
+      const res = await fireEvent('invoice.payment_failed', finalRetryInvoice);
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(stripe.subscriptions.retrieve)).toHaveBeenCalledWith('sub_123');
+      expect(vi.mocked(setSubscriberCustomField)).not.toHaveBeenCalled();
+      expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+      expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
+      expect(vi.mocked(updateUserProfile)).not.toHaveBeenCalled();
+    }
+  );
+
+  it('asks Stripe to retry, changing nothing, when the subscription lookup fails', async () => {
+    process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
+    setPriorState({ subscription_status: 'trialing', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockRejectedValueOnce(new Error('connection reset'));
+
+    const res = await fireEvent('invoice.payment_failed', finalRetryInvoice);
+
+    expect(res.status).toBe(500);
+    expect(vi.mocked(setSubscriberCustomField)).not.toHaveBeenCalled();
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+    expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
+    expect(vi.mocked(updateUserProfile)).not.toHaveBeenCalled();
+  });
+
+  it('still routes past_due when the failed invoice belongs to a live subscription', async () => {
+    process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
+    setPriorState({ subscription_status: 'trialing', cancel_at_period_end: false });
+    vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
+      id: 'sub_123',
+      status: 'past_due',
+    } as unknown as Stripe.Response<Stripe.Subscription>);
+
+    await fireEvent('invoice.payment_failed', finalRetryInvoice);
+
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'past_due');
+    expect(vi.mocked(enrollInAutomation)).toHaveBeenCalledWith('test@example.com', 'aut_test_dunning');
+    expect(vi.mocked(updateUserProfile)).toHaveBeenCalledWith(expect.anything(), 'cus_123', {
+      subscription_status: 'past_due',
+    });
   });
 });
 

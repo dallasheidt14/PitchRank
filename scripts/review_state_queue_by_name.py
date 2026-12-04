@@ -78,14 +78,14 @@ NAME_TIER = "C"
 # Words that make the state word before them a county, a town or a region.
 PLACE_SUFFIXES = ("county", "co", "city", "valley", "township", "twp", "heights")
 
-# Towns named after a state, keyed by the state word and the state the town is in. A team
-# stored in that state and named for the word is most likely from the town.
-STATE_NAMED_TOWNS = {
-    ("delaware", "OH"),
-    ("oregon", "WI"),
-    ("washington", "IL"),
-    ("indiana", "PA"),
-}
+# State words that are also common town names (Delaware, Ohio; Oregon, Wisconsin; Washington
+# Township, New Jersey; Indiana, Pennsylvania). Such a word is read as the town unless the team
+# holds that state, or holds none and a proposal not read from its own name gives it that state.
+STATE_NAMED_TOWNS = frozenset({"delaware", "oregon", "washington", "indiana"})
+
+# Tiers whose proposal is read from the names: a state spelled out in the team name (C) or a
+# learned place word in the team or club name (E). Such a proposal cannot vouch for those words.
+NAME_READING_TIERS = frozenset({"C", "E"})
 
 
 def _words(text: Optional[str]) -> str:
@@ -99,13 +99,18 @@ def queued_state(row: Dict) -> Optional[str]:
     return (row.get("current_state_code") or "").strip() or None
 
 
-def names_a_place(team: Dict, state: str) -> bool:
-    """Whether the word ``state`` was read from is really a county, a town or a region here."""
+def names_a_place(team: Dict, state: str, proposed: Optional[str], tier: Optional[str]) -> bool:
+    """Whether the word ``state`` was read from is really a county, a town or a region here.
+    ``proposed``, the state the change would give, stands in for the stored state of a team that
+    holds none, unless ``tier`` read it from the name itself."""
     text = _words(f"{team.get('team_name') or ''} {team.get('club_name') or ''}")
     word = STATE_CODE_TO_NAME[state].lower()
     if any(f" {word} {suffix} " in text for suffix in PLACE_SUFFIXES):
         return True
-    return (word, stored_state(team)) in STATE_NAMED_TOWNS and f" {word} " in text
+    if word not in STATE_NAMED_TOWNS or f" {word} " not in text:
+        return False
+    vouching = None if tier in NAME_READING_TIERS else proposed
+    return state != (stored_state(team) or vouching)
 
 
 def name_reading(team: Dict, locality_index: Dict[str, str]) -> Tuple[Optional[str], str]:
@@ -167,7 +172,7 @@ def classify(
         return "left: team name names a state it cannot place", None
     if not state or state not in STATE_CODE_TO_NAME:
         return "left: name gives no state", None
-    if names_a_place(team, state):
+    if names_a_place(team, state, proposed, row.get("tier")):
         return "left: state word names a place", None
     if affiliate_contradicts(team.get("team_name"), state) or affiliate_contradicts(team.get("club_name"), state):
         return "left: an affiliate marker names another state", None
@@ -199,7 +204,7 @@ def fetch_pending_reviews(sb) -> List[Dict]:
     while True:
         page = (
             sb.table("team_state_review_queue")
-            .select("id,team_id_master,current_state_code,proposed_state_code")
+            .select("id,team_id_master,current_state_code,proposed_state_code,tier")
             .eq("status", "pending")
             .order("id")
             .range(offset, offset + PAGE_SIZE - 1)

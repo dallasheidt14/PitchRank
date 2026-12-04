@@ -17,14 +17,20 @@ function getConfig() {
 }
 
 /**
- * Find a Beehiiv subscriber by email. Returns subscriber id or null.
+ * Look a Beehiiv subscriber up by email, keeping the HTTP status so a caller
+ * can tell "not found" (404) from a lookup that failed. `lifecycle` is read
+ * only when `withCustomFields` asks Beehiiv to include custom fields.
  */
-async function findSubscriberId(email: string): Promise<string | null> {
+async function lookupSubscriber(
+  email: string,
+  withCustomFields = false
+): Promise<{ status: number; id: string | null; lifecycle: string | null }> {
   const { apiKey, pubId } = getConfig();
-  if (!apiKey || !pubId) return null;
+  if (!apiKey || !pubId) return { status: 0, id: null, lifecycle: null };
 
+  const expand = withCustomFields ? '?expand[]=custom_fields' : '';
   const resp = await fetch(
-    `${BEEHIIV_API_URL}/publications/${pubId}/subscriptions/by_email/${encodeURIComponent(email)}`,
+    `${BEEHIIV_API_URL}/publications/${pubId}/subscriptions/by_email/${encodeURIComponent(email)}${expand}`,
     {
       headers: { Authorization: `Bearer ${apiKey}` },
     }
@@ -32,11 +38,24 @@ async function findSubscriberId(email: string): Promise<string | null> {
 
   if (!resp.ok) {
     console.warn(`[beehiiv] Subscriber lookup failed (${resp.status})`);
-    return null;
+    return { status: resp.status, id: null, lifecycle: null };
   }
 
   const data = await resp.json();
-  return data.data?.id ?? null;
+  const fields: { name?: string; value?: unknown }[] = data.data?.custom_fields ?? [];
+  const lifecycle = fields.find((f) => f.name === 'lifecycle')?.value;
+  return {
+    status: resp.status,
+    id: data.data?.id ?? null,
+    lifecycle: typeof lifecycle === 'string' ? lifecycle : null,
+  };
+}
+
+/**
+ * Find a Beehiiv subscriber by email. Returns null when not found or when the lookup failed.
+ */
+async function findSubscriberId(email: string): Promise<string | null> {
+  return (await lookupSubscriber(email)).id;
 }
 
 /**
@@ -110,8 +129,9 @@ export async function untagSubscriber(email: string): Promise<boolean> {
 }
 
 /**
- * Funnel stage. Source of truth is the Stripe webhook (+ report-card API
- * for `lead`). Beehiiv automations route on this field; do not edit in
+ * Funnel stage. Written by the Stripe webhook, by the report-card and
+ * newsletter routes (`lead` only), and by the report-card sequence's last
+ * step (`free_drip`). Beehiiv automations route on this field; do not edit in
  * the Beehiiv UI. Spec: docs/superpowers/specs/2026-05-17-lifecycle-automation-flow.md
  */
 export type Lifecycle =
@@ -124,12 +144,21 @@ export type Lifecycle =
   | 'trial_canceled'
   | 'paid_canceled';
 
+/** Lifecycles of someone who has Premium now; theirs must not be overwritten with `lead`. */
+const CUSTOMER_LIFECYCLES: ReadonlySet<string> = new Set<Lifecycle>(['trialing', 'past_due', 'canceling', 'paid']);
+
 /**
  * Set the `lifecycle` custom field on an existing Beehiiv subscriber.
  * No-op if the subscriber doesn't exist yet — the caller is responsible
  * for ensuring subscription (via tagSubscriber or subscribeFreeLead) first.
+ * With `unlessAlready`, a subscriber whose current lifecycle is in it is left
+ * as is. Returns true only when the field was written.
  */
-export async function setLifecycle(email: string, lifecycle: Lifecycle): Promise<boolean> {
+export async function setLifecycle(
+  email: string,
+  lifecycle: Lifecycle,
+  unlessAlready?: ReadonlySet<string>
+): Promise<boolean> {
   const { apiKey, pubId } = getConfig();
   if (!apiKey || !pubId) {
     console.warn('[beehiiv] API key or publication ID not configured, skipping setLifecycle');
@@ -137,13 +166,17 @@ export async function setLifecycle(email: string, lifecycle: Lifecycle): Promise
   }
 
   try {
-    const subscriberId = await findSubscriberId(email);
-    if (!subscriberId) {
+    const lookup = await lookupSubscriber(email, unlessAlready !== undefined);
+    if (!lookup.id) {
       console.warn(`[beehiiv] setLifecycle: no subscriber found for ${email}`);
       return false;
     }
+    if (unlessAlready && lookup.lifecycle !== null && unlessAlready.has(lookup.lifecycle)) {
+      console.log(`[beehiiv] Lifecycle already "${lookup.lifecycle}", left as is`);
+      return false;
+    }
 
-    const resp = await fetch(`${BEEHIIV_API_URL}/publications/${pubId}/subscriptions/${subscriberId}`, {
+    const resp = await fetch(`${BEEHIIV_API_URL}/publications/${pubId}/subscriptions/${lookup.id}`, {
       method: 'PUT',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -227,14 +260,19 @@ export interface ReportCardLeadAttrs {
  *
  * Sets utm_source=report-card and custom fields so the welcome automation
  * can branch on source and personalize Day 2+ emails with team details.
- * Creates the subscriber if missing; updates their custom fields if they
- * already exist (returning visitor).
+ * Creates the subscriber only when the lookup answers 404; updates the custom
+ * fields of one Beehiiv already holds (returning visitor). A current customer
+ * keeps their lifecycle, and the result says so, so the caller can keep them
+ * out of the lead sequence.
  */
-export async function subscribeFreeLead(email: string, attrs: ReportCardLeadAttrs = {}): Promise<boolean> {
+export async function subscribeFreeLead(
+  email: string,
+  attrs: ReportCardLeadAttrs = {}
+): Promise<'lead' | 'customer' | 'failed'> {
   const { apiKey, pubId } = getConfig();
   if (!apiKey || !pubId) {
     console.warn('[beehiiv] API key or publication ID not configured, skipping report-card sync');
-    return false;
+    return 'failed';
   }
 
   const customFields = [
@@ -249,23 +287,28 @@ export async function subscribeFreeLead(email: string, attrs: ReportCardLeadAttr
   ].filter((f) => f.value !== '');
 
   try {
-    const subscriberId = await findSubscriberId(email);
+    const lookup = await lookupSubscriber(email, true);
+    const customer = lookup.lifecycle !== null && CUSTOMER_LIFECYCLES.has(lookup.lifecycle);
 
-    if (subscriberId) {
-      const resp = await fetch(`${BEEHIIV_API_URL}/publications/${pubId}/subscriptions/${subscriberId}`, {
+    if (lookup.id) {
+      const resp = await fetch(`${BEEHIIV_API_URL}/publications/${pubId}/subscriptions/${lookup.id}`, {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ custom_fields: customFields }),
+        body: JSON.stringify({
+          custom_fields: customer ? customFields.filter((f) => f.name !== 'lifecycle') : customFields,
+        }),
       });
 
       if (!resp.ok) {
         const body = await resp.text();
         console.warn(`[beehiiv] Report-card custom fields update failed (${resp.status}): ${body}`);
-        return false;
+        return 'failed';
       }
+    } else if (lookup.status !== 404) {
+      return 'failed';
     } else {
       const resp = await fetch(`${BEEHIIV_API_URL}/publications/${pubId}/subscriptions`, {
         method: 'POST',
@@ -286,14 +329,67 @@ export async function subscribeFreeLead(email: string, attrs: ReportCardLeadAttr
       if (!resp.ok) {
         const body = await resp.text();
         console.warn(`[beehiiv] Report-card subscribe failed (${resp.status}): ${body}`);
-        return false;
+        return 'failed';
       }
     }
 
     console.log(`[beehiiv] Synced report-card lead (${attrs.teamName ?? 'unknown team'})`);
-    return true;
+    return customer ? 'customer' : 'lead';
   } catch (err) {
     console.error(`[beehiiv] Error syncing report-card lead: ${err}`);
+    return 'failed';
+  }
+}
+
+/**
+ * Add a newsletter signup to Beehiiv as a free lead, enrolling it in no
+ * automation. Creates the subscriber only when the lookup answers 404, because Beehiiv documents its create as able to update an
+ * email it already holds, which would reset a customer's lifecycle to `lead`.
+ */
+export async function subscribeNewsletterSignup(email: string): Promise<boolean> {
+  const { apiKey, pubId } = getConfig();
+  if (!apiKey || !pubId) {
+    console.warn('[beehiiv] API key or publication ID not configured, skipping newsletter sync');
+    return false;
+  }
+
+  try {
+    const { status, id } = await lookupSubscriber(email);
+    if (id) {
+      console.log('[beehiiv] Newsletter signup already subscribed, left unchanged');
+      return true;
+    }
+    if (status !== 404) return false;
+
+    const resp = await fetch(`${BEEHIIV_API_URL}/publications/${pubId}/subscriptions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email,
+        tier: 'free',
+        utm_source: 'newsletter',
+        reactivate_existing: false,
+        send_welcome_email: false,
+        custom_fields: [
+          { name: 'source', value: 'newsletter' },
+          { name: 'lifecycle', value: 'lead' },
+        ],
+      }),
+    });
+
+    if (!resp.ok) {
+      const body = await resp.text();
+      console.warn(`[beehiiv] Newsletter subscribe failed (${resp.status}): ${body}`);
+      return false;
+    }
+
+    console.log('[beehiiv] Synced newsletter signup');
+    return true;
+  } catch (err) {
+    console.error(`[beehiiv] Error syncing newsletter signup: ${err}`);
     return false;
   }
 }
@@ -301,9 +397,7 @@ export async function subscribeFreeLead(email: string, attrs: ReportCardLeadAttr
 /**
  * Enroll an email in a Beehiiv automation via the automation-journey API.
  *
- * Works for both new and existing subscribers (a returning newsletter
- * subscriber filling out the report-card form gets enrolled even though
- * the create-subscription branch never fires for them).
+ * Works for both new and existing subscribers.
  *
  * The target automation must have an "Add by API" trigger enabled in
  * Beehiiv. Silently no-ops if API credentials or the automation ID are

@@ -1,6 +1,6 @@
 ---
 name: supabase-pitchrank
-description: Safe Supabase patterns for PitchRank - table schemas, query limits, timeouts, grants, and what NOT to do. Use when writing or reviewing a Supabase query, RPC, migration or a test double for supabase-py, tracing where a team_alias_map row came from, reading quarantine_games, bulk-updating games (including is_excluded), diagnosing a statement timeout, or answering a Supabase security-advisor email such as "table publicly accessible".
+description: Safe Supabase patterns for PitchRank - table schemas, query limits, timeouts, grants, and what NOT to do. Use when writing or reviewing a Supabase query, RPC, migration or a test double for supabase-py, tracing where a team_alias_map row came from, reading quarantine_games, bulk-updating games (including is_excluded), diagnosing a statement timeout, answering a Supabase security-advisor email such as "table publicly accessible", or uploading to or downloading from Supabase Storage (storage3) in Python, including threaded transfers and deciding which storage errors to retry.
 ---
 
 # Supabase Safety Skill for PitchRank
@@ -616,6 +616,17 @@ server's `execute_sql` after `SET LOCAL ROLE anon;` (the call is one transaction
 holds). It does not apply that role's 3 s `statement_timeout`. The same `EXPLAIN (ANALYZE)` as `anon`
 and as `postgres`, which owns the tables and so bypasses RLS, isolates what a policy costs.
 
+### A merge-resolved anti-join: resolve the log once
+
+When a query reads every candidate anyway, resolve the `team_scrape_log` rows to canonical ids once
+in a CTE (`DISTINCT COALESCE(mm.canonical_team_id, l.team_id)`, with the log's provider, `status`
+and time filters inside it), then `NOT EXISTS` against that CTE. Matching
+`l.team_id = t.team_id_master OR l.team_id IN (SELECT deprecated_team_id …)` instead becomes a
+Hash Anti Join keyed on the provider id, which every log row shares, so its `Join Filter` runs the
+`IN` once per (team, log row) pair: in `find_recently_active_teams` (`20261201120100`, measured
+2026-11-30) that was 31 million loops and 41 s, against 83 ms for the CTE. A `SubPlan` in a scan's `Filter` runs once per candidate (the early-stop shape above); one in
+a `Join Filter` runs once per row pair, so millions of loops there is this trap.
+
 ### Bulk `is_excluded` updates pay a scan per row
 
 Each row that flips to `is_excluded = true` fires `trg_propagate_game_exclusion`. The trigger
@@ -638,6 +649,30 @@ row instead. Un-hiding means setting `is_excluded = false` on the ids in the run
 `scripts/exclude_merge_duplicate_games.py --revert` replays its own log, and the other exclude
 scripts print that manual step. Before hiding unscored rows in bulk, keep that log and plan a
 later re-check of its ids for rows that have gained a score.
+
+## Storage from Python (storage3)
+
+`client.storage` sends every request through one `httpx.Client(http2=True)`, and httpcore's sync
+HTTP/2 connection is not safe to share between threads: concurrent transfers raise `KeyError`,
+`AssertionError` and `LocalProtocolError` and drop upload bytes. Give threaded transfers an HTTP/1.1
+client instead, rebuilt from `client.storage.session` as `_shareable_storage`
+(`src/rankings/archive_storage.py`) does. `ClientOptions(httpx_client=...)` cannot supply it:
+postgrest and storage3 each set `base_url` on the client they are given, so one shared client sends
+the other's requests to the wrong service.
+
+storage3 parses every error reply as JSON, so a gateway's reply surfaces as whatever that parse
+raised: `JSONDecodeError` for an empty or HTML body, `KeyError` for a JSON object without
+storage's fields, `TypeError` for `null` or other JSON that is not an object, `UnicodeDecodeError`
+for a body that is not valid UTF-8. The `httpx.HTTPStatusError` carrying the status sits in the
+exception's `__context__` chain, two links down for `JSONDecodeError` (behind a `StopIteration`),
+so walk the chain. Retry a transport error or a reply whose status is 5xx or 429, as `_transient`
+in the same module does, and only for a read or an immutable write; never decide from the parse
+exception's type.
+
+Neither `httpx.MockTransport`, which replaces httpcore, nor a plain-`http://` local server, where
+httpx speaks HTTP/1.1 even with `http2=True`, exercises the HTTP/2 path. Assert the protocol
+instead, as `test_storage3_client_is_rebuilt_on_http1_for_threads_to_share`
+(`tests/unit/test_ranking_archive_storage.py`) does.
 
 ## NEVER DO
 
@@ -1063,6 +1098,14 @@ a bare `postgres:17`. Set `PROSPECTIVE_TEST_DATABASE_URL=postgresql://smoke@loca
 The fixture in `tests/integration/conftest.py` refuses any host but localhost and gives each use its
 own randomly named database, dropped afterward, so two runs never share one. A mutation check of
 that SQL then needs no CI push.
+
+A database test that asserts a browser role cannot EXECUTE a function must stand in for
+pg_default_acl first: run `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO
+anon, authenticated, service_role` in the test module's own database fixture, as the role that then
+applies the migrations. Default privileges are per database, so step 2's stand-in never reaches the
+fixture's fresh one. Without it a new function is executable only through PUBLIC, so a REVOKE that
+names only PUBLIC still passes the test. The `database` fixture in
+`tests/integration/test_scrape_selection_sql.py` is the worked example.
 
 ### Constraints on a hand-applied table
 

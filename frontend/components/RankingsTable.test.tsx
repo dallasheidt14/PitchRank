@@ -34,6 +34,7 @@ vi.mock('@/lib/constants', async (importOriginal) => ({
 import { RankingsTable } from './RankingsTable';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { markIfOpenedFromRankings } from '@/hooks/useRankingsViewState';
+import { stubRegExpWithoutLookbehind } from '@/test/noLookbehind';
 
 const COHORT = 'national|u13|M';
 
@@ -61,20 +62,27 @@ function setRankings(rows: RankingRow[]) {
   });
 }
 
-function tableElement(gender: 'M' | 'F') {
+function tableElement(gender: 'M' | 'F', region: string | null = null) {
   return React.createElement(
     TooltipProvider,
     null,
-    React.createElement(RankingsTable, { region: null, ageGroup: 'u13', gender })
+    React.createElement(RankingsTable, { region, ageGroup: 'u13', gender })
   );
 }
 
-async function renderTable(rows: RankingRow[], gender: 'M' | 'F' = 'M') {
+async function renderTable(rows: RankingRow[], gender: 'M' | 'F' = 'M', region: string | null = null) {
   setRankings(rows);
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => root!.render(tableElement(gender)));
+  await act(async () => root!.render(tableElement(gender, region)));
+}
+
+async function unmountTable() {
+  await act(async () => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
 }
 
 async function rerenderWith(rows: RankingRow[]) {
@@ -88,6 +96,19 @@ function rows(): HTMLAnchorElement[] {
 
 function rowName(row: Element): string {
   return row.children[1].querySelector('span')!.textContent!;
+}
+
+function rowContext(row: Element): string | null {
+  return row.querySelector('[data-testid="rankings-gray-line"]')?.textContent ?? null;
+}
+
+function rowId(row: Element): string {
+  return row.getAttribute('href')!.split('?')[0].replace('/teams/', '');
+}
+
+/** Each shown row's main line and gray line, by team id. */
+function shownNames(): Map<string, { name: string; context: string | null }> {
+  return new Map(rows().map((row) => [rowId(row), { name: rowName(row), context: rowContext(row) }]));
 }
 
 function caption(): string {
@@ -168,6 +189,7 @@ afterEach(async () => {
   mockUseRankings.mockReset();
   mockTrackSortUsed.mockReset();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   window.history.replaceState(null, '');
   markIfOpenedFromRankings();
@@ -250,7 +272,7 @@ describe('RankingsTable', () => {
 
     await act(async () => (container!.querySelector('[aria-label="Sort by Team"]') as HTMLButtonElement).click());
 
-    expect(rows().map(rowName)).toEqual(['Aardvark SC', 'Bravo 2014']);
+    expect(rows().map(rowName)).toEqual(['Aardvark SC', 'Bravo FC']);
   });
 
   it('publishes a girls board as girls in its structured data', async () => {
@@ -261,6 +283,223 @@ describe('RankingsTable', () => {
       .join('');
     expect(schema).toContain('/u13/female');
     expect(schema).toContain('Girls');
+  });
+
+  describe('one name for a team on its state board and on the national board', () => {
+    // A U12 boys cohort ranked in the 2026-27 season: 2014 and 2015 are the cohort's own birth years.
+    const TEAMS: Partial<RankingRow>[] = [
+      { team_id_master: 'soca', team_name: 'SOCA 2014 Pre-ECNL Blue', club_name: 'SOCA', state: 'VA' },
+      {
+        team_id_master: 'blue-ridge',
+        team_name: 'Blue Ridge United 2014 Boys Elite Development Academy Program Coach Hernandez',
+        club_name: 'Blue Ridge United',
+        state: 'VA',
+      },
+      { team_id_master: 'storm-14', team_name: 'Mesa Storm 2014 Blue', club_name: 'Mesa Storm', state: 'AZ' },
+      { team_id_master: 'storm-15', team_name: 'Mesa Storm 2015 Blue', club_name: 'Mesa Storm', state: 'AZ' },
+      // Its stored club ends in its own state, which the name leaves out: the name reads the team's state on both boards.
+      {
+        team_id_master: 'next-level',
+        team_name: 'Southeast 2014 Black',
+        club_name: 'Next Level Soccer (AZ)',
+        state: 'AZ',
+      },
+      {
+        team_id_master: 'mlsn',
+        team_name: 'U12 MLSN',
+        club_name: 'Desert Valley Youth Soccer',
+        league: 'MLS_NEXT_AD',
+        state: 'AZ',
+      },
+      {
+        team_id_master: 'rivals',
+        team_name: '  Phoenix  Rivals FC U12 HD ',
+        club_name: 'Phoenix Rivals FC',
+        league: 'MLS_NEXT_HD',
+        has_modular11_alias: true,
+        state: 'AZ',
+      },
+    ];
+
+    /** The row each board's own response carries: a fresh object, with a state rank only from the state function. */
+    function boardRows(board: 'state' | 'national', state?: string): RankingRow[] {
+      return TEAMS.filter((team) => !state || team.state === state).map((team, i) => {
+        const row = makeRankingRow({ ...team, age: 12, rank_in_cohort_final: i + 1 });
+        if (board === 'state') return { ...row, rank_in_state_final: i + 1 };
+        const national = JSON.parse(JSON.stringify(row)) as RankingRow;
+        delete national.rank_in_state_final;
+        return national;
+      });
+    }
+
+    async function stateBoards() {
+      const shown = new Map<string, { name: string; context: string | null }>();
+      for (const state of ['VA', 'AZ']) {
+        await renderTable(boardRows('state', state), 'M', state.toLowerCase());
+        shownNames().forEach((value, id) => shown.set(id, value));
+        await unmountTable();
+      }
+      return shown;
+    }
+
+    it("shows every team under one name, MLS NEXT names as today's display shows them, and the state apart nationally", async () => {
+      const onStateBoards = await stateBoards();
+      await renderTable(boardRows('national'));
+      const onNationalBoard = shownNames();
+
+      expect([...onStateBoards.keys()].sort()).toEqual([...onNationalBoard.keys()].sort());
+      for (const [id, { name }] of onStateBoards) expect(onNationalBoard.get(id)!.name).toBe(name);
+
+      expect(Object.fromEntries(onStateBoards)).toEqual({
+        soca: { name: 'SOCA Pre-ECNL Blue', context: null },
+        'blue-ridge': { name: 'Blue Ridge United Elite Development Academy Program Coach Hernandez', context: null },
+        'storm-14': { name: 'Mesa Storm Blue', context: null },
+        'storm-15': { name: 'Mesa Storm Blue', context: null },
+        'next-level': { name: 'Next Level Soccer Southeast Black', context: null },
+        mlsn: { name: 'U12 MLSN', context: 'Desert Valley Youth Soccer • AZ' },
+        rivals: { name: 'Phoenix  Rivals FC U12 HD', context: null },
+      });
+      expect(Object.fromEntries([...onNationalBoard].map(([id, shown]) => [id, shown.context]))).toEqual({
+        soca: 'VA',
+        'blue-ridge': 'VA',
+        'storm-14': 'AZ',
+        'storm-15': 'AZ',
+        'next-level': 'AZ',
+        mlsn: 'Desert Valley Youth Soccer • AZ',
+        rivals: 'AZ',
+      });
+    });
+
+    it('finds a team by its shown name, its registration, its club or its league', async () => {
+      await renderTable(boardRows('national'));
+
+      await typeSearch('SOCA Pre-ECNL Blue');
+      expect(rows().map(rowId)).toEqual(['soca']);
+      await typeSearch('SOCA 2014 Pre-ECNL Blue');
+      expect(rows().map(rowId)).toEqual(['soca']);
+      await typeSearch('Mesa Storm 2015');
+      expect(rows().map(rowId)).toEqual(['storm-15']);
+      await typeSearch('desert valley youth soccer');
+      expect(rows().map(rowId)).toEqual(['mlsn']);
+      await typeSearch('MLS Next AD');
+      expect(rows().map(rowId)).toEqual(['mlsn']);
+    });
+
+    it('finds a team by a short form only its shown name carries', async () => {
+      await renderTable([
+        makeRankingRow({
+          team_id_master: 'loudoun',
+          team_name: 'Greater Loudoun County Youth Soccer Association 2014 Premier North',
+          club_name: 'Greater Loudoun County Youth Soccer Association',
+          age: 12,
+        }),
+      ]);
+      expect(rows().map(rowName)).toEqual(['Greater Loudoun County Youth SA Premier North']);
+
+      await typeSearch('Loudoun SA Premier');
+
+      expect(rows().map(rowId)).toEqual(['loudoun']);
+    });
+
+    it('finds a row past the first page by its shown name before the board has named it', async () => {
+      const idle = vi.fn(() => 1);
+      vi.stubGlobal('requestIdleCallback', idle);
+      vi.stubGlobal('cancelIdleCallback', vi.fn());
+      const penn = makeRankingRow({
+        team_id_master: 'penn',
+        team_name: 'Penn Fusion Soccer Academy Pre-ECNL 2014',
+        club_name: 'Penn Fusion Soccer Academy',
+        state: 'PA',
+        age: 12,
+        rank_in_cohort_final: 151,
+      });
+      await renderTable([...cohort(150), penn]);
+      expect(rows().map(rowId)).not.toContain('penn');
+
+      await typeSearch('Fusion SA');
+
+      expect(rows().map(rowId)).toEqual(['penn']);
+      expect(rows().map(rowName)).toEqual(['Penn Fusion SA Pre-ECNL']);
+    });
+
+    it('sorts by the shown name, not the registration', async () => {
+      await renderTable([
+        makeRankingRow({ team_id_master: 'zapata', team_name: 'Blue', club_name: 'Zapata', rank_in_cohort_final: 1 }),
+        makeRankingRow({ team_id_master: 'atlas', team_name: 'Gold', club_name: 'Atlas', rank_in_cohort_final: 2 }),
+      ]);
+
+      await act(async () => (container!.querySelector('[aria-label="Sort by Team"]') as HTMLButtonElement).click());
+
+      expect(rows().map(rowName)).toEqual(['Atlas Gold', 'Zapata Blue']);
+    });
+
+    it('names the board in idle time, and stops when the rows change or the board goes away', async () => {
+      let handles = 0;
+      const idle = vi.fn(() => ++handles);
+      const cancel = vi.fn();
+      vi.stubGlobal('requestIdleCallback', idle);
+      vi.stubGlobal('cancelIdleCallback', cancel);
+
+      await renderTable(cohort(3));
+      expect(idle).toHaveBeenCalledTimes(1);
+
+      await rerenderWith(cohort(4));
+      expect(cancel).toHaveBeenLastCalledWith(1);
+      expect(idle).toHaveBeenCalledTimes(2);
+
+      await unmountTable();
+      expect(cancel).toHaveBeenLastCalledWith(2);
+    });
+
+    it('cuts a long club short in the gray line but always shows the state whole', async () => {
+      await renderTable(boardRows('national'));
+      const gray = rows()
+        .find((row) => rowId(row) === 'mlsn')!
+        .querySelector('[data-testid="rankings-gray-line"]')!;
+      const [club, bullet, state] = Array.from(gray.children).map((span) => span.className.split(/\s+/));
+
+      expect(club).toEqual(expect.arrayContaining(['min-w-0', 'truncate']));
+      expect(bullet).toContain('shrink-0');
+      expect(state).toContain('shrink-0');
+      expect(state).not.toContain('truncate');
+    });
+
+    it('publishes the shown name in the structured data', async () => {
+      await renderTable(boardRows('national'));
+
+      const schema = Array.from(container!.querySelectorAll('script[type="application/ld+json"]'))
+        .map((script) => script.textContent)
+        .join('');
+      expect(schema).toContain('"SOCA Pre-ECNL Blue"');
+      expect(schema).not.toContain('SOCA 2014 Pre-ECNL Blue');
+    });
+
+    it('returns both teams that share a name, each with its own link', async () => {
+      await renderTable(boardRows('national'));
+
+      await typeSearch('Mesa Storm Blue');
+
+      expect(rows().map(rowName)).toEqual(['Mesa Storm Blue', 'Mesa Storm Blue']);
+      expect(rows().map((row) => row.getAttribute('href'))).toEqual([
+        '/teams/storm-14?region=national&ageGroup=u13&gender=male',
+        '/teams/storm-15?region=national&ageGroup=u13&gender=male',
+      ]);
+    });
+
+    it('keeps each name through sorting, searching and Show more', async () => {
+      await renderTable([...boardRows('national'), ...cohort(150)]);
+      await act(async () => showMoreButton()!.click());
+      const before = shownNames();
+      expect(before.size).toBe(157);
+
+      await act(async () => (container!.querySelector('[aria-label="Sort by Team"]') as HTMLButtonElement).click());
+      const sorted = shownNames();
+      await typeSearch('blue');
+      const searched = shownNames();
+
+      for (const [id, shown] of [...sorted, ...searched]) expect(shown.name).toBe(before.get(id)!.name);
+      expect([...searched.keys()].sort()).toEqual(['blue-ridge', 'soca', 'storm-14', 'storm-15']);
+    });
   });
 
   describe('saving the view on the history entry', () => {
@@ -539,11 +778,24 @@ describe('RankingsTable', () => {
   describe('sorting by PowerScore', () => {
     // Lopsided on purpose: rank order, PowerScore high-to-low and PowerScore low-to-high are three different orders.
     const BOARD = [
-      makeRankingRow({ team_id_master: 'team-a', team_name: 'Alpha', rank_in_cohort_final: 1, power_score_final: 0.5 }),
-      makeRankingRow({ team_id_master: 'team-b', team_name: 'Bravo', rank_in_cohort_final: 2, power_score_final: 0.9 }),
+      makeRankingRow({
+        team_id_master: 'team-a',
+        team_name: 'Alpha',
+        club_name: null,
+        rank_in_cohort_final: 1,
+        power_score_final: 0.5,
+      }),
+      makeRankingRow({
+        team_id_master: 'team-b',
+        team_name: 'Bravo',
+        club_name: null,
+        rank_in_cohort_final: 2,
+        power_score_final: 0.9,
+      }),
       makeRankingRow({
         team_id_master: 'team-c',
         team_name: 'Charlie',
+        club_name: null,
         rank_in_cohort_final: 3,
         power_score_final: 0.1,
       }),
@@ -587,7 +839,7 @@ describe('RankingsTable', () => {
   });
 
   describe('for screen readers', () => {
-    it('reads each row as rank, movement, team, club, state and PowerScore', async () => {
+    it('reads each row as rank, movement, the shown name, state and PowerScore, naming the club once', async () => {
       await renderTable([
         makeRankingRow({
           team_id_master: 'team-a',
@@ -610,10 +862,27 @@ describe('RankingsTable', () => {
       ]);
 
       expect(rows()[0].getAttribute('aria-label')).toBe(
-        'Rank 3, up 2 in the last 7 days, Phoenix United 2014 Elite, Phoenix United, AZ, PowerScore 58.12'
+        'Rank 3, up 2 in the last 7 days, Phoenix United Elite, AZ, PowerScore 58.12'
       );
-      expect(rows()[1].getAttribute('aria-label')).toBe(
-        'Not ranked yet, Tucson Rush 2014, Tucson Rush, AZ, PowerScore 20.00'
+      expect(rows()[1].getAttribute('aria-label')).toBe('Not ranked yet, Tucson Rush, AZ, PowerScore 20.00');
+    });
+
+    it('reads the club after a name that does not carry it', async () => {
+      await renderTable([
+        makeRankingRow({
+          team_id_master: 'team-a',
+          team_name: 'U12 MLSN',
+          club_name: 'Desert Valley Youth Soccer',
+          league: 'MLS_NEXT_AD',
+          state: 'AZ',
+          rank_in_cohort_final: 1,
+          rank_change_7d: null,
+          power_score_final: 0.6,
+        }),
+      ]);
+
+      expect(rows()[0].getAttribute('aria-label')).toBe(
+        'Rank 1, U12 MLSN, Desert Valley Youth Soccer, AZ, PowerScore 60.00'
       );
     });
 
@@ -630,9 +899,7 @@ describe('RankingsTable', () => {
         }),
       ]);
 
-      expect(rows()[0].getAttribute('aria-label')).toBe(
-        'Rank 5, down 3 in the last 7 days, Mesa FC 2014, PowerScore 41.00'
-      );
+      expect(rows()[0].getAttribute('aria-label')).toBe('Rank 5, down 3 in the last 7 days, Mesa FC, PowerScore 41.00');
     });
 
     it('names every sort button after its column', async () => {
@@ -646,11 +913,24 @@ describe('RankingsTable', () => {
 
   describe('teams without a rank yet', () => {
     const BOARD = [
-      makeRankingRow({ team_id_master: 'team-a', team_name: 'Alpha', rank_in_cohort_final: 1, power_score_final: 0.6 }),
-      makeRankingRow({ team_id_master: 'team-b', team_name: 'Bravo', rank_in_cohort_final: 2, power_score_final: 0.4 }),
+      makeRankingRow({
+        team_id_master: 'team-a',
+        team_name: 'Alpha',
+        club_name: null,
+        rank_in_cohort_final: 1,
+        power_score_final: 0.6,
+      }),
+      makeRankingRow({
+        team_id_master: 'team-b',
+        team_name: 'Bravo',
+        club_name: null,
+        rank_in_cohort_final: 2,
+        power_score_final: 0.4,
+      }),
       makeRankingRow({
         team_id_master: 'team-c',
         team_name: 'Charlie',
+        club_name: null,
         rank_in_cohort_final: undefined,
         rank_change_7d: null,
         power_score_final: 0.5,
@@ -658,6 +938,7 @@ describe('RankingsTable', () => {
       makeRankingRow({
         team_id_master: 'team-d',
         team_name: 'Delta',
+        club_name: null,
         rank_in_cohort_final: undefined,
         rank_change_7d: null,
         power_score_final: 0.1,
@@ -738,6 +1019,14 @@ describe('RankingsTable', () => {
         expect(phoneColumnCount(grid)).toBe(3);
         expect(Array.from(grid.children).filter(shownOnPhone)).toHaveLength(3);
       }
+    });
+
+    it('gives a long name a third line, so a squad word at its end is not cut off', async () => {
+      await renderTable(cohort(1));
+      const name = rows()[0].children[1].querySelector('span')!;
+
+      expect(name.className.split(/\s+/)).toContain('line-clamp-3');
+      expect(name.className).not.toContain('line-clamp-2');
     });
 
     it('prompts a tap with View under the score, and leaves View Team to wider screens', async () => {
@@ -852,6 +1141,45 @@ describe('RankingsTable', () => {
         });
         return recoverableErrors;
       }
+
+      it("recovers on a browser without regex lookbehind: one redraw, then today's names", async () => {
+        setRankings([
+          makeRankingRow({
+            team_id_master: 'soca',
+            team_name: 'SOCA 2014 Pre-ECNL Blue',
+            club_name: 'SOCA',
+            state: 'VA',
+          }),
+        ]);
+        const html = renderToString(tableElement('M'));
+        expect(html).toContain('SOCA Pre-ECNL Blue');
+
+        stubRegExpWithoutLookbehind();
+        vi.resetModules();
+        const OlderReact = await import('react');
+        const { hydrateRoot: hydrateOlder } = await import('react-dom/client');
+        const { RankingsTable: OlderTable } = await import('./RankingsTable');
+        const { TooltipProvider: OlderTooltipProvider } = await import('@/components/ui/tooltip');
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        container.innerHTML = html;
+        const recoverableErrors: unknown[] = [];
+
+        const board = OlderReact.createElement(
+          OlderTooltipProvider,
+          null,
+          OlderReact.createElement(OlderTable, { region: null, ageGroup: 'u13', gender: 'M' })
+        );
+        let olderRoot: Root | null = null;
+        await OlderReact.act(async () => {
+          olderRoot = hydrateOlder(container!, board, { onRecoverableError: (error) => recoverableErrors.push(error) });
+        });
+
+        expect(recoverableErrors).not.toEqual([]);
+        expect(rows().map(rowName)).toEqual(['SOCA 2014 Pre-ECNL Blue']);
+        expect(rows().map(rowContext)).toEqual(['VA']);
+        await OlderReact.act(async () => olderRoot!.unmount());
+      });
 
       it('adds the recency word once the browser takes over', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });

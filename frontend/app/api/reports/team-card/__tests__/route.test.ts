@@ -28,10 +28,21 @@ const rpc = vi.fn((name: string, _args: Record<string, string>) => {
   };
 });
 
-const { renderToBuffer, sendReportCardEmail, getActiveRankingsCount } = vi.hoisted(() => ({
-  renderToBuffer: vi.fn(async (_element: unknown) => Buffer.from('pdf')),
-  sendReportCardEmail: vi.fn(async (..._args: unknown[]) => true),
-  getActiveRankingsCount: vi.fn(),
+const { renderToBuffer, sendReportCardEmail, getActiveRankingsCount, after, subscribeFreeLead, enrollInAutomation } =
+  vi.hoisted(() => ({
+    renderToBuffer: vi.fn(async (_element: unknown) => Buffer.from('pdf')),
+    sendReportCardEmail: vi.fn(async (..._args: unknown[]) => true),
+    getActiveRankingsCount: vi.fn(),
+    after: vi.fn((_task: Promise<unknown> | (() => Promise<unknown>)) => {}),
+    subscribeFreeLead: vi.fn(
+      async (_email: string, _attrs: unknown): Promise<'lead' | 'customer' | 'failed'> => 'lead'
+    ),
+    enrollInAutomation: vi.fn(async (_email: string, _automationId: string) => true),
+  }));
+
+vi.mock('next/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after,
 }));
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -39,7 +50,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 vi.mock('@/lib/api/optionalAuth', () => ({ optionalAuth: vi.fn(async () => ({ user: null })) }));
 vi.mock('@/lib/api/rateLimit', () => ({ checkRateLimit: () => true, getClientIp: () => '203.0.113.1' }));
-vi.mock('@/lib/beehiiv', () => ({ subscribeFreeLead: vi.fn(async () => {}), enrollInAutomation: vi.fn() }));
+vi.mock('@/lib/beehiiv', () => ({ subscribeFreeLead, enrollInAutomation }));
 vi.mock('@/lib/email', () => ({ sendReportCardEmail }));
 vi.mock('@/lib/stats', () => ({ getPublicStats: vi.fn(async () => ({ totalGames: 1_100_000, totalTeams: 1 })) }));
 vi.mock('@/lib/pdf', () => ({ TeamReportCard: () => null }));
@@ -186,6 +197,55 @@ describe('POST /api/reports/team-card', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  const afterTasks = () => after.mock.calls.map(([task]) => (typeof task === 'function' ? task() : task));
+
+  it('hands the lead save, the Beehiiv sync and the report email to after(), so none dies with the response', async () => {
+    vi.stubEnv('BEEHIIV_REPORT_CARD_AUTOMATION_ID', 'aut_report_card');
+
+    const res = await callRoute();
+
+    expect(res.status).toBe(201);
+    expect(after).toHaveBeenCalledTimes(3);
+    const tasks = afterTasks();
+    for (const task of tasks) expect(task).toBeInstanceOf(Promise);
+    await Promise.all(tasks);
+    expect(supabaseMock.tableRows.report_card_leads).toEqual([
+      expect.objectContaining({ email: 'parent@example.com', team_id: TEAM_ID, source: 'report-card' }),
+    ]);
+    expect(subscribeFreeLead).toHaveBeenCalledWith('parent@example.com', expect.any(Object));
+    expect(enrollInAutomation).toHaveBeenCalledWith('parent@example.com', 'aut_report_card');
+  });
+
+  it('keeps the Beehiiv task open until the enrollment finishes', async () => {
+    vi.stubEnv('BEEHIIV_REPORT_CARD_AUTOMATION_ID', 'aut_report_card');
+    let finishEnroll!: (enrolled: boolean) => void;
+    enrollInAutomation.mockReturnValueOnce(new Promise<boolean>((resolve) => (finishEnroll = resolve)));
+
+    await callRoute();
+    const tasks = afterTasks();
+    let settled = 0;
+    for (const task of tasks) void task.then(() => settled++);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(enrollInAutomation).toHaveBeenCalled();
+    expect(settled).toBe(tasks.length - 1);
+    finishEnroll(true);
+    await Promise.all(tasks);
+    expect(settled).toBe(tasks.length);
+  });
+
+  it('leaves a current customer out of the report-card sequence', async () => {
+    vi.stubEnv('BEEHIIV_REPORT_CARD_AUTOMATION_ID', 'aut_report_card');
+    subscribeFreeLead.mockResolvedValueOnce('customer');
+
+    await callRoute();
+    await Promise.all(afterTasks());
+
+    expect(subscribeFreeLead).toHaveBeenCalled();
+    expect(enrollInAutomation).not.toHaveBeenCalled();
   });
 
   it('hands the PDF the state rank from the state view, which rankings_view does not carry', async () => {

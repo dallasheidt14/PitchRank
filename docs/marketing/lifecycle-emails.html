@@ -188,9 +188,9 @@
 
 <div class="meta">
   <p><strong>Lifecycle state:</strong> <code>paid</code></p>
-  <p><strong>Trigger:</strong> Webhook fires on first <code>invoice.paid</code> after trial→active (or past_due→active recovery).</p>
+  <p><strong>Trigger:</strong> Webhook fires on the first <code>invoice.paid</code> that charges a subscriber with no cancellation scheduled whose lifecycle is not already <code>paid</code> or <code>canceling</code> (a trial that converted, a past_due recovery), or on a direct-to-paid checkout whose lifecycle is not already <code>paid</code>; whichever of the two writes <code>paid</code> first enrolls.</p>
   <p><strong>Per-step gate:</strong> Attribute → <code>lifecycle</code> → is → <code>paid</code></p>
-  <p><strong>Audience context:</strong> Just converted from the 7-day trial. Got the full Trial Onboarding sequence. Card was charged. They liked it enough to stay. Job: surface under-used features (AI Insights especially), then ask for feedback before first renewal.</p>
+  <p><strong>Audience context:</strong> Usually just converted from the 7-day trial and got the full Trial Onboarding sequence; sale buyers and returning customers pay directly with no trial. Card was charged; trial converters liked it enough to stay. Job: surface under-used features (AI Insights especially), then ask for feedback before first renewal.</p>
 </div>
 
 <!-- 2.1 -->
@@ -329,7 +329,7 @@
 
 <div class="meta">
   <p><strong>Lifecycle state:</strong> <code>canceling</code></p>
-  <p><strong>Trigger:</strong> Webhook fires on <code>customer.subscription.updated</code> when a paying (<code>active</code>) subscription has a cancellation scheduled, through <code>cancel_at</code> or <code>cancel_at_period_end</code>.</p>
+  <p><strong>Trigger:</strong> Webhook fires on <code>customer.subscription.updated</code> when a paying (<code>active</code>) subscription has a cancellation scheduled, through <code>cancel_at</code> or <code>cancel_at_period_end</code>, or on an <code>invoice.paid</code> charge for such a subscription whose lifecycle is not already <code>paid</code> or <code>canceling</code>, or on a late <code>checkout.session.completed</code> that finds the cancellation already scheduled.</p>
   <p><strong>Per-step gate:</strong> Attribute → <code>lifecycle</code> → is → <code>canceling</code></p>
   <p><strong>Exit condition:</strong> If they reactivate (toggle off), webhook flips <code>lifecycle = paid</code> and per-step gate auto-skips remaining emails.</p>
   <p><strong>Audience context:</strong> Clicked cancel — Premium ends at period end. Still have full access until then. Soft check-in, surface what turns off, offer reactivation. Do not beg.</p>
@@ -553,7 +553,7 @@
 <ol>
   <li><strong>Dunning</strong> — pure transactional, hardest to get wrong</li>
   <li><strong>Cancellation Save</strong> — small audience, immediate revenue impact</li>
-  <li><strong>Paid Drip</strong> — small audience (only post-trial converters), low risk</li>
+  <li><strong>Paid Drip</strong> — small audience (trial converters and direct-to-paid buyers), low risk</li>
   <li><strong>Trial Cancel Drip</strong> — soft, hit-reply</li>
   <li><strong>Paid Win-Back</strong> — has a discount lever in Email 3; activate after the three above are clean</li>
   <li><strong>Non-Premium Drip</strong> — largest audience downstream of report-card form; activate last after others are calibrated</li>

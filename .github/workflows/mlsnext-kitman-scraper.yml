@@ -6,7 +6,8 @@ name: MLS NEXT Kitman Scraper
 # played games since Aug 1, then gives linked teams their squads' Kitman names (a rename that does
 # not take turns the run red after the import). The weekly run executes. A squad that would be created but
 # whose club has no state in config/mlsnext_kitman_club_states.json is held, counted in the summary and
-# listed in the artifact's handback.csv.
+# listed in the artifact's handback.csv. The MLS NEXT Fest file is read too; when it cannot be read it is
+# skipped with a warning in the summary, the run stays green and the league games still import.
 
 on:
   schedule:
@@ -134,7 +135,8 @@ jobs:
         run: |
           {
             echo "## MLS NEXT Kitman Scraper"
-            echo "- Scrape: $(cat scrape_counts.txt 2>/dev/null || echo 'did not finish')"
+            echo "- Scrape: $(grep -v '^::warning::' scrape_counts.txt 2>/dev/null || echo 'did not finish')"
+            grep '^::warning::Skipped ' scrape_counts.txt 2>/dev/null | sed 's/^::warning::\(.*\)$/- `\1`/' || true
             echo "- Match report: $(cat match_counts.txt 2>/dev/null || echo 'did not finish')"
             echo "- Links: $(cat link_counts.txt 2>/dev/null || echo 'not run')"
             echo "- Import impact: $(cat impact.txt 2>/dev/null || echo 'not run')"

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseTeamSearchQuery } from './teamSearchQuery';
+import { parseTeamSearchQuery, shortFormReadings } from './teamSearchQuery';
 
 const SEASON = 2026;
 const parse = (q: string) => parseTeamSearchQuery(q, SEASON);
@@ -163,5 +163,52 @@ describe('parseTeamSearchQuery', () => {
     const empty = { terms: [], fuzzyTerms: [], ageGroups: [], ageSpellings: [], gender: null };
     expect(parse('')).toEqual(empty);
     expect(parse('   ')).toEqual(empty);
+  });
+});
+
+describe('shortFormReadings', () => {
+  it('spells out each club short form', () => {
+    expect(shortFormReadings(['rebels', 'sc'])).toEqual([['rebels', 'soccer club']]);
+    expect(shortFormReadings(['dallas', 'fc'])).toEqual([
+      ['dallas', 'football club'],
+      ['dallas', 'futbol club'],
+      ['dallas', 'futebol club'],
+    ]);
+    expect(shortFormReadings(['excel', 'sa', 'black'])).toEqual([
+      ['excel', 'soccer academy', 'black'],
+      ['excel', 'soccer association', 'black'],
+    ]);
+    expect(shortFormReadings(['vienna', 'ys'])).toEqual([['vienna', 'youth soccer']]);
+  });
+
+  it('has no reading for a query without a whole short form', () => {
+    expect(shortFormReadings(['rebels', 'premier'])).toEqual([]);
+    expect(shortFormReadings(['scorpions', 'fcs'])).toEqual([]);
+    expect(shortFormReadings(['constructor', 'tostring', '__proto__'])).toEqual([]);
+    expect(shortFormReadings([])).toEqual([]);
+  });
+
+  it('stops at four readings, writing out one short form at a time first', () => {
+    expect(shortFormReadings(['fc', 'sc'])).toEqual([
+      ['fc', 'soccer club'],
+      ['football club', 'sc'],
+      ['futbol club', 'sc'],
+      ['futebol club', 'sc'],
+    ]);
+  });
+
+  it('keeps the same readings whatever order the words are typed in', () => {
+    const words = (readings: string[][]) => readings.map((reading) => [...reading].sort().join(' ')).sort();
+    expect(words(shortFormReadings(['dallas', 'sa', 'fc']))).toEqual(words(shortFormReadings(['dallas', 'fc', 'sa'])));
+    expect(words(shortFormReadings(['dallas', 'fc', 'sa']))).toEqual([
+      'dallas fc soccer academy',
+      'dallas fc soccer association',
+      'dallas football club sa',
+      'dallas futbol club sa',
+    ]);
+  });
+
+  it('reads the short forms the parser keeps from a typed board name', () => {
+    expect(shortFormReadings(parse('Athletic SC u12').terms)).toEqual([['athletic', 'soccer club']]);
   });
 });

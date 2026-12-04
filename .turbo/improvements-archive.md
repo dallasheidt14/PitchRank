@@ -2046,3 +2046,39 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-08-27
 - **Update (2026-11-23)**: `drain_queue.py` and `scrape_games.py` no longer read `last_scraped_at` as a watermark: every scrape by the drainer, Clear Queue and `scrape_games.py` starts at the earlier of Aug 1 of the season and 90 days before the date it is for (`scrape_start_date` in `src/scrapers/gotsport.py`), so advancing `last_scraped_at` no longer hides older games. Still open: the scraper (not GotSport, which paginates) keeps only a team's 30 newest matches, so a team with more since the start loses the oldest. Owner decision (2026-11-23): no default scrape reads before that start, so a team's first scrape skips last season's games even inside the 365-day ranking window; `scrape_games.py --since-date` reaches further.
 - **Refs**: branch `fix/gotsport-scrape-window`
+
+### Pin the find_topup_teams and refresh RPC REVOKE and GRANT as whole statements
+
+- **ID**: IMP-229
+- **Status**: done
+- **Type**: direct
+- **Category**: testing
+- **Where**: `test_topup_is_locked_down_to_service_role` and `test_refresh_is_locked_down_to_service_role` in `tests/unit/test_scrape_activity_predicate.py`
+- **Why**: The top-up test asserts four separate substrings of the newest migration defining `find_topup_teams` (a SECURITY DEFINER RPC), so `TO service_role, anon;` still contains `TO service_role`, and nothing checks for an extra `GRANT EXECUTE ... TO authenticated` line; both stay green. Nothing is exposed today (live ACL 2026-09-15: `postgres` and `service_role` only). Assert each full-signature REVOKE and GRANT through its closing `;`, against `_executable` text, and that no other GRANT on the function appears. The refresh test pins the signature but has the same two holes, so fix both together. Surfaced by review of the top-up timeout fix.
+- **Noted**: 2026-09-15
+- **Refs**: feat/smarter-scrape-selection — `test_no_browser_role_can_execute_a_server_only_rpc` (replays every migration through `_function_grantees`) and `test_the_newest_definition_restates_the_lockdown` cover `find_topup_teams`, `refresh_team_scrape_activity` and `find_recently_active_teams`
+
+### Let header search and Compare's team picker find a team by its rankings board name
+
+- **ID**: IMP-426
+- **Status**: done
+- **Type**: plan
+- **Category**: feature
+- **Where**: `parseTeamSearchQuery` in `frontend/lib/teamSearchQuery.ts` and the `search_teams` call in `GET` of `frontend/app/api/teams/search/route.ts` (reached through `useTeamSearch` from `GlobalSearch`, 8 results, and `TeamSelector` in `ComparePanel`, 10)
+- **Why**: Rankings boards show a shared name that leaves out the age (`boardTeamName` in `frontend/lib/rankingsBoardName.ts`), while this search spans every age. On 2026-12-03, 400 live searches typing the board name exactly found the team in the header's top 8 for 332 teams, against 357 when typing today's registration (Compare's top 10: 349 vs 360). The club's other age groups push the team out. Typing the age too found 54 of the 68 misses (386/400), so age context comes first (a board-scoped search, or ranking the viewer's current board age first). Most of the last 14 use SC, SA, FC or YS where the stored club spells the words out ("Athletic SC" vs "Athletic Soccer Club"), so the parser should read those short forms too. The board's own search already matches the shown name. Measurements: `data/backups/display_name_review_2026-12-01/shared_frontend/REPORT.md`, "Re-check (2026-12-03)".
+- **Noted**: 2026-12-03
+- **Update (2026-12-03)**: #1513 shipped the short-form half: header search and Compare's picker show up to 15 results, and `/api/teams/search` also searches SC, FC, SA and YS spelled out (`shortFormReadings` in `frontend/lib/teamSearchQuery.ts`). Through the route handler on the same 400 live teams, the board name now finds the team in 381 (was 332 in the top 8). The age-context half is still open.
+- **Update (2026-12-03)**: The age-context half: header search reads 50 matches and lists a one-age board's age and gender first, or an age page's age first, and each Compare picker lists the other selected team's age and gender first (`useTeamSearch`'s `cohort` option). On the same 400 live teams with the board's age known, the board name puts the team first for 342 (was 178) and in the 15 shown for 396 (was 381). Header search on every other page is unchanged, team pages included; `/rankings` was left out on purpose: it shows National U12 Boys by default, but only 17% of header-search clicks made there were U12 Boys teams (GA4, 28 days), so the owner left it out.
+- **Refs**: branch `feat/search-age-context`
+
+### Fix the stray punctuation and dropped club initials the rankings name formatter leaves
+
+- **ID**: IMP-425
+- **Status**: done
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `rankingsName` and its steps (`tidy`, `stripYears`, `stripClassYears`, `clubInitialsWord`) in `frontend/lib/rankingsDisplayName.ts`
+- **Why**: Checked on 24,383 live national rows (2026-12-02), 32 shown names carry a stray bracket or separator ("Carolina United (CUSA) Lightning - U12 B (Gomez)" shows "Carolina United SA ) Lightning - B (Gomez)"; "Manhattan Kickers FC - 2015's" shows "Manhattan Kickers FC 's"); "VISTA HL92 Soccer Academy U12B Yellow" loses its club to "HL92 SA Yellow"; a removed class year leaves "Class of" behind. The module is an exact port of a frozen, owner-approved formatter, so a fix goes through the owner's research process: a fresh untouched set read row by row plus the programme-word check, then the port's parity harness.
+- **Noted**: 2026-12-02
+- **Update (2026-12-04)**: Fixed in `tidyPunctuation`, the `classYears` patterns in `cohortRules` and `dropRosterGenderWord` (`frontend/lib/rankingsDisplayName.ts`), and in the reference formatter: empty or unmatched brackets, a lone `'s`, a dash or underscore with a word on one side and a space on the other (also one a registration wrote, e.g. "Blue- Foxes"), and the "Class of" before a removed class year now go. Of the 96,961 live national rows, the names with these defects fell from 687 to 1 (IMP-431), and 686 names changed: 665 punctuation only, 14 a lone "'s", 7 a Boys/Girls that a glued dash had hidden from the roster-word rule; no club line changed. "VISTA" stays dropped: it is the stored umbrella's initials, and the line keeps the team's own club (owner, 2026-12-04). Checked the owner's way: rules frozen before fetching 17 untouched boards (282 rows), all read blind; 275 of the 276 ordinary rows keep club, programme and squad (the other 6 are MLS NEXT rows, whose names stay exactly as before), and the one failure predates this change (IMP-432); programme check unchanged; Python and TypeScript identical on 6,818 reviewed rows and 80,000 fuzz cases.
+- **Refs**: branch `fix/rankings-name-punctuation`

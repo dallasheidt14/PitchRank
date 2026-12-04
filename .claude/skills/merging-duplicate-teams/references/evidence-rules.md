@@ -65,7 +65,9 @@ batch, 21 involved different opponent clubs, and the two that did not each had m
 conflicting dates.
 
 In one full batch the set of pairs sharing a game date was exactly the set provable as
-different teams — no exception in either direction.
+different teams — no exception in either direction. Outside that batch, a cross-provider pair can
+share a date and still be one squad, where it plays both a TGS and a GotSport league ("Two leagues
+on one day" in [failure-modes.md](failure-modes.md)).
 
 **The code performs none of that verification.** The rule is `elif dates_a & dates_b:` — one
 shared date, no opponent check, no score check. The paragraph above describes the judgement a

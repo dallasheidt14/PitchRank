@@ -72,7 +72,8 @@ confirmed to read `team_merge_map`. The paragraph above is therefore history, no
 behaviour. `scripts/enqueue_stranded_merge_fixtures.py` remains only for fixtures stranded
 before that date. The yesterday-games job no longer calls its RPC; it resolves merges in Python
 (`resolve_merges` in `scripts/enqueue_helpers.py`), while `find_recently_active_teams` still
-does it in SQL.
+does it in SQL, for its 6-day cooldown on our own GotSport scrapes as well as for the games: a
+scrape logged under a merged-away id holds the survivor back.
 
 What a merge still leaves behind is the *played* fixture recorded twice; see
 `scripts/exclude_merge_duplicate_games.py` and Step 7 of the skill.
@@ -105,8 +106,9 @@ while the short one holds the live schedule. If the rule changes at all, rank on
 A batch `apply_vetted_team_merges.py` applied is undone from its own log with `--revert`, which
 also points back the merges into each retired team and the aliases its merge moved;
 `revert_team_merge` alone leaves the incoming merges on the survivor and moves back only the
-aliases the retired team's games name. It stops at an entry whose run never read back its merge
-row; SKILL.md Step 6 says how to settle that team by hand.
+aliases the retired team's games name. Neither moves game sides, so run the checks below around
+either. `--revert` stops at an entry whose run never read back its merge row; SKILL.md Step 6 says
+how to settle that team by hand.
 
 `scripts/revert_fuzzy_auto_merges.py` is for merges with no such log: it un-deprecates the team,
 repoints `team_alias_map` and drops the `team_merge_map` row, reading the snapshot from
@@ -114,22 +116,70 @@ repoints `team_alias_map` and drops the `team_merge_map` row, reading the snapsh
 `--birth-year-conflicts`, `--limit`) names one merge; revert a single merge with
 `revert_team_merge` on its `team_merge_map` row.
 
+**Pass `--merged-by` and `--since` explicitly — the defaults select the wrong merges for a batch
+this skill applied.** `revert_fuzzy_auto_merges.py` filters on `--merged-by`, which defaults to
+`pitchrank-bot`, the actor the weekly job records, and on `--since`, which defaults to 2026-08-19;
+`apply_vetted_team_merges.py` records its `--actor`, `pitchrank-operator` by default. Without
+`--merged-by`, a revert meant for an operator-applied batch selects the weekly job's merges since
+that date instead; with it alone, it selects every un-reverted merge by that actor since that
+date. Compare the dry run's count with the size of the batch you reviewed before `--execute`.
+
+Judge what to revert from the audit snapshots rather than a naive birth-year sweep over current
+names: normalization drops a year from band names, so names that agreed at merge time can look
+disjoint afterwards, and such a sweep over-reports heavily. On clash evidence, count a clash only
+as SKILL.md's "A clash shows that a row holds two squads" says.
+
+**Check aliases and game sides around every `revert_team_merge`, whoever made the merge.** The RPC
+clears `is_deprecated`, deletes the map row and records the revert. It moves to the restored row
+every alias on the survivor whose `provider_team_id`, under any provider, appears on a game side
+filed under the restored row's own id, and it moves no game sides
+(`scripts/check_merge_skill_assumptions.py` fails if the function's body changes). That misplaces
+aliases three ways:
+- When no side filed under the restored row carries the restored squad's own id, that alias stays
+  on the survivor.
+- When such a side carries a third squad's id, that squad's alias moves to the restored row.
+- When such a side carries the survivor's own id, the survivor's alias moves to the restored row.
+
+Before the call, save the `team_merge_map` row, whose `merged_at` the revert deletes, and list the
+aliases the RPC would move, so the repairs below are known in advance. Afterwards, with
+`splitting-fused-provider-ids`' scripts:
+1. Put every alias that is not on its own squad's row there with `split_provider_ids.py
+   --to-existing`; a squad with no live row gets one from the same script without `--to-existing`.
+   That covers a third squad's alias the RPC moved onto the restored row, and the survivor's own
+   alias if it moved there. Then move that squad's game sides on both rows to its row: the sides
+   filed under the restored row, and the sides filed under the survivor from games imported after
+   the merge, since the merge had already moved its alias to the survivor. List each as in step 2.
+   For the survivor's own id, only the sides filed under the restored row move. Each row then holds
+   only its own ids (SKILL.md, "Decide which ids move").
+2. Move the restored squad's games that landed on the survivor, for each of its ids, not only its
+   `provider_team_id`. List them with `list_id_games.py --team <survivor> --provider <code>
+   --provider-team-id <id>`, which matches the provider and the id together, and leave out
+   `--since`: it filters on game date and misses a game played before the merge but imported
+   after it. Decide each season as that skill's Step 2 does, then run `move_game_sides.py
+   --provider-team-id <id>` to the restored row. It skips unscored fixtures; exclude those instead,
+   after counting the copies the exclusion trigger would also hide (`supabase-pitchrank`, "Bulk
+   `is_excluded` updates").
+3. List once every row merged into the survivor that may be the restored squad's: rows whose games
+   carry its ids, and rows that had been merged into the restored row before its own merge, which
+   that merge cascaded onto the survivor. Find the cascaded ones in the merge's `cascade_alias`
+   row in `team_merge_audit`, which has no `merge_id` (look it up by the merged pair of team ids)
+   and lists the cascaded team ids in `notes`, or in an applier log's `incoming_ids`, which are
+   `team_merge_map` row ids (read each row's `deprecated_team_id`). For each one that is the
+   restored squad's, revert its merge, run steps 1 and 2 for it, and merge it into the restored
+   row with `apply_vetted_team_merges.py` so the move is logged; split a row that holds both
+   squads instead.
+4. Review the games the merge's duplicate cleanup hid. `exclude_merge_duplicate_games.py` excludes
+   one copy per merge-resolved fixture group, so after a wrong merge a group can join two squads'
+   games and usually hide the restored row's copy. Find the run whose `--merge-log` named this
+   merge: its `--out` log lists each excluded game, the game kept and the raw team ids. With no
+   log, list the excluded games whose raw home or away id is the restored row's, and match each to
+   a visible game under the survivor with the same date, score and resolved opponent. Check each
+   against the provider, since `is_excluded` is also set by other paths, then unhide the distinct
+   fixtures one game at a time by id: the tool's `--revert` undoes a whole log.
+5. Rename the survivor as SKILL.md's write order (step 5) says when it still wears the absorbed
+   squad's name.
+
 The 177 merges recorded as `cleany-auto` (the retired Cleany agent, all on 2026-01-31) have **no
-`team_merge_audit` row**, so neither script sees them. `revert_team_merge` still works on them: it
-clears `is_deprecated`, repoints the aliases whose ids appear in the restored row's own games,
-deletes the map row and records the revert. It moves no game sides. Afterwards check where the
-restored row's alias sits, repoint it with `splitting-fused-provider-ids`' `split_provider_ids.py
---to-existing` if it is still on the survivor, and move the sides that landed on the survivor after
-`merged_at` carrying the restored row's `provider_team_id` with that skill's `move_game_sides.py
---provider-team-id`, excluding the unscored fixtures it skips.
-
-**Pass the actor explicitly — the default is wrong for merges this skill applies.** The script
-hardcodes `pitchrank-bot`, which is what the weekly job records; `apply_vetted_team_merges.py`
-records its `--actor`, `pitchrank-operator` by default. Reverting an operator-applied batch with
-default arguments matches zero rows and reports success, which is indistinguishable from a
-completed revert.
-
-Scope a revert by date and actor. Judge what to revert from the audit snapshots rather than a
-naive birth-year sweep over current names: normalization drops a year from band names, so
-names that agreed at merge time can look disjoint afterwards, and such a sweep over-reports
-heavily.
+`team_merge_audit` row**, so neither `apply_vetted_team_merges.py --revert` nor
+`revert_fuzzy_auto_merges.py` reaches them. To revert one that review found wrong, call
+`revert_team_merge` on its map row and run the checks above.

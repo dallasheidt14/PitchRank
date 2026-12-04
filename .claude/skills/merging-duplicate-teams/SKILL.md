@@ -566,8 +566,8 @@ verification evidence-rules.md describes.
    arrived with `Little Warriors 2016 Attack Blue`, which `pitchrank-bot`'s weekly scan merged
    into the survivor on 2026-04-23 — back when that scan was merging distinct teams by name.
    A conflict sourced that way is a question about that earlier merge, not about this pair:
-   settle it under **Splitting a fused row** below, by reverting the merge that brought the game
-   in, rather than promoting the pair to Step 5 on top of it.
+   settle it under **Splitting a fused row** below, whose clash rule decides between reverting
+   that merge and moving one alias, rather than promoting the pair to Step 5 on top of it.
 
 Step 3 is not hypothetical. `Weston FC 2012 DPL` against `Weston FC U15G DPL` shares six dates
 with *different* opponents on every one — and those opponents are
@@ -577,7 +577,9 @@ row has the words `hold duplicate` in its own name.
 
 Stopping at step 2 permanently refuses the cross-provider duplicate, which is exactly the class
 this skill calls dominant. A shared date is a real refusal only when the opponents are genuinely
-distinct clubs *and* both games belong to the rows in front of you.
+distinct clubs *and* both games belong to the rows in front of you. Where one squad plays both a
+TGS and a GotSport league, even that is weak evidence
+([references/failure-modes.md](references/failure-modes.md), "Two leagues on one day").
 
 Read each row's registered name in `teams.team_name_original` as well, since a renamed row can
 carry another squad's identity: the row now called `Warriors BU11 Attack` was registered
@@ -636,6 +638,11 @@ re-register squads constantly. Spawn a single subagent in the foreground (`model
 
 **Below about ten pairs, do this inline rather than fanning out.** The fan-out exists to make a
 large batch examinable pair by pair; on three pairs it is pure overhead.
+
+**Review a batch of reverts the same way**, before applying it or before calling an applied batch
+done: assume each revert is wrong and test it against the clash rule in "Splitting a fused row",
+and assume each merge the batch leaves in place is wrong too, since a bad merge left standing is as
+costly as a wrong refusal. Before acting on any verdict, re-query the ids and dates it cites.
 
 Read [references/failure-modes.md](references/failure-modes.md) for the shapes already known, and
 direct review at what per-pair name comparison structurally cannot see — two rows in different
@@ -806,8 +813,8 @@ went:
 
 - **Already in the named target:** nothing to do.
 - **Its earlier merge was wrong:** revert that one merge with `revert_team_merge` on its
-  `team_merge_map` row, check where its aliases sit afterwards
-  ([references/pipeline-gotchas.md](references/pipeline-gotchas.md), Reverting), then merge the
+  `team_merge_map` row, following the checks in
+  [references/pipeline-gotchas.md](references/pipeline-gotchas.md), "Reverting", then merge the
   row again.
 - **Its provider record was handed to another squad at the Aug 1 rollover:** the earlier merge
   was right for last season, so move the record, not the row. With the splitting-fused-provider-ids
@@ -880,8 +887,9 @@ matches, and no surviving row was deprecated except where a chain accounts for i
 Revert a batch from the log its execute wrote:
 `python scripts/apply_vetted_team_merges.py --revert <log.json>`, a dry run until `--execute`.
 It undoes that batch's merges newest first, and points back the merges into each retired team and
-the aliases its merge moved; `revert_team_merge` alone leaves the incoming merges on the survivor
-and moves back only the aliases the retired team's games name. `--out` must
+the aliases its merge moved. It moves no game sides, and the RPC it calls can move other squads'
+aliases: run the checks in [references/pipeline-gotchas.md](references/pipeline-gotchas.md),
+"Reverting", around it, saving each entry's `team_merge_map` row before `--execute`. `--out` must
 name a new file, so one run's log is never overwritten by the next. It stops at the first merge it
 cannot undo, leaving the older ones merged; an entry whose run stopped before reading back its
 merge row is one, since a later merge of the same team by the same actor could pass for it. Settle
@@ -890,10 +898,11 @@ such an entry by hand: find the `team_merge_map` row retiring its `merge_id`, co
 (or, with no such row, set its `map_read` to true, since nothing merged), then re-run `--revert`.
 Never settle one team with `revert_fuzzy_auto_merges.py`, which reverts every merge by that actor
 since the given time.
-A log whose entries carry no `merged_by` records no merge row, and `--revert` refuses it: revert those batches with
-`scripts/revert_fuzzy_auto_merges.py`, scoped by date **and** `--merged-by` — its default actor,
-`pitchrank-bot`, is not the applier's (`--actor`, `pitchrank-operator` by default), and a
-default-argument revert matches nothing and reports success.
+A log whose entries carry no `merged_by` records no merge row, and `--revert` refuses it: revert
+those batches with `scripts/revert_fuzzy_auto_merges.py`, passing both `--merged-by` and `--since`,
+since neither default fits a batch this skill applied
+([references/pipeline-gotchas.md](references/pipeline-gotchas.md), "Reverting", says what to pass
+and what to read before `--execute`).
 
 ## Step 7: Repair the downstream side effects
 
@@ -950,7 +959,8 @@ source and **is applied** — verified 2026-08-31 against `schema_migrations`, w
 `team_merge_map`. So a merge no longer strands anything and this step does not run. The
 yesterday-games job has since stopped calling its RPC and resolves merges in Python
 (`resolve_merges` in `scripts/enqueue_helpers.py`); `find_recently_active_teams` still does it
-in SQL.
+in SQL. Its 6-day cooldown on our own GotSport scrapes resolves `team_scrape_log` through
+`team_merge_map` too, so a scrape logged under a merged-away id holds the survivor back.
 
 `scripts/enqueue_stranded_merge_fixtures.py` survives as a repair tool for fixtures stranded
 before that date; it takes `--since`, `--merged-by` and `--include-past`. Re-confirm the
@@ -972,22 +982,32 @@ State plainly that the held pairs need a human decision rather than a rule.
 
 ## Splitting a fused row
 
-A row is two squads when its provider ids play different opponents on the same league date, or
-show up as self-play. Split it before anything merges into it. This covers fusion at the alias
-layer. When `team_merge_map` shows the moving squad arrived through a merge, revert that one merge
-instead, through `revert_team_merge` on its own `team_merge_map` row — Step 6's `--revert` replays
-a whole batch, and `revert_fuzzy_auto_merges.py` every merge by an actor since a date: its games
-still name the absorbed row, which still holds the provider id. `revert_team_merge` moves back
-every alias on the survivor whose `provider_team_id` is the absorbed row's own provider id on any
-of its games (`home_provider_id` where it is home, `away_provider_id` where it is away), matched on
-the id alone across providers: list those aliases before calling it, and when one is not the
-moving squad's own, leave the merge and move the id by hand with `splitting-fused-provider-ids`.
-Games imported after the merge name the survivor, so the revert leaves them there. List them
-afterwards with that skill's `list_id_games.py` on the survivor and the moving id, leaving out
-`--since`, which filters on game date and misses a game played before the merge but imported
-after it. Decide each season as that skill's Step 2 does, then run `move_game_sides.py
---provider-team-id <moving id>` to the restored row; it skips unscored fixtures, which this
-section says to exclude instead.
+A row is two squads when its provider ids play different opponents on the same league date (one
+that survives Step 4's test), or show up as self-play. Split it before anything merges into it.
+This covers fusion at the alias layer. When `team_merge_map` shows the moving squad arrived through
+a merge, revert that one merge instead, through `revert_team_merge` on its own `team_merge_map` row:
+its games still name the absorbed row, which still holds the provider id. The revert can move other
+squads' aliases and moves no game sides, so run the checks in
+[references/pipeline-gotchas.md](references/pipeline-gotchas.md), "Reverting", around every call.
+
+**A clash shows that a row holds two squads, not which id is the intruder.** Before reverting a
+merge on clash evidence, find which two ids clashed. Count the clash against the merge only when
+one side is the survivor's own `provider_team_id` (or an id carrying that id's provider name) and
+the other is an id the absorbed row brought in: its own `provider_team_id` or an alias it held
+before the merge. A merge moves all of those onto the survivor, so where an alias sits now does not
+say which row brought it. Settle an alias older than `merged_at` from its games before that date,
+and treat the clash as unsettled where that stays ambiguous. A clash where either side is another
+alias on the survivor is about that alias, or about its own merge when it arrived through one. Two
+common cases are a club's ECNL RL TGS id fuzzy-linked onto a GotSport ECNL row, and a U8/U9
+GotSport id. Move such an alias to its own squad's row as below and leave the merge alone:
+reverting splits one squad across two rows and leaves the intruder in place. In one bulk unwind of
+bot merges (2026-11-30, a one-off count), 16 of roughly 140 reverts were wrong, most of them this
+way. A clash dated after Aug 1 on the survivor's own id can mean the club handed that id to a
+younger squad. Check the id's seasons with
+`splitting-fused-provider-ids` before reverting, since the merge may be right and need a season
+split instead. Review a batch of reverts as Step 5 says.
+[references/failure-modes.md](references/failure-modes.md) has the same-day and same-name shapes
+that misled that unwind.
 
 **When the moving id's real team already has a row, move the id to it instead of creating one.**
 Follow the write order below with that row as the new row, skipping step 2: repoint the alias
@@ -1048,7 +1068,9 @@ simply adds the correct row.
 Dry run first. Log every write (new row ids, each alias row with its prior `match_method`, each
 relinked or excluded game side, the rename's plan and log) so the split can be undone. Verify
 afterwards: no moved game with an empty side, no self-play on either row, same-date pairs only at
-tournaments, aliases pointing as intended, and each touched row's name naming the squad it holds.
+tournaments (or a cross-provider league pair in a dual-league region, "Two leagues on one day" in
+[references/failure-modes.md](references/failure-modes.md)), aliases pointing as intended, and each
+touched row's name naming the squad it holds.
 
 ## Re-enabling the weekly job
 

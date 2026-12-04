@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       queue_limit:
-        description: 'Do not run concurrent dispatches: the teams-table top-up is not parallel-safe. Total teams to scrape (default 2000) — drains the queue first, then tops up from the teams table, oldest-scraped first, skipping teams scraped in the last 7 days.'
+        description: 'Do not run concurrent dispatches: the teams-table top-up is not parallel-safe. Total teams to scrape (default 2000) — drains the queue first, then tops up from recently active teams not marked scraped in the last 14 days, sighted teams first.'
         required: false
         type: string
         default: '2000'

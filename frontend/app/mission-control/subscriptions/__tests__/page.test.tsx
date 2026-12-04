@@ -85,6 +85,8 @@ function metrics(over: Partial<SubscriptionMetrics> = {}): SubscriptionMetrics {
         high: 114,
         landedConverted: 3,
         landingUnresolved: 60,
+        landingOpen: 0,
+        landingOpenExpected: 0,
       },
       conversion: rate,
       churn: rate,

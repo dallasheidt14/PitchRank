@@ -20,8 +20,11 @@ vi.mock('@/lib/events', () => ({
   trackSearchResultClicked: vi.fn(),
 }));
 
+const navigation = vi.hoisted(() => ({ pathname: '/' }));
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => navigation.pathname,
 }));
 
 vi.mock('@/components/FeedbackModal', () => ({
@@ -145,6 +148,7 @@ describe('GlobalSearch result rows', () => {
     container?.remove();
     root = null;
     container = null;
+    navigation.pathname = '/';
   });
 
   it('renders the registered team name above a bulleted club/state/age/gender line', async () => {
@@ -200,7 +204,25 @@ describe('GlobalSearch result rows', () => {
     await flushRender(root!);
     await typeQuery(container!, 'dynamos');
 
-    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('dynamos', { limit: 8 });
+    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('dynamos', { limit: 15, cohort: null });
+  });
+
+  it.each([
+    ['/rankings/va/u13/male', { age: 13, gender: 'M' }],
+    ['/rankings/national/u19/female', { age: 19, gender: 'F' }],
+    ['/rankings/age/u12', { age: 12, gender: null }],
+    ['/rankings/age/U12', { age: 12, gender: null }],
+    ['/rankings/va', null],
+    ['/rankings/national', null],
+    // /rankings lists a default board the visitor didn't choose.
+    ['/rankings', null],
+    ['/teams/team-u10', null],
+  ])('on %s, lists first the cohort the page shows: %j', async (pathname, cohort) => {
+    navigation.pathname = pathname;
+    await flushRender(root!);
+    await typeQuery(container!, 'dynamos');
+
+    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('dynamos', { limit: 15, cohort });
   });
 
   // The label sits outside the listbox: the keyboard scroll indexes the listbox's children

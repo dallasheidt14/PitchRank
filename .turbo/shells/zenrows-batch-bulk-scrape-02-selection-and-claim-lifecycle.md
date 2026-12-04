@@ -69,7 +69,7 @@ the other ninety-nine.
 
 1. **Build selection**
    - Claim queue rows for the provider, then top up from the teams table to the run target,
-     most-recently-scraped first past the staleness gate.
+     in the order `find_topup_teams` returns, past the staleness gate.
 2. **Apply eligibility to both sources**
    - Enrich claimed rows with the columns the rules read, then filter. Give a rejected claim a
      terminal state and drop it from tracking, so it cannot later be marked done with no games.

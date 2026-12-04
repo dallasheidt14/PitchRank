@@ -72,12 +72,17 @@ def moved_event_ids(games: list[dict], stored: list[dict]) -> set[str]:
     Stored games carry no event id, so a move is read from what it leaves behind: a stored game with no event
     on its own date, and a played event not yet stored with the same home team, away team and score. Each
     stored game accounts for the earliest such event. Nothing is remembered between runs, so a hold lifts once
-    an event appears on the stored game's date or an earlier matching event claims it.
+    an event appears on the stored game's date or an earlier matching event claims it. A stored game from a
+    competition no event carries this run is not left behind: the scraper skips an event file it cannot read, so
+    that game's absence says nothing about a move.
     """
+    read = {g["competition"] for g in games}
     stored = [{**s, "home_key": s["home_provider_id"], "away_key": s["away_provider_id"]} for s in stored]
     current = {_meeting(g) for g in games}
     stored_on = {_meeting(s) for s in stored}
-    left_behind = Counter(_teams_and_score(s) for s in stored if _meeting(s) not in current)
+    left_behind = Counter(
+        _teams_and_score(s) for s in stored if _meeting(s) not in current and s["competition"] in read
+    )
     moved: set[str] = set()
     for game in sorted(games, key=lambda g: (g["game_date"], g["event_id"])):
         if game["status"] != "played" or _meeting(game) in stored_on:
@@ -100,7 +105,7 @@ def hold_reason(
         return "before the season window"
     home, away = squads.get(game["home_squad_id"]), squads.get(game["away_squad_id"])
     if not (home and away):
-        return "a squad label is not a board age"
+        return "a squad could not be read (see unreadable_squads.csv)"
     if not (game["home_key"] in links and game["away_key"] in links):
         return "a team is not linked"
     if home["age_group"] != away["age_group"]:
@@ -198,7 +203,7 @@ def stored_games(sb, since: str) -> list[dict]:
     return page(
         lambda: (
             sb.table("games")
-            .select("id, game_date, home_provider_id, away_provider_id, home_score, away_score")
+            .select("id, game_date, competition, home_provider_id, away_provider_id, home_score, away_score")
             .eq("provider_id", provider[0]["id"])
             .gte("game_date", since)
         ),

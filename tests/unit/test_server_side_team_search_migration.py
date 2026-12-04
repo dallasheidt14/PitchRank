@@ -135,6 +135,8 @@ def test_search_teams_qualifies_every_trigram_operator():
 
 
 def test_search_teams_orders_earliest_match_then_ranked_teams_first():
+    # byExactOrder in frontend/app/api/teams/search/route.ts repeats the exact order to merge
+    # the short-form readings; a change here needs the same change there.
     _, definition = _newest_function("search_teams")
     body = re.sub(r"\s+", " ", _body(definition))
     ties = "is_ranked DESC, t.team_name ASC, t.team_id_master ASC"

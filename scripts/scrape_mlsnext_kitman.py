@@ -7,10 +7,16 @@ name by id. Do not go back to Kitman's ``/data/schedule`` files, which stopped u
 Flex. Writes ``<out-dir>/squads.csv``, ``games.csv`` and ``unreadable_squads.csv`` and never touches the database.
 
 A squad is one club's team at one age in one division. A club can field a second Homegrown squad at
-an age, labelled with a B ("U17B"): it plays on the base age's board and is named with a "II". The file
-decides the division (the league file is Homegrown, Flex included; the academy file is Academy); the
+an age, labelled with a B ("U17B"): it plays on the base age's board and is named with a "II". A league
+file decides the division (``mls-next-league`` is Homegrown, Flex included; the academy file is Academy); the
 squad label ("U16", "U17B", "U16 AD") only has to agree with it. MLS NEXT is boys-only and the events
 carry no gender field.
+
+An event file (MLS NEXT Fest) holds both divisions, so each squad's division comes from its label, and its
+name carries no season, so every game in it must fall inside this one. It reuses the league files' squad ids
+under club names that can differ, and a squad a league file already named keeps that name. An event file
+that cannot be read is skipped with a warning and the league files still import. The Fest's all-star selections
+(``ALL_STAR_CLUBS``) are no club's team, so their squads are left out as unreadable.
 
 Usage:
     python scripts/scrape_mlsnext_kitman.py
@@ -23,7 +29,7 @@ import csv
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -40,7 +46,10 @@ FEEDS = (
     ("mls-next-league", "HD", {"League": 3000, "League (Pro Player Pathway)": 200, "MLS NEXT Flex": 1000}),
     ("mls-next-2-academy-division", "AD", {"Academy Division": 5000}),
 )
+EVENT_FEEDS = (("mls-next-fest-allstate-homegrown-division", {"Fest - Showcase": 1000}),)
+ALL_STAR_CLUBS = frozenset({"Best of East", "Best of West"})
 SQUAD_RE = re.compile(r"U(?P<age>13|14|15|16|17|19)(?P<suffix>B(?! AD))?(?P<ad> AD)?")
+SQUAD_ID_RE = re.compile(r"[0-9]{1,9}")
 SUFFIX_NUMERALS = {"B": "II"}
 IN_SEASON_FROM = (9, 20)
 MAX_SYNC_AGE_DAYS = 8
@@ -73,7 +82,8 @@ GAME_COLUMNS = [
 
 
 class ScrapeError(RuntimeError):
-    """A feed this scraper cannot trust; the run stops before writing anything."""
+    """A file this scraper cannot trust: a league file's stops the run before anything is written, and ``run``
+    skips an event file that raises it."""
 
 
 @dataclass(frozen=True)
@@ -95,8 +105,12 @@ def season_suffix(season: int) -> str:
     return f"{season % 100:02d}-{(season + 1) % 100:02d}"
 
 
-def feed_url(stem: str, season: int) -> str:
-    return f"{BASE_URL}/{stem}-{season_suffix(season)}.json"
+def feed_key(stem: str, season: int, seasonal: bool = True) -> str:
+    return f"{stem}-{season_suffix(season)}" if seasonal else stem
+
+
+def feed_url(stem: str, season: int, seasonal: bool = True) -> str:
+    return f"{BASE_URL}/{feed_key(stem, season, seasonal)}.json"
 
 
 def _check_synced(synced_at: object, stem: str, today: date) -> None:
@@ -108,11 +122,21 @@ def _check_synced(synced_at: object, stem: str, today: date) -> None:
         raise ScrapeError(f"{stem}: last synced {synced}, over {MAX_SYNC_AGE_DAYS} days ago")
 
 
-def parse_feed(content: bytes, stem: str, season: int, floors: dict[str, int], today: date) -> list[dict]:
+def _check_in_season(events: list[dict], stem: str, season: int) -> None:
+    first, last = date(season, 8, 1).isoformat(), date(season + 1, 7, 31).isoformat()
+    outside = sum(not first <= local_date(event) <= last for event in events)
+    if outside:
+        raise ScrapeError(f"{stem}: {outside} games fall outside the {season_suffix(season)} season")
+
+
+def parse_feed(
+    content: bytes, stem: str, season: int, floors: dict[str, int], today: date, seasonal: bool = True
+) -> list[dict]:
     """The events of one feed, each given the club and competition records it names by id.
 
     The host answers an unknown file with the site's HTML at status 200. A floor counts only events whose clubs and
-    competition were all found, so a file that lost a competition or whose ids stopped matching is refused.
+    competition were all found, so a file that lost a competition or whose ids stopped matching is refused. A file
+    whose name carries no season (``seasonal`` false) is refused unless all its games fall inside ``season``.
     """
     try:
         data = json.loads(content)
@@ -121,7 +145,7 @@ def parse_feed(content: bytes, stem: str, season: int, floors: dict[str, int], t
     body = data.get("competition_season") if isinstance(data, dict) else None
     if not isinstance(body, dict) or not isinstance(body.get("events"), list):
         raise ScrapeError(f"{stem}: no events array")
-    key = f"{stem}-{season_suffix(season)}"
+    key = feed_key(stem, season, seasonal)
     if body.get("key") != key:
         raise ScrapeError(f"{stem}: feed is season {body.get('key')!r}, not {key}")
     _check_synced(data.get("synced_at"), stem, today)
@@ -144,6 +168,8 @@ def parse_feed(content: bytes, stem: str, season: int, floors: dict[str, int], t
         )
         if found < floor:
             raise ScrapeError(f"{stem}: {found} readable {name} events is below the floor of {floor}")
+    if not seasonal:
+        _check_in_season(events, stem, season)
     return events
 
 
@@ -153,27 +179,60 @@ def local_date(event: dict) -> str:
         stamp = datetime.fromisoformat(str(event["start_time"]).replace("Z", "+00:00"))
         return stamp.astimezone(ZoneInfo(zone)).date().isoformat()
     except (KeyError, ValueError, TypeError) as exc:
-        raise ScrapeError(f"event {event.get('id')}: unreadable start_time/local_timezone ({exc})") from exc
+        raise ScrapeError(f"an event has an unreadable start_time/local_timezone ({exc})") from exc
 
 
-def _side(event: dict, side: str, division: str) -> tuple[Squad | None, str]:
-    """The squad on one side, or None with the reason it cannot be read."""
+def _text(value: object, what: str) -> str:
+    """``value`` as stripped text the UTF-8 CSVs can hold. JSON can carry a lone surrogate, which UTF-8 cannot
+    encode."""
+    text = str(value).strip()
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ScrapeError(f"{what} is not UTF-8 text") from exc
+    return text
+
+
+def _squad_id(value: object) -> str | None:
+    """The squad id, or None unless it fits the squad part of a Kitman key (``KEY_RE``)."""
+    return str(value) if SQUAD_ID_RE.fullmatch(str(value)) else None
+
+
+def _score(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _side(event: dict, side: str, division: str | None) -> tuple[Squad | None, str]:
+    """The squad on one side, or None with the reason it cannot be read; text the CSVs cannot hold raises
+    ScrapeError. An event file (``division`` None) takes each squad's division from its label."""
     org = event.get(f"{side}_organisation") or {}
     label = str(event.get(f"{side}_squad_name") or "")
     match = SQUAD_RE.fullmatch(label)
     if match is None:
         return None, f"squad label {label!r} is not a board age"
-    if bool(match.group("ad")) != (division == "AD"):
+    labelled = "AD" if match.group("ad") else "HD"
+    if division is not None and labelled != division:
         return None, f"squad label {label!r} disagrees with the {division} feed"
-    squad_id, club_id = event.get(f"{side}_squad_id"), org.get("id")
-    if squad_id is None or club_id is None or not org.get("name"):
+    squad_id, club_id = _squad_id(event.get(f"{side}_squad_id")), org.get("id")
+    club_name = _text(org.get("name") or "", "a club name")
+    if squad_id is None or club_id is None or not club_name:
         return None, "squad id missing or club not found"
+    if club_name in ALL_STAR_CLUBS:
+        return None, "an all-star selection, not a club's squad"
     age_group, suffix = f"u{match.group('age')}", match.group("suffix") or ""
-    return Squad(str(squad_id), str(club_id), str(org["name"]).strip(), age_group, division, suffix), ""
+    return Squad(squad_id, _text(club_id, "a club id"), club_name, age_group, labelled, suffix), ""
 
 
-def build(feeds: list[tuple[str, list[dict]]], season: int) -> tuple[dict[str, Squad], list[dict], dict[str, str]]:
-    """Squads by id, one game row per event, and the reason each unreadable squad id was left out."""
+def build(
+    feeds: list[tuple[str | None, list[dict]]], season: int
+) -> tuple[dict[str, Squad], list[dict], dict[str, str]]:
+    """Squads by id, one game row per event, and the reason each unreadable squad id was left out.
+
+    An event file (division None) comes after the league files; where it names a squad already held under another
+    club name, the name first seen stands. A game in it takes its squads' division, "AD/HD" when they differ.
+    A game is played only when it is completed and both scores are whole numbers; an event with no id, or text
+    the CSVs cannot hold, raises ScrapeError.
+    """
     squads: dict[str, Squad] = {}
     unreadable: dict[str, str] = {}
     games: dict[str, dict] = {}
@@ -181,24 +240,32 @@ def build(feeds: list[tuple[str, list[dict]]], season: int) -> tuple[dict[str, S
         for event in events:
             sides = {side: _side(event, side, division) for side in ("home", "away")}
             for side, (squad, why) in sides.items():
-                sid = event.get(f"{side}_squad_id")
                 if squad is None:
-                    unreadable.setdefault(str(sid), why)
+                    unreadable.setdefault(_text(event.get(f"{side}_squad_id"), "a squad id"), why)
                     continue
                 prior = squads.setdefault(squad.squad_id, squad)
-                if prior != squad:
-                    raise ScrapeError(f"squad {squad.squad_id} seen as {prior} and as {squad}")
-            event_id = str(event["id"])
+                renamed = division is None and prior == replace(squad, club_name=prior.club_name)
+                if prior != squad and not renamed:
+                    differ = ", ".join(
+                        f.name for f in fields(Squad) if getattr(prior, f.name) != getattr(squad, f.name)
+                    )
+                    raise ScrapeError(
+                        f"one squad id is listed as two squads, differing in {differ}: "
+                        f"{prior.display_name} and {squad.display_name}"
+                    )
+            if event.get("id") is None or not str(event["id"]).strip():
+                raise ScrapeError("an event has no id")
+            event_id = _text(event["id"], "an event id")
             if event_id in games:
                 continue
             home, away = sides["home"][0], sides["away"][0]
-            scored = event.get("home_score") is not None and event.get("away_score") is not None
+            scored = _score(event.get("home_score")) and _score(event.get("away_score"))
             games[event_id] = {
                 "event_id": event_id,
                 "game_date": local_date(event),
                 "status": "played" if event.get("completed") and scored else "scheduled",
-                "division": division,
-                "competition": (event.get("competition") or {}).get("name", ""),
+                "division": division or "/".join(sorted({squad.division for squad in (home, away) if squad})),
+                "competition": _text((event.get("competition") or {}).get("name", ""), "a competition name"),
                 "age_group": (home or away).age_group if (home or away) else "",
                 "home_squad_id": home.squad_id if home else "",
                 "away_squad_id": away.squad_id if away else "",
@@ -217,17 +284,53 @@ def _write_csv(path: Path, columns: list[str], rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def run(out_dir: Path, session, today: date) -> dict[str, int]:
+def _fetch(session, stem: str, season: int, floors: dict[str, int], today: date, seasonal: bool) -> list[dict]:
+    response = session.get(feed_url(stem, season, seasonal), headers=HEADERS, timeout=60)
+    response.raise_for_status()
+    return parse_feed(response.content, stem, season, floors, today, seasonal)
+
+
+def _public_line(text: str) -> str:
+    """Feed text reaches the public Actions log and the job summary: a line break would start a workflow command of
+    its own, and markup would render or break out of the summary's code span."""
+    return re.sub(r"[^\w .,:;'=/()-]", "?", " ".join(text.split()))[:300]
+
+
+def _skip_reason(exc: Exception, stem: str) -> str:
+    why = str(exc) if isinstance(exc, (ScrapeError, requests.RequestException)) else f"{type(exc).__name__}: {exc}"
+    return _public_line(why.removeprefix(f"{stem}: "))
+
+
+def _played(games: list[dict]) -> int:
+    return sum(g["status"] == "played" for g in games)
+
+
+def run(out_dir: Path, session, today: date) -> tuple[dict[str, int], dict[str, str]]:
+    """The counts, and the reason each event file that could not be read was skipped.
+
+    The in-season check reads the league files alone, so a scored event file cannot hide league files that have no
+    scores at all. Any failure reading an event file skips it, whatever its type, because the league files must still
+    import.
+    """
     season = season_start_year(today)
-    feeds = []
-    for stem, division, floors in FEEDS:
-        response = session.get(feed_url(stem, season), headers=HEADERS, timeout=60)
-        response.raise_for_status()
-        feeds.append((division, parse_feed(response.content, stem, season, floors, today)))
-    squads, games, unreadable = build(feeds, season)
-    played = sum(g["status"] == "played" for g in games)
-    if played == 0 and (today.month, today.day) >= IN_SEASON_FROM and today.year == season:
+    feeds: list[tuple[str | None, list[dict]]] = [
+        (division, _fetch(session, stem, season, floors, today, seasonal=True)) for stem, division, floors in FEEDS
+    ]
+    built = build(feeds, season)
+    _, league_games, _ = built
+    if _played(league_games) == 0 and (today.month, today.day) >= IN_SEASON_FROM and today.year == season:
         raise ScrapeError("no scored games in an in-season feed")
+    skipped: dict[str, str] = {}
+    for stem, floors in EVENT_FEEDS:
+        try:
+            with_event = [*feeds, (None, _fetch(session, stem, season, floors, today, seasonal=False))]
+            built = build(with_event, season)
+        except Exception as exc:
+            skipped[stem] = _skip_reason(exc, stem)
+            continue
+        feeds = with_event
+    squads, games, unreadable = built
+    played = _played(games)
     out_dir.mkdir(parents=True, exist_ok=True)
     _write_csv(
         out_dir / "squads.csv",
@@ -260,7 +363,7 @@ def run(out_dir: Path, session, today: date) -> dict[str, int]:
         "games": len(games),
         "played": played,
         "scheduled": len(games) - played,
-    }
+    }, skipped
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -268,11 +371,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=Path, default=Path("data/mlsnext_kitman"))
     args = parser.parse_args(argv)
     try:
-        counts = run(args.out_dir, requests.Session(), date.today())
+        counts, skipped = run(args.out_dir, requests.Session(), date.today())
     except (ScrapeError, requests.RequestException) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"ERROR: {_public_line(str(exc))}", file=sys.stderr)
         return 1
     print(" ".join(f"{key}={value}" for key, value in counts.items()))
+    for stem, why in skipped.items():
+        print(f"::warning::Skipped event file {stem}: {why}")
     return 0
 
 

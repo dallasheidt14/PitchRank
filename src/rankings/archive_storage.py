@@ -5,14 +5,17 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import logging
 import re
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
 
 import httpx
+from storage3 import SyncStorageClient
 from storage3.exceptions import StorageApiError
 
 from src.predictions.form_study import validate_study_sources
@@ -28,7 +31,21 @@ MAX_RAW_BYTES = 512 * 1024 * 1024
 MAX_OBJECT_BYTES = 15 * 1024 * 1024
 PARTS_SUFFIX = ".parts.json"
 TRANSPORT_ATTEMPTS = 4
+# Transferring a ranking run's objects one at a time outlasts the job's time limit.
+UPLOAD_WORKERS = 16
 LOGGER = logging.getLogger(__name__)
+
+
+def _transient(error: BaseException) -> bool:
+    if isinstance(error, httpx.TransportError):
+        return True
+    # storage3 reads every error reply as JSON, so a gateway's reply surfaces as whatever that read raised
+    # while handling the HTTPStatusError that carries the reply's status.
+    while error is not None:
+        if isinstance(error, httpx.HTTPStatusError):
+            return error.response.status_code >= 500 or error.response.status_code == 429
+        error = error.__context__
+    return False
 
 
 def _retry_transport(action):
@@ -36,10 +53,10 @@ def _retry_transport(action):
     for attempt in range(TRANSPORT_ATTEMPTS):
         try:
             return action()
-        except httpx.TransportError:
-            if attempt + 1 == TRANSPORT_ATTEMPTS:
+        except Exception as error:
+            if not _transient(error) or attempt + 1 == TRANSPORT_ATTEMPTS:
                 raise
-            LOGGER.warning("Archive connection interrupted; retrying transfer (%s/%s)", attempt + 2, TRANSPORT_ATTEMPTS)
+            LOGGER.warning("Archive transfer failed transiently; retrying (%s/%s)", attempt + 2, TRANSPORT_ATTEMPTS)
             time.sleep(0.5 * 2 ** attempt)
 
 
@@ -56,6 +73,20 @@ def download_object(bucket, name: str) -> bytes:
             raise
     parts = json.loads(bucket.download(name + PARTS_SUFFIX))["parts"]
     return b"".join(bucket.download(part) for part in parts)
+
+
+def _shareable_storage(client):
+    storage = client.storage
+    if isinstance(storage, SyncStorageClient):
+        # storage3 multiplexes every request over one HTTP/2 connection, which httpcore cannot drive from several
+        # threads; an HTTP/1.1 client gives each concurrent transfer a connection of its own.
+        session = storage.session
+        storage = SyncStorageClient(
+            str(session.base_url),
+            dict(session.headers),
+            http_client=httpx.Client(timeout=session.timeout, follow_redirects=True),
+        )
+    return storage
 
 
 def references(value):
@@ -131,7 +162,7 @@ def publish_archive(client, directory: Path, *, dry_run: bool = True) -> dict:
     summary = {"dry_run": dry_run, "manifest_sha256": sha, "objects": len(files), "registered": False}
     if dry_run:
         return summary
-    bucket = client.storage.from_(BUCKET)
+    bucket = _shareable_storage(client).from_(BUCKET)
 
     def immutable_upload(name: str, data: bytes, content_type: str):
         def attempt():
@@ -170,9 +201,19 @@ def publish_archive(client, directory: Path, *, dry_run: bool = True) -> dict:
         if not valid:
             raise ValueError("Stored archive differs from its verified local object")
 
-    by_name = {ref["object"]: ref for ref in references(manifest)}
-    for name, path in sorted(files.items()):
+    def upload_object(name: str, path: Path):
         upload_once(name, path.read_bytes(), "application/gzip", by_name[name])
+
+    by_name = {ref["object"]: ref for ref in references(manifest)}
+    queued = iter(sorted(files.items()))
+    with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as pool:
+        # Submitting one object per finished one keeps a failure from starting the objects still queued.
+        running = {pool.submit(upload_object, *item) for item in itertools.islice(queued, UPLOAD_WORKERS)}
+        while running:
+            finished, running = wait(running, return_when=FIRST_COMPLETED)
+            for upload in finished:
+                upload.result()
+            running.update(pool.submit(upload_object, *item) for item in itertools.islice(queued, len(finished)))
     upload_once(key, raw, "application/json")
     record = {
         "manifest_sha256": sha,

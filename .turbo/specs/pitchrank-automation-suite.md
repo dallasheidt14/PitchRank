@@ -93,11 +93,19 @@ script run happens in an interactive session after the owner says yes (R23, Desi
     runs too.
   - **Why a successful run also counts.** It covers a healthy run with nothing to import: YSSL
     returns before calling the logged importer when it has no records (`import_yssl.py:1387`).
+  - **Update (2026-12-03)**: the flag waits for the workflow's grace, 36 hours (37 for a
+    daylight-saving pair), as R6's update explains.
 - **R4.** The quiet-import rule: a provider in the R3 set that averaged 50 or more new games a week
   over the 4 weeks before the last two, and brought under 10% of that average in each of the last
   two 7-day windows, shall be flagged. Requiring two quiet weeks delays a real breakage by a week.
   In exchange, a single slow week never alerts. A season wind-down can still alert once (Demosphere
   would, the week of 2026-11-30), which is accepted.
+  - **Update (2026-12-03)**: the flag also needs the week before the two quiet ones not to be
+    quiet, so a season end, and likewise a real breakage, is reported for one week rather than
+    daily until the busy weeks leave the baseline (owner's choice). A further check flags a
+    provider with 20 or more games played 8 to 28 days ago, more than half of them unscored,
+    because a score posted after an importer's look-back never lands and leaves the stored fixture
+    blank.
 - **R5.** The system shall flag a `scrape_requests` row in `processing` whose `processed_at` is more
   than 6 hours old. The processor sets `processed_at` at claim time (`process_missing_games.py:126`).
   It shall also flag the drainer as stalled when the oldest `pending` row is more than 2 hours old
@@ -116,6 +124,13 @@ script run happens in an interactive session after the owner says yes (R23, Desi
   - **More often than daily.** Such a series is not flagged on timing, because GitHub drops most of
     those runs: `backfill-unknown-team-names` fired 23 of 672 expected times that week. Their run
     counts appear in the weekly all-clear (R8).
+  - **Update (2026-12-03)**: the slack is 36 hours, because consecutive daily runs came up to 29
+    hours apart on 2026-12-02..03 (`enqueue-yesterday-games` at 12-02 04:20 and 12-03 08:57 UTC),
+    so a check a day after a due time could find no run yet. A workflow's entries form one series
+    due at each of them (a daylight-saving pair counts as one entry; a pair or a more-than-daily
+    entry beside another entry is reported as incomplete), judged on whether any counted run
+    started since the latest due time, so `compare-live-monitoring.yml` is one series (owner's
+    choice).
   - **Disabled workflows.** Workflows GitHub reports as disabled are excluded from flags.
 - **R7.** A **counted run** is a run on `main` in which some job concluded `success`, and in that
   job a **productive step** also concluded `success`.
@@ -133,6 +148,14 @@ script run happens in an interactive session after the owner says yes (R23, Desi
   **Series.** A scheduled run belongs to the series (R6) whose most recent due time precedes its
   start. A run satisfies and clears only its own series, so a daily capture cannot keep a missing
   Monday review green.
+
+  **Update (2026-12-03)**, which qualifies Clearing below: each workflow is one series (R6's
+  update), so a daily capture now does
+  keep a missing Monday review green (owner's choice). A failed run of a workflow with several
+  crons (a daylight-saving pair counts as one) is cleared only by a later counted run that got
+  through the steps it failed (owner's choice). So a Monday review that failed at a review-only
+  step stays flagged until a review works, for as long as the failed run is within the 15 days of
+  history the check reads; one that failed at a step the captures share clears with the next capture.
 
   The flags:
   - **Daily or less often.** For each series that runs daily or less often, the system shall flag

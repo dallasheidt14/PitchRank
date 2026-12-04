@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useDeferredValue, useId } from 'react';
 import { Input } from '@/components/ui/input';
-import { useTeamSearch } from '@/hooks/useTeamSearch';
+import { useTeamSearch, cohortOf } from '@/hooks/useTeamSearch';
 import { Card, CardContent } from '@/components/ui/card';
 import { ErrorDisplay } from '@/components/ui/ErrorDisplay';
 import { InlineLoader } from '@/components/ui/LoadingStates';
@@ -17,6 +17,8 @@ interface TeamSelectorProps {
   /** The row for `value`, owned by the parent so a swap moves it with the id. */
   selectedTeam?: RankingRow | null;
   excludeTeamId?: string;
+  /** The team picked in the other box; teams of its age and gender are listed first. */
+  pairedTeam?: RankingRow | null;
 }
 
 /**
@@ -56,7 +58,14 @@ function highlightMatch(text: string, query: string): React.ReactNode {
 /**
  * TeamSelector component - enhanced autocomplete team selector with keyboard navigation
  */
-export function TeamSelector({ label, value, onChange, selectedTeam = null, excludeTeamId }: TeamSelectorProps) {
+export function TeamSelector({
+  label,
+  value,
+  onChange,
+  selectedTeam = null,
+  excludeTeamId,
+  pairedTeam = null,
+}: TeamSelectorProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -75,7 +84,7 @@ export function TeamSelector({ label, value, onChange, selectedTeam = null, excl
     isError,
     error,
     refetch,
-  } = useTeamSearch(deferredSearchQuery, { limit: 10, excludeId: excludeTeamId });
+  } = useTeamSearch(deferredSearchQuery, { limit: 15, excludeId: excludeTeamId, cohort: cohortOf(pairedTeam) });
 
   const shownTeam = value && selectedTeam?.team_id_master === value ? selectedTeam : null;
 

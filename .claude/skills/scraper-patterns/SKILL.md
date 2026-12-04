@@ -708,6 +708,21 @@ and only placeholder AD fixtures this season.
   `FEEDS` sets a floor per competition, and `parse_feed` counts only events whose clubs and competition were all found
   and refuses a file below a floor: a floor on the whole file passed with all of Flex gone, and a lookup that missed on
   every event exited 0 with no squads.
+- MLS NEXT Fest (Dec 2-13 2026) is in its own file, `mls-next-fest-allstate-homegrown-division` in `EVENT_FEEDS`,
+  found 2026-12-03 through the iframe on `https://www.mlssoccer.com/mlsnext/tournaments/fest/schedule-and-standings`,
+  which is where to look for next year's. A `mls-next-fest-academy-division` file also exists but held no events that
+  day, so `EVENT_FEEDS` lists only the homegrown file, which holds both divisions (some games pair an HD squad with an
+  AD one). Its name carries no season, so every game in it must fall inside the current one. It reuses the league
+  files' squad ids, some under another club name (`De Anza Force` for `Force`); the league name stands, because the
+  club-state table, the play-up list and team renames key on the exact club name. Its all-star `Best of East` /
+  `Best of West` squads are no club's team: `ALL_STAR_CLUBS` leaves them out as unreadable, so they never reach the
+  club-state sheet or become teams (owner, 2026-12-03).
+- An event file that cannot be read for any reason is skipped with a `::warning::` and the league files still import
+  (owner, 2026-12-03). Expect that warning between Fests: a file Kitman stops syncing goes stale, and from Aug 1 its
+  games belong to the previous season. Check a Fest record in `parse_feed` or `build`, never after `run`'s `try` or in
+  a later step: a failure inside the `try` skips the Fest file alone, and one after it fails the whole run. The
+  in-season "no scored games" check reads the league files alone, so Fest scores cannot hide league files that lost
+  theirs.
 - Do not scrape from `/data/schedule/<stem>-26-27.json`. As of 2026-11-08 the League and Academy files still load but last
   synced 2026-10-29, and `mls-next-flex` answers with HTML. A frozen file looks healthy until you check `synced_at`,
   so the scraper refuses a standings file not synced in 8 days. When games stop arriving, check `synced_at` on the
@@ -743,7 +758,8 @@ and only placeholder AD fixtures this season.
   count; the cost is that a fixture Kitman re-lists with the sides swapped imports as a second game (one possible case
   on 2026-11-09). A different score imports as a new game. 9 of those 15 were 0-0, against 2.3% of past played games,
   so read a moved 0-0 as a placeholder; those 9 are hidden, and hidden stored games still count, so hiding one does not
-  let its moved copy in.
+  let its moved copy in. A stored game counts as left behind only when this run read an event of its competition: a
+  skipped Fest file leaves its stored games with no event, which says nothing about a move.
 - Pipeline, weekly through `mlsnext-kitman-scraper.yml`: `scripts/scrape_mlsnext_kitman.py`,
   `match_mlsnext_kitman_teams.py`, `link_mlsnext_kitman_teams.py`, `build_mlsnext_kitman_games_csv.py`, then
   `import_games_enhanced.py <csv> mlsnext_kitman`. An operator runs `prepare_mlsnext_kitman_club_states.py`
@@ -804,16 +820,20 @@ Every page is `https://<host>.athletes2events.com/events/<event_id>/...`:
 - `schedules?team-id=<n>` — the team page, the only source of a team's state and coach. Its header
   reads `<Boys|Girls>-U<n> <team name> (<ST>) - Matches Team ID# <n> Coach: <name> Manager: <name>`
   (sometimes `Managers:`).
-- `details` — `Event Dates: From <Mon DD, YYYY> to <Mon DD, YYYY>`, `Entry Deadline: <Mon DD, YYYY>`,
-  and Boys/Girls fee tables that repeat each division's birth cutoff beside its price. Take the
-  event's season from the dates here: they give it outright, so nothing has to infer a season from
-  game dates. Take the per-division cutoffs from `groups` instead, which is fetched anyway for its
-  flight links and lists the divisions that actually *ran* — a fee table lists the divisions
-  *offered* at registration, and the two need not agree (they did at event 130, all 17, but a
-  division in `groups` and absent from the fee table would be silently dropped). The page carries
-  no team or flight links, so the roster still comes from the flight and team pages. The other
-  pages are `fields`, `scoring-rules`, `event-rules` and `event-coaches`. The last lists attending
-  college coaches with their emails; do not store it.
+- `details` — two layouts, both read by `parse_event`. The current one (events 130 and 183 on
+  2026-12-01) writes `Event Date: <Mon DD, YYYY> to <Mon DD, YYYY>`, names the event in the `h1`
+  (the body's `h2` reads "Details") and has no fee tables. The older one, which the event-130
+  fixtures keep, writes `Event Dates: From <Mon DD, YYYY> to <Mon DD, YYYY>`, names the event in its
+  only `h2`, and has Boys/Girls fee tables that repeat each division's birth cutoff beside its
+  price. Take the event's season from the dates here: they give it outright, so nothing has to
+  infer a season from game dates. Take the per-division cutoffs from `groups`, which is fetched
+  anyway for its flight links and lists the divisions that actually *ran* — the older layout's fee
+  tables list the divisions *offered* at registration, and the two need not agree (they did at
+  event 130, all 17, but a division in `groups` and absent from the fee table would be silently
+  dropped). The page carries no team or flight links, so the roster still comes from the flight and
+  team pages. The other pages are `fields`, `scoring-rules`, `event-rules`, `event-coaches` and, on
+  the current layout, `birth-range`. `event-coaches` lists attending college coaches with their
+  emails; do not store it.
 
 Event ids and team ids are one platform-wide sequence, so a team id is unique without its
 subdomain. An event requested on the wrong subdomain redirects to that host's home page, which
@@ -854,18 +874,39 @@ club from team.
   Sporting), and a 19xx number does not: it is a founding year (`1974 Newark Fc, Ecnl RL B2012/13`),
   not a birth year. Both live in `_A2E_CLUB_STOP`, the Athletes2Events roster pass's own stop,
   because these rules are Athletes2Events only (owner, 2026-11-19); Tourney Central, HTG Sports,
-  Heartland and Demosphere keep the default `_CLUB_STOP`.
+  Heartland and Demosphere keep the default `_CLUB_STOP`. That stop also ends the club at a glued
+  EA league (`EA1`, `EA2`), as both stops do at `ECNL2`; the default one stops only at a bare `EA`.
 - A comma usually precedes the coach's surname, not the team name (`NSC EBU12, Oviedo`).
 - The state is the `(ST)` in the team page header.
 
 ### Matching Athletes2Events teams
 
-The gates in Provider Matcher Name Parsing below apply. This platform glues squad marks together:
+The gates in Provider Matcher Name Parsing below apply. This platform glues squad marks together.
+The readings below live in `_presplit` and `_squad_marks`, so the matchers built on this one
+(Tourney Central, Demosphere, Heartland, HTG Sports and YSSL) share them:
 
 - `RCL1`, `RCL 1` and `RCL-1` are one squad label (RCL is a team-name distinction here, not a
   league); count an RCL or N label only when both names carry one. `ECNL2` is ECNL squad 2, a squad
   number, so the squad-number rule below applies.
 - A squad letter glued to the age or year is a squad mark: `B-U10B`, `GU10A`, `B15C`.
+- `EA2` (also `EA 2`, `EA-2`) is EA's second league, a tier apart from EA, and a glued `EA1` is EA
+  itself: 190 stored GotSport names carry EA2 beside 640 plain EA (2026-12-01). `_presplit` writes
+  EA2 as one token, read as the tier `ea2` (`_TIER_EXTRA`), and `EA1` as `EA`. A spaced `EA 1` keeps
+  its number, because Tourney Central and its subclasses compare squad numbers only when both names
+  carry one.
+- `_presplit` splits a league tag run into a slash or hyphen band (`GA09/10`, or the RL of an
+  ECNL-RL written that way), so the club read from a stored name stops at the band as it does for
+  the spaced spelling.
+- Surf Cup lists a name's parts between commas (`LV Heat Surf, ECNL, B2009/10, Russell`). The shared
+  tier and colour readers do not split at a comma, so `ECNL,` reads as no tier and `ECNL-RL,` as
+  plain ECNL (the hyphen splits off `ECNL`, the comma hides `RL`). Event 183's dry run linked
+  ECNL-RL teams to ECNL rows that way, and teams whose tier went unread to rows naming none.
+  `_squad_marks` hands the shared reader the name with commas and brackets as spaces, so `(ECNL)`
+  and `GOLD(DPL)` read too. The importer's `split_club` still ends the club at the comma.
+- `_squad_marks` first drops a closing state tag (`without_state_tag`): with brackets read as
+  spaces, `(GA)` would read as Girls Academy and `(NE)` as northeast. 703 live stored names end in
+  `(GA)` (2026-12-01). It also leaves the birth-year band out, slash or hyphen, because the shared
+  reader splits `2009/10` and `09-10` at the separator and takes the `10` for squad 10.
 - Coach surnames and nicknames tell squads apart (`Delgado` against `Reyes`, `Attack` against
   `Bravo`), but no gate reads them for this platform, so such squads tie and go to review. The
   `_names_another_squad` hook is where one goes: off here, on for Heartland and HTG Sports through
@@ -903,8 +944,8 @@ HTG Sports through it) and for `YSSLGameMatcher`.
   An unnumbered or `1` squad links only a row with no number or a 1, and squad 2 or later links
   only its own number. Numbers are read with the club removed, so `7 Elite Academy` is not squad 7.
   Without the rule, `Sant Cruz United 14-15 Boys Blue` links `14/15 Boys Blue 2`, a squad that played
-  another tournament that weekend, ahead of the active `2015 Blue`. Glued labels (`EA2`, `NL1`,
-  `RCL2`) are not numbers.
+  another tournament that weekend, ahead of the active `2015 Blue`. A league (`EA2`) and glued squad
+  labels (`NL1`, `RCL2`) are not numbers.
 - Club names also match when only spacing and punctuation differ (`LeonFC` and `Leon FC`, `SoCal`
   and `So Cal`). The check is this matcher's own: `is_same_club` stays strict because the Affinity
   and Soccer Events Group matchers read it too.
@@ -942,6 +983,15 @@ HTG Sports through it) and for `YSSLGameMatcher`.
   so linked as `already_linked` without consulting the matcher; `off_board_links` still holds a
   link whose row sits on another board or gender than the team's name gives. Keep the DELETE that
   undoes them.
+- After each dry run, read the team report's `linked_existing` rows for a shared pattern, such as
+  several crossing tiers. Fix the gate that let them through, replay the fix as *Provider Matcher
+  Name Parsing* says, and rerun the dry run before handing any team to the owner: correcting such
+  links one by one leaves the cause for the next event (event 183, 2026-12-01; the comma rule
+  above).
+- A roster pass fetches every team page with a 1-3 s pause between pages (`--delay-min`,
+  `--delay-max`), about 3 seconds a team: event 183's 418-team dry run took about 22 minutes behind
+  the write guard, and `--execute` takes longer (2026-12-01). Run either in the background, with a
+  time limit of about twice the team count times 3 seconds.
 
 ## PlayMetrics Tournaments
 
@@ -1314,6 +1364,11 @@ browser User-Agent, no proxy and no bot challenge. `scripts/import_heartland.py`
   the division is one cohort, and is left out in Boys U-14/15.
 - A Heartland name stating two U-ages is left out, except `U18/19`: both sit on the u19 board, so the
   name states one (owner, 2026-11-14).
+- A linked team named by one birth year and no other number (`KC Atletico 2012B`) is filed on its
+  stored team's board when that board is one younger than the year's own, the band where the year is the
+  older one (2012/13 for 2012), and the genders match (`file_on_stored_board`, owner, 2026-11-30). Its
+  team report row reads `birth year 2012, linked team's board used`. Only Heartland does this; every
+  other driver's `off_board_links` refuses a link off the board its own reading gives.
 - A division and subdivision the league does not run answers a "Select Subdivision Error" page of about
   350 bytes, which names an administrator's email: scrub it from any fixture. The Premier form lists U-9
   to U-17 by year plus the combined U-14/15 and U-18/19, subdivisions 1-13. A division can answer only the
@@ -1446,7 +1501,9 @@ published. Teams held as conflicts are reported and do not turn the run red; a f
 Each state association has a site at `<site>.sportsaffinity.com`, public HTML behind Incapsula. The first hit answers
 a 302 to the same URL plus cookies, so use `requests`, which keeps cookies across a redirect; `curl` without a cookie
 jar loops. `scripts/scrape_affinity_or_tournament.py` is the shared engine, and the WA scraper is a separate copy. A new
-state runs weekly on Sunday night by default, as a copy of `hi-scraper.yml`. Its cron has to fire at or after `HARD_STOP_AT`
+state runs weekly on Sunday night by default, as a copy of `hi-scraper.yml` with its look-back set to the other states'
+7 (the `days_back` input default and the `${DAYS_BACK_INPUT:-21}` fallbacks, which scheduled runs use) unless that
+league also posts scores late. Its cron has to fire at or after `HARD_STOP_AT`
 (`scripts/team_cleanup/apply_stage.py`), and the workflow joins `WRITER_WORKFLOWS` there.
 
 ### Finding a state's leagues
@@ -1488,7 +1545,9 @@ state runs weekly on Sunday night by default, as a copy of `hi-scraper.yml`. Its
 - The weekly workflows default `DAYS_BACK` to 7, and the engine drops a past game whose score is still blank, so a score
   the league posts after the next weekly run falls outside every later window and never lands. The window only filters
   rows: `main()` in `scrape_affinity_or_tournament.py`, which the GA, HI and UT scrapers reuse, reads every matched
-  flight whatever the window. A wider look-back therefore costs no extra page loads. To catch up, dispatch the state's
+  flight whatever the window. A wider look-back therefore costs no extra page loads. `hi-scraper.yml` defaults to 21,
+  because HYSA posts scores more than a week after its games (owner, 2026-12-03). The daily job check's Unscored games
+  line flags a scheduled provider whose recent games are mostly unscored (thresholds in `scripts/check_scheduled_jobs.py`). To catch up, dispatch the state's
   workflow once with a larger window (`gh workflow run or-scraper.yml --ref main -f days_back=60`). The import fills a
   stored blank in place, except where the team's provider id now points at another team row; then it adds a row beside
   the old blank. Confirm from the data, not the run log: unhidden past blanks fall and no second copy of a game appears.
@@ -1737,7 +1796,7 @@ anchor into that file went stale in the same commit.
   naming no squad.
 - **The shared name helpers live in `src/models/tournament_name_gates.py`**, which Soccer
   Events Group and Athletes2Events both import: `canonical_team_name`, `club_from_team_name`,
-  `without_club`, `tier_tokens`, `is_boys`, `squad_marks` and `squads_conflict`, the
+  `without_club`, `without_state_tag`, `tier_tokens`, `is_boys`, `squad_marks` and `squads_conflict`, the
   single-word readers `AGE_WORD`, `begins` and `initials`, and `squad_numbers` with
   `squad_number_fits`: take a new provider's ages, abbreviations, club initials and squad
   numbers from these rather than writing another copy. Two hooks keep
@@ -1746,8 +1805,9 @@ anchor into that file went stale in the same commit.
   empty, and `TOURNAMENT_TIER_TOKENS` (`pre`, `aspire`, `ea`, `ad`, `hd`) is in neither
   `squad_name_gates.TIER_TOKENS` nor that default, so a bare call stops telling "GA Aspire" from
   "GA" and "Pre-ECNL" from "ECNL". Each matcher wraps the shared `squad_marks` in a local one
-  that binds it; emptying that binding flips 9 of the 16 parametrized tier cases in
-  `tests/unit/test_soccereventsgroup_matcher.py` (measured).
+  that binds it (Athletes2Events binds `_TIER_EXTRA`, that set plus `ea2`); emptying that binding
+  flips 9 of the 16 parametrized tier cases in `tests/unit/test_soccereventsgroup_matcher.py`
+  (measured).
   `scripts/import_soccereventsgroup_event.py` imports `canonical_team_name` from the matcher
   module rather than from the gates module, so that re-export is load-bearing.
 - **A club the host writes under another name must be stripped from both sides.** Where the
@@ -1826,6 +1886,13 @@ with the live teams (`is_deprecated` false) on the same `age_group` and `gender`
 query does it: a `VALUES` CTE over the created rows, joined to `teams` on those columns and kept
 where `similarity(lower(t.team_name), lower(c.name)) >= 0.55`. Treat 0.55 as a starting point; it
 surfaced every pair confirmed among the created teams at the 2026 Heartland Invitational.
+
+It scores a created name with no club far below 0.55 against a stored name that starts with one:
+Athletes2Events event 183's `BU15 Black N1` scored 0.26 against Apple Valley SC Storm N1 Black,
+which already held an approved Athletes2Events alias under another team id (2026-12-01). For a
+created row with a blank club, also compare the squad words left after each stored row's club
+(`N1 Black`), the board's rows already holding an alias from the same provider, and the coach, read
+from an earlier event's team report or a surname in the stored name (`teams` has no coach column).
 
 A hit is a candidate the matcher's gates refused, not a confirmed duplicate: a club's other squads
 match by name as well. Five of the pairs confirmed there had failed the club gate alone, linking as
@@ -2065,6 +2132,16 @@ def parse_team_page(html: str) -> Optional[dict]:
         logger.warning(f"Parse error: {e}")
         return None  # Return None, don't crash
 ```
+
+### Provider text in an Actions log
+
+A scheduled scraper's output is a public Actions log, and the runner reads any stdout or stderr line starting with
+`::` (after leading whitespace) as a workflow command. Collapse every message that can carry provider text (a club
+name, a feed key, an exception message quoting either) to one line before printing it, and replace markup characters
+when the line also reaches the job summary. `repr()` and `!r` escape a newline, so switching an f-string from a repr
+to the raw value reopens forged `::error::` lines; a squad-clash message did exactly that during the 2026-12-03 Kitman
+change. `_public_line` in `scripts/scrape_mlsnext_kitman.py` is the shipped form, used for the Kitman event-file skip
+warning and the fatal `ERROR:` line. Keep provider ids out of these lines too, per CLAUDE.md's public-log rule.
 
 ## Data Extraction Pattern
 

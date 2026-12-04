@@ -6,7 +6,7 @@ import { subscribeFreeLead, enrollInAutomation } from '@/lib/beehiiv';
 import { LAST_GAMES_SHOWN, formatRecentRecord, topPercent } from '@/lib/reports/report-card';
 import { api } from '@/lib/api';
 import { isValidUuid, isValidEmail } from '@/lib/validation';
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { renderToBuffer } from '@react-pdf/renderer';
 import { TeamReportCard } from '@/lib/pdf';
 import type { ReportCardGame, ReportCardNextGame } from '@/lib/pdf';
@@ -266,10 +266,8 @@ export async function POST(request: NextRequest) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const pdfBuffer = await renderToBuffer(pdfElement as any);
 
-    // Save lead to database (non-blocking pattern)
-    supabase
-      .from('report_card_leads')
-      .insert([
+    after(async () => {
+      const { error: insertError } = await supabase.from('report_card_leads').insert([
         {
           email: normalizedEmail,
           team_id: teamId,
@@ -277,50 +275,52 @@ export async function POST(request: NextRequest) {
           role: role || null,
           source: 'report-card',
         },
-      ])
-      .then(({ error: insertError }) => {
-        if (insertError) console.error('Failed to save report card lead:', insertError);
-      });
-
-    // Sync lead to Beehiiv as free-tier subscriber for nurture automation (non-blocking).
-    // Then explicitly enroll in the report-card automation so existing subscribers
-    // (newsletter signups, Stripe premium-tier syncs) also enter the sequence — the
-    // create-subscription branch only fires for brand-new emails.
-    const reportCardAutomationId = process.env.BEEHIIV_REPORT_CARD_AUTOMATION_ID;
-    subscribeFreeLead(normalizedEmail, {
-      teamName: team.team_name,
-      clubName: team.club_name,
-      state: team.state_code,
-      ageGroup: team.age_group,
-      gender: team.gender,
-      role: role || null,
-    })
-      .then(() => {
-        if (reportCardAutomationId) {
-          return enrollInAutomation(normalizedEmail, reportCardAutomationId);
-        }
-      })
-      .catch((err) => {
-        console.error('Failed to sync report card lead to Beehiiv:', err);
-      });
-
-    // Send email with PDF attachment (non-blocking)
-    sendReportCardEmail({
-      email: normalizedEmail,
-      teamId: team.team_id_master,
-      teamName: team.team_name,
-      rankNational: ranking.rank_in_cohort_final,
-      rankState: rankInState,
-      state: team.state_code,
-      powerScore: ranking.power_score_final,
-      topPct: totalNational != null ? topPercent(ranking.rank_in_cohort_final, totalNational) : null,
-      record: formatRecentRecord(ranking),
-      rankChange30d: ranking.rank_change_30d ?? null,
-      gamesLabel,
-      pdfBuffer: Buffer.from(pdfBuffer),
-    }).catch((err) => {
-      console.error('Failed to send report card email:', err);
+      ]);
+      if (insertError) console.error('Failed to save report card lead:', insertError);
     });
+
+    // Sync lead to Beehiiv as free-tier subscriber for nurture automation, then enroll
+    // in the report-card automation, whose only trigger is Add by API, so this is how
+    // every lead enters it. A current customer is left out: the sequence's last step
+    // sets every member's lifecycle to free_drip.
+    const reportCardAutomationId = process.env.BEEHIIV_REPORT_CARD_AUTOMATION_ID;
+    after(
+      subscribeFreeLead(normalizedEmail, {
+        teamName: team.team_name,
+        clubName: team.club_name,
+        state: team.state_code,
+        ageGroup: team.age_group,
+        gender: team.gender,
+        role: role || null,
+      })
+        .then((result) => {
+          if (result === 'lead' && reportCardAutomationId) {
+            return enrollInAutomation(normalizedEmail, reportCardAutomationId);
+          }
+        })
+        .catch((err) => {
+          console.error('Failed to sync report card lead to Beehiiv:', err);
+        })
+    );
+
+    after(
+      sendReportCardEmail({
+        email: normalizedEmail,
+        teamId: team.team_id_master,
+        teamName: team.team_name,
+        rankNational: ranking.rank_in_cohort_final,
+        rankState: rankInState,
+        state: team.state_code,
+        powerScore: ranking.power_score_final,
+        topPct: totalNational != null ? topPercent(ranking.rank_in_cohort_final, totalNational) : null,
+        record: formatRecentRecord(ranking),
+        rankChange30d: ranking.rank_change_30d ?? null,
+        gamesLabel,
+        pdfBuffer: Buffer.from(pdfBuffer),
+      }).catch((err) => {
+        console.error('Failed to send report card email:', err);
+      })
+    );
 
     return NextResponse.json({ success: true, message: 'Report card sent! Check your inbox.' }, { status: 201 });
   } catch (error) {

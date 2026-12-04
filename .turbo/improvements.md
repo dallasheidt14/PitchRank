@@ -283,6 +283,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: After `teamDisplayName` (branch `show-team-name-in-rankings`) the flag's only reader is `utils.ts:192` inside `composeTeamDisplay`, reachable only when `team_name` is blank or `unknown_`-prefixed. Production count of teams meeting both conditions was 0 on 2026-08-27; only a newly scraped modular11 team makes it nonzero, and in that window it is actively harmful — it forces `return team.team_name`, rendering the literal `unknown_12345` instead of the club-composed label. Supersedes IMP-034. Not urgent: `useTeamSearch` has a module-level 10-minute cache, so its ~3 serial PostgREST round-trips cost once per session, not per search. Remove all three writers together — deleting only the `useTeamSearch` fetch leaves the field populated on some paths and not others.
 - **Noted**: 2026-08-27
 - **Update (2026-10-12)**: `useTeamSearch` no longer writes the flag, so `fetchModular11TeamIds` and the cost behind "Not urgent" are gone. That leaves the split the Why warns about (search rows never carry the flag; `frontend/lib/api.ts` and `frontend/lib/matchPredictionService.ts` still set it, and the rankings RPCs keep it on `RankingRow`), but in the harmless direction, since the flag only ever forced the raw `unknown_` name.
+- **Update (2026-12-02)**: `rankingsName` in `frontend/lib/rankingsDisplayName.ts` now reads the flag too: a row with it counts as MLS NEXT beside the `MLS_NEXT_HD`/`MLS_NEXT_AD` league check and keeps `teamDisplayName`'s name on the rankings boards. Removing the flag must keep that league check, or drop this reader deliberately.
 
 ### No tests anywhere under components/infographics/
 
@@ -305,6 +306,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `ScopedTeamSelector` is a near-clone of `TeamSelector` — same `highlightMatch`, same `selectedIndex` keyboard model, same markup — but hand-rolls its row label three different ways and has no `aria-label` at all, where its three siblings do. Pitfall 10 lists only the three `useTeamSearch` consumers, so this fourth surface is missed by exactly the grep the pitfall tells you to run; it fetches `/api/teams/search`, whose select list returns neither `league` nor `distinction`.
 - **Noted**: 2026-08-27
 - **Update (2026-10-12)**: Re-anchored: `/api/teams/search` calls the `search_teams` RPC, which returns `league`, `distinction` and `is_ranked`, so the `route.ts:33` select list and `useTeamSearch.ts:90` no longer exist; the row label is now `ScopedTeamSelector.tsx:123,214-219,230-231`. Pitfall 10 names this component and `MergeTeamsDialog`, which also fetches the route itself with its own row type and, unlike this one, has no guard against an older response landing last. `useTeamSearch` cannot replace either as it stands: it takes only `{ limit, excludeId }` and caches by query and limit, while both send `ageGroup`, `gender` and `stateCode`.
+- **Update (2026-12-03)**: `useTeamSearch` also takes a `cohort` now, but it only reorders the rows it reads (that age and gender first) and filters nothing, so it is still no substitute for the server-side `ageGroup`/`gender`/`stateCode` filter these two send.
 
 ### Clamp the Top10 infographic preview so it matches the canvas export
 
@@ -753,6 +755,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `.github/workflows/refresh-team-scrape-activity.yml`, `.github/workflows/enqueue-discovery.yml`, `.github/workflows/enqueue-safety-net.yml`
 - **Why**: `refresh_team_scrape_activity` recomputes the four `teams` columns the scrape-eligibility functions read, and the Sunday crons are ordered around it deliberately -- refresh 12:19, discovery 14:41, safety net 16:56 -- so both selectors read fresh values. Nothing enforces that ordering as a dependency. When the refresh died at page 0 on 2026-08-30 and 2026-09-06 it wrote nothing, and both downstream jobs still ran and still succeeded, selecting on values up to a week stale. Verified from run times: the whole Sunday chain is delayed 2-4 hours by GitHub's scheduler but its *relative* order held both weeks, so the ordering assumption is sound and only the failure case is unhandled. Impact is a week of mis-targeted enqueues -- teams that became active look idle and are passed over, retired ones look live and are queued -- self-correcting the following Sunday, and bounded by the fixed `--limit` on every selector, so the volume never changes. #1097 closed the refresh's own failure mode by retrying a stalled page three times, which makes this rarer but not impossible. Options: have the refresh write a freshness marker the enqueue jobs assert on, or make them `workflow_run` consumers of it rather than independent crons. Worth deciding only if a scheduled refresh fails again now that the retry is in.
 - **Noted**: 2026-09-07
+- **Update (2026-11-30)**: The refresh now runs daily (`19 12 * * *`) and writes six columns, adding `own_scraped_at` and `sighted_at`. The drainers' top-up reads `last_played_at`, `own_scraped_at` and `sighted_at` on every run, so a failed refresh now also leaves the top-up reading stale values. The effect is small: a team the top-up can take is past its 14-day `last_scraped_at` gate, and nearly every write that moves those columns also stamps that gate (a merge or a later score fill does not), so the team has usually had two weeks of refreshes. Branch `feat/smarter-scrape-selection`.
 
 ### v53e sets four `total_*` columns that the rankings_full adapter then drops
 
@@ -995,16 +998,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: The guard drops an `AL` answer only when the team's name, club or a place word in its name disagrees. A team in `--probe-unclubbed` has no club-mates and often no place word, so AL goes through. 2026-09-14 rehearsal (ledger answers, no calls): "MAFC 2017 Royal" TX→AL auto-apply (all 4 opponents TX), and an "Arlington Soccer Association" team confirmed as AL (all 3 opponents VA). Both were withheld by hand. Needs a rule for AL with no local reading that doesn't also block real Alabama teams.
 - **Noted**: 2026-09-14
 
-### Pin the find_topup_teams and refresh RPC REVOKE and GRANT as whole statements
-
-- **ID**: IMP-229
-- **Status**: open
-- **Type**: direct
-- **Category**: testing
-- **Where**: `test_topup_is_locked_down_to_service_role` and `test_refresh_is_locked_down_to_service_role` in `tests/unit/test_scrape_activity_predicate.py`
-- **Why**: The top-up test asserts four separate substrings of the newest migration defining `find_topup_teams` (a SECURITY DEFINER RPC), so `TO service_role, anon;` still contains `TO service_role`, and nothing checks for an extra `GRANT EXECUTE ... TO authenticated` line; both stay green. Nothing is exposed today (live ACL 2026-09-15: `postgres` and `service_role` only). Assert each full-signature REVOKE and GRANT through its closing `;`, against `_executable` text, and that no other GRANT on the function appears. The refresh test pins the signature but has the same two holes, so fix both together. Surfaced by review of the top-up timeout fix.
-- **Noted**: 2026-09-15
-
 ### Base matcher review-queue and alias writes fail without the caller knowing
 
 - **ID**: IMP-230
@@ -1163,6 +1156,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `frontend/app/api/stripe/webhook/route.ts` (`handleCheckoutCompleted` enrollment dedupe, `handleInvoicePaid` paid routing, `handleSubscriptionUpdated` reactivation branch)
 - **Why**: The stored `cancel_at_period_end` flag is how the webhook detects a canceling or reactivation transition, and two orderings still misroute. A checkout event retried after fulfillment that finds a newly scheduled cancellation stores the flag and sets lifecycle `canceling`, but enrollment is skipped because `priorStatus` equals the status, so Cancellation Save never starts and the later update sees no change. And `handleInvoicePaid` routes a trialing or past_due subscriber to `paid` without clearing a stored flag, so if it lands before the update that removed the cancellation, the update routes `paid` again and starts a second Paid Drip journey. Both need delayed, out-of-order delivery; the owner chose to ship without them (PR #1162 review).
 - **Noted**: 2026-09-16
+- **Update (2026-11-30)**: `handleInvoicePaid` now routes any subscriber Beehiiv does not read as `paid` or `canceling`, so the second ordering can still re-route `paid`; Paid Drip allows one enrollment per subscriber, so the repeat does not start a second journey.
 
 ### Fix blog FAQ schema/body drift and add a question→answer parity test
 
@@ -1248,6 +1242,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `EMAIL_REGEX` backtracks quadratically on a long malformed value (node, 2026-09-17: 16 KB 48 ms, 32 KB 188 ms, 64 KB 731 ms), and these public routes run it with no length cap, so a large body ties up the function. They also read the body with `request.json()` / `parseJsonBody`, which parse a `text/plain` body, so another site can post to them from visitors' browsers with no CORS preflight. `/api/matchbalance-inquiry` already caps the email at 254 characters and returns 415 without `Content-Type: application/json`; capping inside `isValidEmail` would cover every caller.
 - **Noted**: 2026-09-17
 - **Update (2026-11-11)**: `/api/reports/team-card` now returns 415 without `Content-Type: application/json` and refuses an email over 254 characters before `isValidEmail` (branch `feat/report-card-redesign`), capped at the route to keep that change to one route; capping inside `isValidEmail` would still cover the other two. The feedback and newsletter routes still have neither guard.
+- **Update (2026-11-27)**: `/api/newsletter` now has both, the same way: 415 without `Content-Type: application/json` and a 254-character cap before `isValidEmail` (branch `fix/beehiiv-sync-gaps`). Only `/api/feedback` is left.
 
 ### Match each side of an imported game at its own cohort, not the game's
 
@@ -1388,6 +1383,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: reliability
 - **Where**: `scripts/backfill_state_from_team_name.py:state_from_name` (beside `_PLACE_PREFIX` and `FALSE_FRIENDS`); the guard to move is `names_a_place` (with `PLACE_SUFFIXES` and `STATE_NAMED_TOWNS`) in `scripts/review_state_queue_by_name.py`
 - **Why**: `state_from_name` reads "Washington County SC - U14" and "Washington City FC" as WA (verified 2026-09-22), so the weekly sweep's Tier C keeps proposing those moves and only the queue-review script knows to leave them. Moving the suffix check into the shared reader fixes every caller, but it changes what the scheduled sweep proposes, so measure the blast radius first. It was held out of the 2026-09-22 queue-review change because the owner asked to leave the weekly job's decisions alone.
+- **Update (2026-12-03)**: only the `PLACE_SUFFIXES` half of `names_a_place` can move into `state_from_name`. The `STATE_NAMED_TOWNS` half reads the team's stored state and the queue row's proposal and tier, which a text-only reader does not have.
 - **Noted**: 2026-09-22
 
 ### Doorway C pairs only on club equality, so a club spelled two ways stays invisible
@@ -2796,6 +2792,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the club gate in `Athletes2EventsGameMatcher._fuzzy_match_once` (`src/models/athletes2events_matcher.py`), inherited by `TourneyCentralGameMatcher`, `DemosphereGameMatcher` and `HtgSportsGameMatcher`
 - **Why**: `club_from_team_name` takes the words before the first age token, so the stored `SPORTING BV Real Madrid 16/17` reads club `SPORTING BV Real Madrid`; its `club_name` is `Sporting Blue Valley`; neither equals HTG's `SPORTING BV`, so the existing team is skipped and a duplicate is created. Measured 2026-11-09 on the two Heartland HTG events: 4 of 274 would-be new teams had an existing team of the same name (one with its words reordered, `North Surf ECNL RL B2013/14`, was left to be created), and two more a near-identical one (`SPORTING BV Academy 15`, `SPORTING BV Pre-NAL 15`). Accepting a stored name that starts with a 2+-word provider club linked only 6 more and sent 18 weak reviews pairing different Sporting BV nickname squads, so that variant is not the fix; five of these teams were linked by hand with `manual` aliases instead.
 - **Noted**: 2026-11-09
+- **Update (2026-12-01)**: Athletes2Events shows it too. Event 183's guarded dry run created `Fire FC Premier 09G` (u19 Female UT) and `Cal Magic N1 B2010/11 East (CA)` (u16 Male CA) although live rows carry exactly those names on the same board and state, filed under the longer clubs `Fire FC Utah` and `California Magic Soccer Club`.
 
 ### Pin that a roster-pass provider's pipeline branch never builds a team-creating matcher
 
@@ -3185,6 +3182,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `squad_marks("Lincoln City FC N1 B2012/13 (NE)")` returns `directions={"northeast"}` (checked 2026-11-16), so `squads_conflict` refuses that stored row for "LCFC U14 Boys National N1" and a guarded dry run of HTG event 14130 would create a duplicate. 69 live team names end in a direction-shaped parenthesised tag, 51 in KS/MO/NE/IA/OK/AR. Strip a trailing parenthesised two-letter state code before reading squad marks, and before the squad-word reader, where `ne` against the team's `National` refuses the same row by itself.
 - **Noted**: 2026-11-16
 - **Update (2026-11-16)**: the squad-word reader now drops a trailing bracketed US state code (`_without_state_tag` in `src/models/squad_word_rules.py`); the shared squad gate still reads `(NE)` as northeast.
+- **Update (2026-12-01)**: the helper moved to `without_state_tag` in `src/models/tournament_name_gates.py`, and Athletes2Events' `_squad_marks` drops a closing state tag before the shared gate, so Athletes2Events, Tourney Central, HTG Sports, Heartland, Demosphere and YSSL no longer read `(NE)` as northeast. Soccer Events Group's `squad_marks` still does, and also reads the `10` of a `2009/10` band as squad 10 (`FC Lake County 09/10 Select` -> 10), which Athletes2Events now masks (`_BIRTH_YEAR_BAND`). Owner chose to leave Soccer Events Group for its own change with a replay of its events.
 
 ### Let the drivers tell the squad-word rules where a club spelling came from
 
@@ -3346,6 +3344,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `squad_numbers` and `squad_number_fits` in `src/models/tournament_name_gates.py`, read in `_fuzzy_match_once`'s candidate loop; `_presplit` in `src/models/athletes2events_matcher.py`
 - **Why**: `squad_numbers` skips a digit glued to a label (`EA2`, `NL1`, `RCL2` are pinned as non-numbers) and `NL` is not a tier word, so the one-sided rule reads `NL2` as unnumbered: on the matcher's test double `Legends G2010/11 NL2` auto-links a stored `... NL 1` (fuzzy_auto 1.0) over `... NL 2` (reproduced 2026-11-19; origin/main sends it to review). Over the 860 saved event 130/137/198 names, glued label digits appear only as `EA2` (9), `MLS2` (1) and `NL1` (1): `EA2`/`MLS2` cannot reach it because a spaced stored form reads the EA/MLS tier the glued form lacks, and `NL1` reads correctly as squad 1. Not taken: treating a glued side as unknown (a reviewer's experiment showed it lets `EA2 Blue` auto-link `EA2 Blue 2`), and reading every glued digit as a number (changes the EA2 teams' current links; whether `EA2` names a squad or a division is unverified). A fix needs its own case table and the owner's reading of `EA2`/`NL2`.
 - **Noted**: 2026-11-19
+- **Update (2026-12-01)**: `EA2` now reads as its own league tier `ea2` on both sides (`_presplit` joins `EA 2`/`EA-2` into `EA2` and folds a glued `EA1` to `EA`; `_TIER_EXTRA` in `src/models/athletes2events_matcher.py`), settled as a league from 190 stored GotSport names carrying EA2 beside 640 plain EA, so EA2 is out of this entry; `NL2` and `MLS2` remain.
 
 ### Find why a Compare capture test fails in the full suite but passes alone
 
@@ -3378,6 +3377,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the log output and artifact uploads of the scraping and unknown-opponent workflows; the call sites are listed in `.turbo/private/actions-provider-id-exposure.md` in the main checkout
 - **Why**: This repo is public, and its run logs and artifacts carry GotSport team ids beside our team ids, which the database hides from the public key. The owner chose one repo-wide fix over trimming single workflows.
 - **Noted**: 2026-11-20
+- **Update (2026-12-03)**: Kitman ids leak the same way. `mlsnext-kitman-scraper.yml`'s "Upload MLS NEXT output" step (`if: always()`) uploads all of `data/mlsnext_kitman/` on every run, and that folder includes `match_report.csv` (`provider_team_id` and `key` beside `candidate_ids`) and `handback.csv` (`provider_team_id` beside `pitchrank_team_id`). Checked against a guarded dry run's output files that day. Include this workflow in the repo-wide fix.
 
 ### Name National 1 and EA in the cohort boards' "Which leagues are tracked" answer
 
@@ -3635,3 +3635,266 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `evaluate_workflow` (the `due is None` branch) and `subject` in `scripts/check_scheduled_jobs.py`
 - **Why**: A workflow reads "awaiting its first scheduled run" until its first due time plus grace has passed (`latest_due` returns None), even when that run already fired and did its work. And `subject` counts every `kind == "problem"` finding, which includes the "Check incomplete" lines (`incomplete_finding` keeps the default kind), so a day with one unreadable source reads "1 problem" while the log's count line says "problems 0, incomplete 1". Both checked in the code 2026-11-25.
 - **Noted**: 2026-11-25
+
+### Let a signed-in parent's report-card request save its lead row
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the `report_card_leads` insert policy in `supabase/migrations/20260329000000_create_report_card_leads.sql`; the lead insert in `POST` of `frontend/app/api/reports/team-card/route.ts`
+- **Why**: The table's only policy is "Allow anonymous inserts" for `anon` (read from live `pg_policies` 2026-11-25), and the route inserts with the cookie-bound `createServerSupabase` client. So a signed-in parent's row is refused and only logged as "Failed to save report card lead"; they still get the report and the Beehiiv sync. Lead counts therefore miss signed-in requesters.
+- **Noted**: 2026-11-25
+
+### Hand the match-prediction shadow log to after()
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the `void maybeLogMatchPredictionShadow(...)` call in `POST` of `frontend/app/api/match-prediction/route.ts`
+- **Why**: It starts before the response and may still be pending when the route returns, the pattern that kept report-card leads from reaching Beehiiv: Vercel freezes the function once it responds, so shadow-log rows can stall or die. It only writes when `ENABLE_MATCH_PREDICTION_SHADOW_LOGGING === 'true'`; whether that is set in production was not checked. Wrap it in `after()` from `next/server`, as the report-card and newsletter routes do.
+- **Noted**: 2026-11-25
+
+### Share one getInvoiceSubscriptionId between the webhook and the cash forecast
+
+- **Type**: direct
+- **Category**: refactor
+- **Where**: `getInvoiceSubscriptionId` in `frontend/app/api/stripe/webhook/route.ts` and in `frontend/lib/admin/month-projection.ts`; `frontend/lib/stripe/server.ts`, beside `extractPeriodEnd`, as the home
+- **Why**: Two private copies share a name but fall back differently: the webhook's to the pre-basil top-level `invoice.subscription`, the forecast's to line items. For an invoice whose subscription shows only on a line item, the webhook's `invoice.paid` returns early as for a one-time payment, while its `invoice.payment_failed` skips the ended-subscription check and carries on into Dunning. One exported helper covering parent, then line items, then the legacy field would serve both. `extractPeriodEnd`'s comment there names the wrong API versions (dahlia/clover; the move was 2025-03-31.basil), so fix it in the same pass.
+- **Noted**: 2026-11-25
+
+### Find out whether the first card-decline email is being skipped
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `handleSubscriptionUpdated` and the `prior.status === 'past_due'` re-delivery check in `handleInvoicePaymentFailed`, `frontend/app/api/stripe/webhook/route.ts`
+- **Why**: `handleSubscriptionUpdated` stores the retrieved status, so a failed renewal writes `past_due`, and the failed-invoice handler treats a stored `past_due` as a re-delivery and returns before enrolling Dunning. If Stripe's `customer.subscription.updated` is handled before the first `invoice.payment_failed`, the first "update your card" email never goes out. A failed-card subscription checked 2026-11-25 had no Dunning journey until it ended. Count failed-card subscriptions with no Dunning journey at their first failure (keep the count out of this file), then pick a fix; telling a first delivery from a re-delivery likely needs a record of which invoice already enrolled.
+- **Noted**: 2026-11-27
+- **Update (2026-11-30)**: `invoice.paid` had the same stored-status gap (a trial's `customer.subscription.updated` arrives about an hour before the charge) and now decides from the Beehiiv lifecycle through `setLifecycle`'s `unlessAlready`. The same read is a candidate here, with a limit: a lifecycle already `past_due` shows that an earlier event wrote it, not which invoice that was or that Dunning enrolled.
+
+### Share one JSON content-type check across the public routes
+
+- **Type**: direct
+- **Category**: refactor
+- **Where**: the `content-type` 415 check in `POST` of `frontend/app/api/newsletter/route.ts`, `frontend/app/api/reports/team-card/route.ts`, `frontend/app/api/matchbalance-inquiry/route.ts` and `frontend/app/api/stripe/checkout-login/route.ts`
+- **Why**: All four copy the same `startsWith('application/json')` test, so a fix reaches one copy. A shared predicate in `frontend/lib/api/` could also compare the media type before `;` exactly, which would stop accepting `application/jsonp` (harmless today, since a browser must preflight that type).
+- **Noted**: 2026-11-27
+
+### Top up a partly filled drainer batch, not only an empty one
+
+- **Type**: direct
+- **Category**: performance
+- **Where**: `process_all` and `process_topup_teams` in `scripts/process_missing_games.py`
+- **Why**: `process_all` calls `process_topup_teams` only when `get_pending_requests` returns no rows, so a run that finds 1-39 queued teams scrapes just those and leaves the rest of its 40 slots unused. On 2026-11-26/27, 4 of 48 hours averaged about 11 queued teams and 51 scrapes, against about 85 scrapes in hours with no queue. Top-ups found about 0.6 new games per scrape in the week of 2026-11-24. Fill the shortfall with `_fetch_topup_teams`, excluding the queued team ids, as `drain_queue` already does for Clear Queue.
+- **Noted**: 2026-11-30
+
+### Create teams for unmatched GotSport opponents more often than weekly
+
+- **Type**: plan
+- **Category**: feature
+- **Where**: `scripts/discover_teams_from_opponents.py`, run only by `.github/workflows/unknown-opponent-hygiene-weekly.yml` (Tuesdays)
+- **Why**: In the 2026-11-24..30 scrape review, `new_team` requests (almost all created by this stage; the admin create-team route adds a few) were the best producer: 858 scrapes, 87% found new games, 2.82 games per scrape. The daily opponent-frontier runs on 11-29 and 11-30 each saw 1,000-2,200 saved game rows whose opponent has no team (`opponent_master_null`), and those wait up to a week. Discovery looks GotSport team details up through `TeamDetailsPacer`, so measure its lookup volume and block rate before raising the cadence.
+- **Noted**: 2026-11-30
+
+### Let the drainers' top-up take a freshly sighted team without the 14-day wait
+
+- **Type**: plan
+- **Category**: performance
+- **Where**: `find_topup_teams` (the `last_scraped_at < p_cutoff` gate) in `supabase/migrations/20261201120100_scrape_selectors_read_own_scrapes_and_sightings.sql`; `_update_team_scrape_dates` in `src/etl/enhanced_pipeline.py`
+- **Why**: The importer stamps `last_scraped_at` on both teams of every game it saves, so the game that sights a team also holds it out of the top-up for 14 days. Gating on our own scrapes (`own_scraped_at`) would admit a team we last scraped ourselves more than 14 days ago the day after it is sighted; a team with no own scrape on record needs its own rule, since falling back to `last_scraped_at` keeps it waiting. The owner kept the wait on 2026-11-30 because the sighted teams' 66% hit rate and 1.49 games per scrape were measured with it. The faster version is unmeasured, overlaps the opponent-frontier job's rescrape list, and needs the top-up query re-timed.
+- **Noted**: 2026-11-30
+
+### Count only our own scrapes in the viewed-team and yesterday-game cooldowns
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scraped_within_cooldown` and `DEFAULT_COOLDOWN_HOURS` in `scripts/enqueue_viewed_teams.py`; `scraped_today` in `scripts/enqueue_yesterday_games.py`
+- **Why**: Both read `teams.last_scraped_at`, which the importer also stamps when an opponent's page is scraped, so a team can be skipped for a scrape we never made. `find_recently_active_teams` already counts only our own GotSport success/partial `team_scrape_log` rows, merge-resolved, through its `recent_own` CTE (`20261201120100`); mirror it.
+- **Noted**: 2026-11-30
+
+### Read every grant form PostgreSQL accepts in the shared function-grant replay
+
+- **Type**: direct
+- **Category**: testing
+- **Where**: `_function_grantees` in `tests/unit/test_public_column_grants_migration.py` (and `_signature` in `tests/unit/test_scrape_requests_rls_migration.py`), used by `test_the_owner_run_writers_are_closed_to_the_browser_roles` in `tests/unit/test_browser_write_grants_migration.py`
+- **Why**: It matches a function only when its name is followed by an argument list, and `_signature` compares type spellings literally (`int, bool` is not `integer, boolean`), so a later GRANT with no argument list or with alias types, a grant ON ROUTINE, or a DROP with no argument list followed by a plain CREATE leaves the guard green. A 2026-11-30 security review wrote eight such later migrations and saw each pass while local PostgreSQL 17 let a browser role execute (reported by review); the no-argument-list form already appears in existing migrations. The three scrape RPCs have their own "no later migration names them" guard; every other owner-run function relies on this helper alone.
+- **Noted**: 2026-11-30
+
+### Require a sighting to be more than a day newer than our scrape in the opponent-frontier rescrape list
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `select_targets` in `scripts/enqueue_opponent_frontier.py` (the `t > newest` count of later sightings)
+- **Why**: `drain_queue.py` logs a Clear Queue batch's scrapes before importing it, so a game between two teams scraped in one batch is saved after both log rows, up to hours later, and counts as a new sighting of the team whose page did not supply it. `find_topup_teams` requires a sighting more than a day newer than our own scrape for this reason (migration `20261201120100`); the rescrape list compares with no margin.
+- **Noted**: 2026-11-30
+
+### Decide how long to keep ranking input archives in Storage
+
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `publish_archive` in `src/rankings/archive_storage.py`, run by the "Preserve verified prediction inputs privately" step of `.github/workflows/calculate-rankings.yml`; Storage bucket `prediction-input-archives`
+- **Why**: Nothing removes old archives, and a weekly ranking run adds a lot of new objects. Objects are content-addressed, but most games, teams and explainability pages change every week. Measured in `storage.objects`: the 2026-11-24 run created about 19,700 new objects (about 935 MB) before the job's time limit stopped it. Measure one complete run once the parallel upload finishes one, then choose a retention rule or archive fewer tables.
+- **Noted**: 2026-11-30
+
+### Stop enrolling a lifecycle automation when the lifecycle write failed
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `syncLifecycle` (its unguarded callers `handleSubscriptionUpdated`, `handleInvoicePaymentFailed` and `handleChargeRefunded`) and the inline `setLifecycle`-then-`enrollInLifecycleAutomation` pairs in `handleCheckoutCompleted` (all but the direct-to-paid branch) and `handleSubscriptionDeleted`, `frontend/app/api/stripe/webhook/route.ts`
+- **Why**: Without `unlessAlready`, a `setLifecycle` that returns false (a Beehiiv error, or no subscriber) is still followed by an enrollment. The automations gate their emails on the lifecycle, and Paid Drip and Cancellation Save allow one enrollment each (checked live 2026-11-30), so that journey sends nothing and uses up the subscriber's only entry. The guarded paths (`invoice.paid`, and checkout's direct-to-paid branch) already skip enrollment when nothing was written. The fix is to enroll only when `setLifecycle` returns true; these callers need no `unlessAlready` set.
+- **Noted**: 2026-11-30
+
+### Find out whether signed-in trial buyers miss Trial Onboarding when the $0 invoice lands first
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: the enrollment rule (`priorStatus !== subscription.status`) in `handleCheckoutCompleted` and the profile write in `handleInvoicePaid`, `frontend/app/api/stripe/webhook/route.ts`
+- **Why**: `handleInvoicePaid` can store the subscription status before checkout fulfillment runs. For a signed-in trial buyer whose $0 trial-opening `invoice.paid` is handled first, checkout reads `trialing`, equal to the new status, treats the purchase as a re-delivery and skips Trial Onboarding. The direct-to-paid branch keys on the Beehiiv lifecycle instead and is not affected; the trialing and canceling branches still key on stored status (a canceling checkout after an `invoice.paid` that found no Beehiiv subscriber also skips Cancellation Save). Inferred from the code, not measured: count trial buyers with no Trial Onboarding journey (keep the count out of this file) before choosing a fix. Related: IMP-246, IMP-413.
+- **Noted**: 2026-11-30
+
+### Read bands written with any dash or a space in age_from_name
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `age_from_name` and its `_BAND` / `_BARE_YEAR` patterns in `scripts/import_athletes2events_event.py`
+- **Why**: `_BAND` takes a band only when its years are joined by an ASCII `-` or `/`, so `2013–12B` (en dash), `2013 12B` and `2013B/12B` come back as the single birth year 2013, in every importer that reads names through it (checked 2026-11-30 by calling it). `src/utils/team_utils.extract_band_birth_year` already folds every dash through `src/tournaments/cohort_labels.ascii_dashes`. No live Heartland name had either form on 2026-11-30, and Heartland's `file_on_stored_board` refuses a re-file when a name carries a second number, so this is a guard for later imports.
+- **Noted**: 2026-11-30
+
+### Decide whether the other importers should accept a link on the other board a birth year fits
+
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `off_board_links` in `scripts/import_tourneycentral_event.py` (imported by `import_htgsports_event.py`), `import_athletes2events_event.py`, `import_demosphere.py`, `import_yssl.py` and `import_soccereventsgroup_event.py`; model: `file_on_stored_board` in `scripts/import_heartland.py`
+- **Why**: A single birth year fits two boards, and an operator band recheck can move a linked team to the other one; a driver whose own reading of the name gives the first board then refuses the link in `off_board_links` and the scheduled run goes red, which is what happened to Heartland on 2026-11-23. The owner approved accepting such a link for Heartland only (2026-11-30). Extending it is the owner's call. The repeated `("already_linked", "linked_existing", "relinked")` tuple would then belong in the shared helper module IMP-389 proposes.
+- **Noted**: 2026-11-30
+
+### Read the age of Athletes2Events names the roster pass leaves out as a single ambiguous birth year
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `age_from_name` and the roster age reading in `build_roster` (`scripts/import_athletes2events_event.py`)
+- **Why**: Event 183's guarded dry run (2026-12-01) left out 38 teams, every one "birth year N could be N or N+1"; 21 of them carry `U18/19`, a 2007/08 or 2008/09 band, or play in a U19 division, so most look readable as u19. `FRAM SC, GA09/10, Pineda` read no age from its name (the league is glued to the band) and fell back to its division, correct there only because the division matched.
+- **Noted**: 2026-12-01
+
+### Stop reading a band's trailing gender letter as an Athletes2Events squad letter
+
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `_LETTER_ON_YEAR` and `_squad_marks` in `src/models/athletes2events_matcher.py`
+- **Why**: `_squad_marks("Placer United 2009/10B ECNL RL")` returns squad code `squad-b` (checked 2026-12-01): `_LETTER_ON_YEAR` splits the boys letter off `2009/10B` as if it were squad B, so against a stored row carrying another squad code (an `RCL1`) the code sets differ and a duplicate is created. Surf Cup writes `2009/10B` often; a real squad letter (`B15C`) must keep reading.
+- **Noted**: 2026-12-01
+
+### End a guessed club at a glued EA league in the default club stop
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `_CLUB_STOP` and `split_club` in `scripts/import_athletes2events_event.py`, used by the Tourney Central, HTG Sports, Heartland and Demosphere drivers
+- **Why**: `split_club("CC Surf EA2 BU16", <non-Athletes2Events host>)` returns club `CC Surf EA2` (checked 2026-12-01), so a team with a blank club cell is filed under that club with its name cut to `BU16`. `_A2E_CLUB_STOP` already stops at `EA\d?` (`CC Surf`), as both stops do at `ECNL\d*`; whether the other drivers should share it is the owner's call (Athletes2Events-only rules, 2026-11-19).
+- **Noted**: 2026-12-01
+
+### Move the bot-merge unwind scripts into the merging-duplicate-teams skill
+
+- **ID**: IMP-420
+- **Status**: open
+- **Type**: plan
+- **Category**: dx
+- **Where**: `unwind_merge.py`, `run_batch.py`, `absorb.py`, `move_window.py`, `reused_id_split.py`, `correct.py`, `sweep_check.py` and `verify_round2.py` under the gitignored `data/backups/bot_merge_unwind_20261130/`; target `.claude/skills/merging-duplicate-teams/scripts/`
+- **Why**: The skill has scripts for reverting a logged batch or every merge by an actor, but describes undoing one merge together with its alias and game-side repairs only as manual steps (the Reverting section of `references/pipeline-gotchas.md`). On 2026-11-30 and 12-01 these scripts undid or corrected ~230 bot merges one `team_merge_map` row at a time. Each run reverted the merge, moved the restored row's alias home, moved the post-merge sides, hid copies and unscored fixtures, and logged an undo. Kept only in a gitignored folder, they are lost on another machine. Port them with dry-run defaults, no hardcoded uuids or paths, and tests against a supabase-py double. Leave out the confidence rules in that folder's `analyze_candidates.py`: Step 5 review showed they were too loose.
+- **Noted**: 2026-12-01
+
+### Make the revert_team_merge test double move aliases the way the RPC does
+
+- **ID**: IMP-421
+- **Status**: open
+- **Type**: plan
+- **Category**: testing
+- **Where**: `_Rpc._revert` in `tests/unit/test_apply_vetted_team_merges.py`; `point_back` in `scripts/apply_vetted_team_merges.py`
+- **Why**: The real `revert_team_merge` moves every alias on the survivor whose `provider_team_id` appears on a game side filed under the restored row, which can carry the survivor's own id or a third squad's onto the restored row. The double only deletes the map row and clears `is_deprecated`, and `point_back` repoints only the logged rows still on the survivor, so no `--revert` test can see an alias the RPC misplaced. Give the double the production rule and add a test with a restored-row game carrying the survivor's own id. The rule itself is covered by `check_revert_rpc_alias_rule` in `scripts/check_merge_skill_assumptions.py`, which fails when the function body changes.
+- **Noted**: 2026-12-01
+
+### Share one typing and submit helper across the frontend page tests
+
+- **ID**: IMP-422
+- **Status**: open
+- **Type**: direct
+- **Category**: testing
+- **Where**: every `*.test.tsx` under `frontend/` that sets a controlled field through the native `value` setter (`Object.getOwnPropertyDescriptor(…, 'value')`) or dispatches `new Event('submit', ...)` on a form; target `frontend/test/`, with `fill` in `frontend/components/MatchBalanceInquiryForm.test.tsx` (input and textarea) as the model
+- **Why**: On 2026-12-02 a grep found the value-setter copy in 12 test files and the submit dispatch in 5. A React or happy-dom change to how controlled inputs see value writes would need the same fix in each. Grep for both patterns again when starting. Raised by review of the member-paywall fix; owner chose to note it for later.
+- **Noted**: 2026-12-02
+
+### Stamp opponent-discovery teams and aliases, and Clear Queue scrape times, in UTC, not the machine's local time
+
+- **ID**: IMP-423
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `create_team_and_alias` in `scripts/discover_teams_from_opponents.py` (`created_at` on its `teams` insert and its `team_alias_map` upsert); `_bulk_log_team_scrapes` in `scripts/drain_queue.py` (`now_iso`, written to `team_scrape_log.scraped_at` and `teams.last_scraped_at`)
+- **Why**: A naive local timestamp is stored as if it were UTC. The scheduled runs (`unknown-opponent-hygiene-weekly.yml`, `clear-queue.yml`, both `ubuntu-latest`) write UTC and are unaffected, but a local run in Arizona (UTC-7) stores these times 7 hours early. The admin dashboard reads stored times as UTC and shows them in Arizona time (`format_az` in `dashboard.py`), so such rows display 7 hours early (a team's "Created At" and "Last Scraped", an alias's "Created") and Team Discovery's "Created within" window drops them 7 hours early. Same defect as "Stamp new team aliases in UTC, not the importing machine's local time" and "Stamp Clear Queue's completed_at in UTC", which names `_finalize_queue_items` only. Older rows cannot be corrected reliably, since nothing records which machine wrote them. Use `datetime.now(timezone.utc)`.
+- **Noted**: 2026-12-02
+
+### Cap or page Team Discovery Review's per-team cards
+
+- **ID**: IMP-424
+- **Status**: open
+- **Type**: direct
+- **Category**: performance
+- **Where**: the `for idx, row in enumerate(disc_rows):` loop in the Team Discovery Review section of `dashboard.py`, which draws one `st.expander` card per alias that `load_discovered_teams` returns
+- **Why**: The page draws every card on every rerun, uncapped. On 2026-12-02 the default "Last 7 days" window held 1,811 `direct_id` aliases and "Last 30 days" 8,009 (SQL count). A view-only smoke test on production reported 34-95 s per Sort-by rerun at 7 days, and the 30-day view never finished rendering; Streamlit kept rendering a closed tab and logged about 2.2M closed-socket errors. The overview table above already lists every row, so cap the cards (the scrape-status list stops at 100) or page them.
+- **Noted**: 2026-12-02
+
+### Count a trial whose cancellation is dated after its trial end as still converting
+
+- **ID**: IMP-427
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `buildCashForecast` (trial charges) and `computeTrialProjection` (`landingOpen`) in `frontend/lib/admin/month-projection.ts`, both of which treat any `isCancellationScheduled` trial as converting $0
+- **Why**: Stripe still invoices at `trial_end` when `cancel_at` falls after it, since the first paid period runs until `cancel_at` (prorated under flexible billing). Only a custom cancel date set by hand in the Stripe Dashboard or API produces this: the portal sets `cancel_at` to the trial end, and no repo code writes `cancel_at`. Live Stripe on 2026-12-03 showed no trial in this state, so review of the open-trial-rate change skipped it. To fix, compare the effective cancellation date with `trial_end` through one shared predicate used in both places.
+- **Noted**: 2026-12-03
+
+### Re-base the job check's rankings deadline if ranking runs keep starting later
+
+- **ID**: IMP-428
+- **Status**: open
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `RANKINGS_DEADLINE` in `scripts/check_scheduled_jobs.py` (30 hours after the Monday 12:30 UTC slot), and the Tuesday `0 19 * * 2` all-clear cron in `.github/workflows/scheduled-jobs-check.yml` that sits after it
+- **Why**: Scheduled `calculate-rankings.yml` runs started later and later after their slot over the 15 Mondays to 2026-11-30: about 5-9 hours in Sep-Oct, 9-10 in early Nov, 11.6 on 11-23 and 14.3 on 11-30 (`gh run list --event schedule`, read 2026-12-03). With a 2.5-3.7 hour run that still fits 30 hours, but daily crons started 20-21 hours late on 2026-12-01..02; if the Monday run starts that late, the Tuesday all-clear reports a complete publication as stale. The other jobs' grace became 36 hours on `fix/job-check-noise`; this deadline was left at 30. Moving it also moves the Tuesday cron, which is the owner's call.
+- **Noted**: 2026-12-03
+
+### Count the unscored-games window from the job check's printed date
+
+- **ID**: IMP-429
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `UNSCORED_GAMES_QUERY` (its `ARIZONA_TODAY` anchor) and `unscored_findings` in `scripts/check_scheduled_jobs.py`
+- **Why**: The SQL takes today's Arizona date from the database's `now()` when the query runs, while the line's "checked" date is `az_date(now)` from the start of the script. A run that straddles 07:00 UTC (Arizona midnight) counts games 8 to 28 days before one date and prints the other, which can change the verdict for a provider at the 20-game or majority threshold. Build the query from the report's own Arizona date. Rare: the daily cron is 06:41 UTC and a run takes minutes.
+- **Noted**: 2026-12-03
+
+### Let a renamed step stop holding an old failure on the job check
+
+- **ID**: IMP-430
+- **Status**: open
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `clears` in `evaluate_workflow` and `steps_ended` in `scripts/check_scheduled_jobs.py`
+- **Why**: In a workflow with several crons (today Compare Live Monitoring and the job check itself), a failed run is cleared only when a later counted run succeeded every step name that failed. A fix that renames the failed step, edits an unnamed `run:` step's first line or bumps an action's version (GitHub names unnamed steps `Run <first line>` / `Run <action>@<ref>`) leaves the old name in no later run, so the failure stays on every email until it leaves the 15-day history. Treating an absent name as cleared would instead let a daily capture clear a renamed Monday-review failure, so the rule needs a decision.
+- **Noted**: 2026-12-03
+
+### Tidy the punctuation the rankings name formatter still leaves after IMP-425
+
+- **ID**: IMP-431
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `tidy`, `tidyPunctuation` and `dropRosterGenderWord` in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
+- **Why**: Left after IMP-425. An underscore is left when the roster-word step removes Boys/Girls after `tidy` has run: "TSC U13 Boys_Johnson (24-25)" shows "Topton SC U13 _Johnson (24-25)", 1 of 96,961 live national rows on 2026-12-04. A "*" left by a removed age stays ("GR SPURS 12U*" shows "GREEN RIVER SPURS *"), and so does a registration's own "•" ("Teton FC U11 Girls • Lund" shows "Teton FC • Lund"; whether a written bullet should go is the owner's call); both were found in the 2026-12-04 blind review of untouched boards. A dash or underscore next to an accented letter is not tidied, because the rules read `[A-Za-z0-9]`: a made-up "Hawks U12 _Águilas" keeps its "_" (no live row has one).
+- **Noted**: 2026-12-04
+
+### Keep a programme word that the club's name also ends with
+
+- **ID**: IMP-432
+- **Status**: open
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: the club-run and repeated-word steps of `rankingsName` (`clubAndSquad`, `dedupe`) in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
+- **Why**: The 2026-12-04 blind review of untouched boards found one identity failure in its 276 ordinary rows, and it predates IMP-425. "GSA U11 Academy I Green" stored under the club Global Sports Academy shows "Global Sports Academy I Green", so the Academy squad reads like the club's other team ("GSA U11G Green 2" shows "Global Sports Academy Green 2"). The owner's release criterion treats a lost programme word as a failure.
+- **Noted**: 2026-12-04
