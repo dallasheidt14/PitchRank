@@ -177,6 +177,7 @@ def _squad(sid="10", club="Alpha SC", age="u16", division="HD", suffix=""):
         "age_group": age,
         "division": division,
         "suffix": suffix,
+        "source": "league",
     }
 
 
@@ -638,6 +639,22 @@ def test_a_team_that_does_not_fit_its_squad_keeps_its_name(tmp_path, team):
     db = _Db(teams=[team], aliases=[_alias("10:2026", "T1")])
     assert _rename(db, [_squad("10")], tmp_path)["teams_renamed"] == 0
     assert _names(db) == {"T1": team["team_name"]}
+
+
+@pytest.mark.parametrize(
+    ("source", "league", "expected"),
+    [
+        ("event", None, "Dynamos SC U13B SC"),
+        ("event", "MLS_NEXT_AD", "Dynamos SC U13B SC"),
+        ("league", None, "Alpha SC U16 HD"),
+        ("", "MLS_NEXT_HD", "Dynamos SC U13B SC"),
+    ],
+    ids=["guest", "guest-whose-league-was-filled", "league-squad-blank-league", "blank-source"],
+)
+def test_only_a_team_carrying_a_league_squad_takes_its_kitman_name(tmp_path, source, league, expected):
+    db = _Db(teams=[{**_team("T1", "Dynamos SC U13B SC"), "league": league}], aliases=[_alias("10:2026", "T1")])
+    _rename(db, [{**_squad("10"), "source": source}], tmp_path)
+    assert _names(db) == {"T1": expected}
 
 
 @pytest.mark.parametrize(

@@ -3910,9 +3910,29 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `load_vetted` raises when an entry's `from_club` is empty or null, so one blank-club team stops the whole file, and the write guard cannot match NULL anyway. The `--revert` branch skips `load_vetted`, so a log row with an empty `from_club` would be written back as an empty string, not NULL. On 2026-12-04 one of 40 owner-typed club fixes had a blank club and needed a hand-guarded SQL update and a hand-written log, the workaround the `normalizing-club-names` skill now documents. Accept a null `from_club`, guard that write with `.is_("club_name", "null")`, and have `--revert` write NULL back under a guard on the written value.
 - **Noted**: 2026-12-04
 
-### Keep the home page's Recent Movers through a failed refresh instead of caching an empty box
+### Key the MLS NEXT Kitman club tables by Kitman club id, not club name
 
 - **ID**: IMP-434
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `club_state_or_blank` and `plays_up` in `src/models/mlsnext_kitman_keys.py`, reading `config/mlsnext_kitman_club_states.json` and `config/mlsnext_kitman_play_up_clubs.json`
+- **Why**: Both look a club up by its exact Kitman name, and Kitman renames clubs: on 2026-12-04 "Columbus Crew" became "Columbus Crew SC", which held the club's new U15 HD squad for a missing state. A rename of a play-up club (San Jose Earthquakes is the only one) would turn `plays_up` false, so `team_ages_for_squad` stops accepting its one-board-younger teams and its games stop matching, with no hold to show it. `squads.csv` already carries `club_id`.
+- **Noted**: 2026-12-04
+
+### Cache the importer's team age check for the run
+
+- **ID**: IMP-435
+- **Status**: open
+- **Type**: direct
+- **Category**: performance
+- **Where**: `GameHistoryMatcher._validate_team_age_group` in `src/models/game_matcher.py`, reached from `_match_by_provider_id` (and so from `MlsNextKitmanGameMatcher._match_team`)
+- **Why**: It runs one `teams` `age_group, gender` query per call with no cache. The 2026-12-04 MLS NEXT import (21,498 rows) made 21,537 of them at about 0.1 s each, and its import step took 54.5 of the job's 60 minutes (8 the week before), so the job timeout went to 120 as a stopgap. The check only reads, so a per-run dict keyed by `team_id_master` would make it one query per team.
+- **Noted**: 2026-12-04
+
+### Keep the home page's Recent Movers through a failed refresh instead of caching an empty box
+
+- **ID**: IMP-436
 - **Status**: open
 - **Type**: direct
 - **Category**: reliability
@@ -3922,7 +3942,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 
 ### Animate the board row's tap shrink, which Tailwind v4 snaps
 
-- **ID**: IMP-435
+- **ID**: IMP-437
 - **Status**: open
 - **Type**: direct
 - **Category**: readability

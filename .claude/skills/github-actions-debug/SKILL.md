@@ -165,6 +165,15 @@ Locate where a multi-hour run spends its wall clock before proposing fixes.
      the first-seen offset. Yields one line per pipeline stage.
 3. Attribute minutes to phases, not log volume: a phase logging every 200 ms can still own an hour.
 
+While the run is still going, `gh run view --log` refuses it (`run <id> is still in progress; logs will be
+available when it is complete`, and `--job` does the same). The REST job log can come sooner:
+`gh api repos/dallasheidt14/PitchRank/actions/jobs/<job-id>/logs`, with the running job's id from
+`gh run view <run-id> --repo dallasheidt14/PitchRank --json jobs --jq '.jobs[] | select(.status == "in_progress") | [.databaseId, .name] | @tsv'`.
+Until GitHub has stored part of the job's log it answers 404 `BlobNotFound`; that does not mean the id is wrong, so
+retry later. Its lines are `<timestamp> message`, with no job or step columns, and the first starts with a byte-order
+mark. On 2026-12-04 (run 47389051058) it showed an MLS NEXT import step spending its time on one database request
+per row, well before the step ended.
+
 Known decomposition of the `Calculate Rankings` step of `calculate-rankings.yml`
 (~150 min; run 32033951303, 2026-08-17): games fetch ~14m, Glicko-2 Pass 1 ~28m, Pass 2 + ML residual/explainability
 persistence ~55m (mostly DB writes, not math), same-age evidence gates ~17m silent,
