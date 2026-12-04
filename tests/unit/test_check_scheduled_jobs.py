@@ -150,6 +150,7 @@ def healthy_answers():
         ),
         job.BUILD_HEARTBEAT_QUERY: row(heartbeats=[]),
         job.GAME_WINDOWS_QUERY: row(game_windows=[]),
+        job.UNSCORED_GAMES_QUERY: row(unscored_games=[]),
         job.SCRAPE_QUEUE_QUERY: row(
             stuck_processing=0,
             oldest_stuck_claimed=None,
@@ -326,7 +327,7 @@ def synthetic(crons, *, name="Synthetic", file="synthetic.yml", chain=False, gua
     return job.Workflow(
         file=file,
         name=name,
-        series=tuple(job.build_series(tuple(crons))),
+        series=job.build_series(tuple(crons)),
         guarded=guarded,
         chain=chain,
         productive_names=frozenset(productive),
@@ -352,8 +353,8 @@ def test_a_tuesday_and_friday_cron_alternates_three_and_four_day_gaps():
 
 
 def test_a_quarter_hour_cron_is_frequent_and_a_daily_one_is_not():
-    assert job.build_series(("7,22,37,52 * * * *",))[0].frequent is True
-    assert job.build_series(("20 6 * * *",))[0].frequent is False
+    assert job.build_series(("7,22,37,52 * * * *",)).frequent is True
+    assert job.build_series(("20 6 * * *",)).frequent is False
 
 
 def test_day_of_week_seven_is_sunday():
@@ -369,49 +370,64 @@ def test_a_cron_form_the_check_cannot_read_raises(expr):
 
 
 def test_the_or_daylight_saving_pair_is_one_series_at_the_earlier_hour(real):
-    (series,) = real["or-scraper.yml"].series
+    series = real["or-scraper.yml"].series
 
-    assert series.label == "30 6 * * 1 / 30 7 * * 1"
-    assert series.grace == timedelta(hours=25)
+    assert [cron.text for cron in series.crons] == ["30 6 * * 1"]
+    assert series.grace == timedelta(hours=37)
     assert series.due_times(at("2026-11-23 00:00"), at("2026-11-24 00:00")) == [at("2026-11-23 06:30")]
 
 
-def test_compare_live_monitoring_has_two_series(real):
-    labels = [s.label for s in real["compare-live-monitoring.yml"].series]
+@pytest.mark.parametrize(
+    "crons", [("30 6 * * 1", "30 7 * * 1"), ("30 7 * * 1", "30 6 * * 1")], ids=["earlier first", "later first"]
+)
+def test_a_daylight_saving_pair_is_due_at_its_earlier_hour_in_either_order(crons):
+    series = job.build_series(crons)
 
-    assert labels == ["20 6 * * *", "30 17 * * 1"]
+    assert ([cron.text for cron in series.crons], series.grace) == (["30 6 * * 1"], timedelta(hours=37))
 
 
-def test_crons_an_hour_apart_on_different_days_stay_two_series():
-    series = job.build_series(("0 6 * * 1", "0 7 * * 2"))
+def test_compare_live_monitoring_is_due_at_both_of_its_schedules(real):
+    series = real["compare-live-monitoring.yml"].series
 
-    assert [s.label for s in series] == ["0 6 * * 1", "0 7 * * 2"]
-    assert {s.grace for s in series} == {timedelta(hours=24)}
+    assert [cron.text for cron in series.crons] == ["20 6 * * *", "30 17 * * 1"]
+    assert series.grace == timedelta(hours=36)
+    assert series.due_times(at("2026-11-23 00:00"), at("2026-11-24 12:00")) == [
+        at("2026-11-23 06:20"),
+        at("2026-11-23 17:30"),
+        at("2026-11-24 06:20"),
+    ]
+
+
+def test_two_schedules_at_the_same_time_are_due_once():
+    series = job.build_series(("0 6 * * 1", "0 6 * * 1,4"))
+
+    assert series.due_times(at("2026-11-23 00:00"), at("2026-11-27 00:00")) == [
+        at("2026-11-23 06:00"),
+        at("2026-11-26 06:00"),
+    ]
 
 
 @pytest.mark.parametrize(
     "crons",
     [
         ("0 6 * * 1", "0 7 * * 1", "0 12 * * 4"),
+        ("0 12 * * 4", "0 6 * * 1", "0 7 * * 1"),
+        ("0 6 * * 1", "0 12 * * 4", "0 7 * * 1"),
         ("5 * * * *", "0 12 * * 1"),
-        ("0 6 * * *", "0 18 * * *"),
-        ("0 6 * * 1-5", "0 9 * * 1-5"),
-        ("0 6 * * 1,4", "0 18 * * 1,4"),
-        ("0 6 * * 1", "0 6 * * 1,4"),
-        ("0 12 * * 0", "0 6 * * 1-5", "0 9 * * 1-5"),
+        ("0 12 * * 1", "5 * * * *"),
+        ("0,30 6 * * *", "0,30 7 * * *"),
     ],
     ids=[
         "pair beside another",
+        "pair after another",
+        "pair split by another",
         "hourly beside weekly",
-        "two daily",
-        "shared weekdays",
-        "two shared days",
-        "same time",
-        "clash not first",
+        "hourly after weekly",
+        "twice-daily crons an hour apart",
     ],
 )
-def test_schedules_whose_runs_cannot_be_told_apart_are_refused(crons):
-    with pytest.raises(job.UnmatchableSchedules):
+def test_schedules_this_check_cannot_judge_as_one_are_refused(crons):
+    with pytest.raises(job.UncombinableSchedules):
         job.build_series(crons)
 
 
@@ -421,28 +437,23 @@ def test_schedules_whose_runs_cannot_be_told_apart_are_refused(crons):
         ("20 6 * * *", "30 17 * * 1"),
         ("41 6 * * *", "0 19 * * 2"),
         ("0 6 * * 1", "0 7 * * 2"),
-        ("0 6 * * 1", "0 18 * * 1"),
-        ("0 6 * * 1", "30 6 * * 1"),
-        ("0 6 * * 1", "0 6 * * 4"),
+        ("0 6 * * *", "0 18 * * *"),
+        ("0 12 * * 0", "0 6 * * 1-5", "0 9 * * 1-5"),
     ],
-    ids=[
-        "daily and Monday",
-        "this checker",
-        "Monday and Tuesday",
-        "twice on Monday",
-        "same hour, other minute",
-        "same time, other day",
-    ],
+    ids=["daily and Monday", "this checker", "Monday and Tuesday", "two daily", "three schedules"],
 )
-def test_schedules_that_can_be_told_apart_are_kept(crons):
-    assert [s.label for s in job.build_series(crons)] == list(crons)
+def test_several_schedules_are_judged_as_one_series(crons):
+    series = job.build_series(crons)
+
+    assert [cron.text for cron in series.crons] == list(crons)
+    assert (series.grace, series.frequent) == (timedelta(hours=36), False)
 
 
 def test_the_ranking_start_the_sql_assumes_is_the_ranking_schedule(real):
     """The publication SQL takes the latest Monday 12:30 UTC as the run's start. The rankings
     deadline is 30 hours later (Tuesday 18:30 UTC), and the Tuesday all-clear cron (0 19 * * 2)
     fires half an hour after that."""
-    assert [s.label for s in real["calculate-rankings.yml"].series] == ["30 12 * * 1"], (
+    assert [cron.text for cron in real["calculate-rankings.yml"].series.crons] == ["30 12 * * 1"], (
         "calculate-rankings.yml moved: update the start in scripts/sql/rankings_publication_complete.sql "
         "and the Tuesday cron in scheduled-jobs-check.yml"
     )
@@ -584,7 +595,7 @@ def test_each_unreadable_workflow_file_gets_its_own_reason(tmp_path):
     raw("phoenix.yml", [{"cron": "0 6 * * 1", "timezone": "America/Phoenix"}])
     raw("jobs-list.yml", [{"cron": "0 6 * * 1"}], jobs=["build"])
     write_workflow(tmp_path, "monthly.yml", ["0 6 1 * *"], WORK_STEPS)
-    write_workflow(tmp_path, "two-daily.yml", ["0 6 * * *", "0 18 * * *"], WORK_STEPS)
+    write_workflow(tmp_path, "hourly-and-weekly.yml", ["5 * * * *", "0 12 * * 1"], WORK_STEPS)
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "import_newthing.py").write_text("PROVIDER = 'x'\n", encoding="utf-8")
     _scheduled_run(tmp_path, "unmapped.yml", "python scripts/import_newthing.py")
@@ -611,7 +622,7 @@ def test_each_unreadable_workflow_file_gets_its_own_reason(tmp_path):
         "phoenix.yml": "a schedule timezone other than UTC",
         "jobs-list.yml": "a layout this check cannot read",
         "monthly.yml": "a cron this check cannot read",
-        "two-daily.yml": "schedules this check cannot tell apart",
+        "hourly-and-weekly.yml": "schedules this check cannot judge as one",
         "unmapped.yml": "an importer with no provider code",
     }
 
@@ -742,7 +753,7 @@ def test_a_malformed_job_record_is_unreadable_rather_than_productive(real, jobs)
 
 
 def test_a_provider_count_that_is_not_a_count_is_unreadable():
-    windows = {"demosphere": {"last_week": 0, "week_before": 0, "baseline_4_weeks": True}}
+    windows = {"demosphere": {"last_week": 0, "week_before": 0, "week_before_that": 100, "baseline_4_weeks": True}}
     expected = {"demosphere": [synthetic(["23 5 * * 1"], name="Demosphere Scraper")]}
 
     with pytest.raises(TypeError):
@@ -785,10 +796,11 @@ def test_a_run_twelve_hours_late_satisfies_its_due_time():
     assert findings[1] == 1
 
 
-def test_no_counted_run_a_day_after_the_due_time_is_flagged_with_the_last_counted_run():
+def test_no_counted_run_a_day_and_a_half_after_the_due_time_is_flagged_with_the_last_counted_run():
     runs = [gh_run(1, "2026-11-16T13:00:00Z")]
 
-    (line,) = problems(evaluate(WEEKLY, runs, at("2026-11-24 07:00")))
+    assert problems(evaluate(WEEKLY, runs, at("2026-11-24 17:59"))) == []
+    (line,) = problems(evaluate(WEEKLY, runs, at("2026-11-24 18:00")))
 
     assert line.text == (
         "Weekly job: no counted run since the one due 2026-11-22; last counted run 2026-11-16"
@@ -796,11 +808,26 @@ def test_no_counted_run_a_day_after_the_due_time_is_flagged_with_the_last_counte
     assert line.date_label == "due 2026-11-22"
 
 
+def test_a_run_starting_at_its_due_time_counts():
+    runs = [gh_run(1, "2026-11-23T06:00:00Z")]
+
+    assert problems(evaluate(WEEKLY, runs, at("2026-11-24 18:00"))) == []
+
+
+def test_a_daily_run_not_yet_started_a_day_late_is_not_called_missed():
+    """Enqueue Yesterday-Game Teams as the 2026-12-03 08:14 check saw it: the run due 12-01 07:13
+    started 21 hours late, and no later run had started by the check."""
+    wf = synthetic(["13 7 * * *"], name="Enqueue Yesterday-Game Teams")
+    runs = [gh_run(1, "2026-11-30T20:10:47Z"), gh_run(2, "2026-12-02T04:20:58Z")]
+
+    assert problems(evaluate(wf, runs, at("2026-12-03 08:14"))) == []
+
+
 def test_a_missing_friday_run_is_flagged_on_saturday():
     wf = synthetic(["23 5 * * 2,5"], name="Twice weekly")
     runs = [gh_run(1, "2026-11-24T11:00:00Z")]
 
-    assert len(problems(evaluate(wf, runs, at("2026-11-28 06:00")))) == 1
+    assert len(problems(evaluate(wf, runs, at("2026-11-28 18:00")))) == 1
     assert problems(evaluate(wf, runs, at("2026-11-26 12:00"))) == []
 
 
@@ -816,16 +843,16 @@ def test_a_new_workflow_is_not_flagged_before_its_first_slot_has_had_its_grace()
 
     awaiting, on_time = evaluate(WEEKLY, [], at("2026-11-24 05:00"), created=created)
     assert [f.kind for f in awaiting] == ["awaiting"] and on_time == 0
-    assert [f.kind for f in evaluate(WEEKLY, [], at("2026-12-01 05:59"), created=created)[0]] == ["awaiting"]
-    assert len(problems(evaluate(WEEKLY, [], at("2026-12-01 06:00"), created=created))) == 1
+    assert [f.kind for f in evaluate(WEEKLY, [], at("2026-12-01 17:59"), created=created)[0]] == ["awaiting"]
+    assert len(problems(evaluate(WEEKLY, [], at("2026-12-01 18:00"), created=created))) == 1
 
 
-def test_a_daylight_saving_pair_waits_twenty_five_hours():
+def test_a_daylight_saving_pair_waits_thirty_seven_hours():
     wf = synthetic(["30 6 * * 1", "30 7 * * 1"], name="Pair")
     created = at("2026-11-18 00:00")
 
-    assert problems(evaluate(wf, [], at("2026-11-24 07:00"), created=created)) == []
-    assert len(problems(evaluate(wf, [], at("2026-11-24 08:00"), created=created))) == 1
+    assert problems(evaluate(wf, [], at("2026-11-24 19:29"), created=created)) == []
+    assert len(problems(evaluate(wf, [], at("2026-11-24 19:30"), created=created))) == 1
 
 
 def test_a_cancelled_run_gets_the_failure_text_not_skipped_its_work():
@@ -851,7 +878,7 @@ def test_a_run_whose_only_job_was_switched_off_says_it_skipped_its_work():
 
 
 def test_frequent_counts_start_at_the_workflow_creation():
-    (series,) = job.build_series(("7,22,37,52 * * * *",))
+    series = job.build_series(("7,22,37,52 * * * *",))
     runs = [gh_run(1, "2026-11-25T10:07:00Z"), gh_run(2, "2026-11-25T11:07:00Z", "cancelled")]
 
     fired, expected, succeeded = job.frequent_counts(series, runs, at("2026-11-24 10:30"), NOW)
@@ -872,95 +899,158 @@ def test_run_queries_encode_the_utc_date_and_the_bot_actor():
 
 
 # --------------------------------------------------------------------------- #
-# Slot matching for a workflow with two series
+# A workflow with two schedules
 # --------------------------------------------------------------------------- #
 
-MONITOR_WORK = jobs_payload(("Capture current Compare and frozen SOS arms", "success"))["jobs"]
+CAPTURE_STEP = "Capture current Compare and frozen SOS arms"
+REVIEW_STEP = "Review eligible results privately"
+PRESERVE_STEP = "Preserve detailed reports in private storage"
+CAPTURE = jobs_payload((CAPTURE_STEP, "success"), (REVIEW_STEP, "skipped"))["jobs"]
+CAPTURE_SKIPPED = jobs_payload((CAPTURE_STEP, "skipped"), (REVIEW_STEP, "skipped"))["jobs"]
+CAPTURE_FAILED = jobs_payload((CAPTURE_STEP, "failure"), (REVIEW_STEP, "skipped"), conclusion="failure")["jobs"]
+REVIEW_DONE = jobs_payload((CAPTURE_STEP, "skipped"), (REVIEW_STEP, "success"))["jobs"]
 
 
-MONITOR_SKIPPED = jobs_payload(("Capture current Compare and frozen SOS arms", "skipped"))["jobs"]
+def review_ending(conclusion):
+    return jobs_payload((CAPTURE_STEP, "skipped"), (REVIEW_STEP, conclusion), conclusion=conclusion)["jobs"]
 
 
-def monitor(real, runs, now, created="2026-11-20 00:00", cache=None):
-    cache = cache or {r["id"]: MONITOR_WORK for r in runs}
-    return job.evaluate_workflow(real["compare-live-monitoring.yml"], at(created), runs, [], now, cache)[0]
+def monitor(real, runs, now, cache=None):
+    """Compare Live Monitoring's findings and on-time count; every run is a capture unless `cache` says otherwise."""
+    cache = cache or {r["id"]: CAPTURE for r in runs}
+    return evaluate(real["compare-live-monitoring.yml"], runs, now, cache=cache)
 
 
-def flagged_series(findings):
-    return [f.text.split(":")[0] for f in findings if f.kind == "problem"]
+# Compare Live Monitoring's scheduled runs as GitHub started them around the Monday review of
+# 2026-11-30, hours to most of a day after their due times.
+LATE_STARTS = [
+    "2026-11-27 16:43",
+    "2026-11-28 15:36",
+    "2026-11-29 15:37",
+    "2026-11-30 19:21",
+    "2026-12-01 07:50",
+    "2026-12-02 02:45",
+    "2026-12-03 07:33",
+]
 
 
-@pytest.mark.parametrize("check", ["2026-11-24 15:00", "2026-11-24 18:00"], ids=["before review due", "after"])
-def test_a_late_daily_run_and_the_monday_review_both_count(real, check):
+@pytest.mark.parametrize("check", ["2026-11-30 19:43", "2026-12-01 06:41", "2026-12-03 08:14"])
+def test_runs_started_most_of_a_day_late_raise_no_line(real, check):
+    """The checks that ran among those runs."""
+    runs = [gh_run(i, at(start).isoformat()) for i, start in enumerate(LATE_STARTS, 1) if at(start) < at(check)]
+
+    findings = monitor(real, runs, at(check))
+
+    assert problems(findings) == []
+    assert findings[1] == 1
+
+
+def test_a_run_more_than_a_day_after_the_due_time_still_clears_it(real):
     runs = [gh_run(1, "2026-11-23T18:17:00Z"), gh_run(2, "2026-11-24T03:25:00Z")]
 
-    assert flagged_series(monitor(real, runs, at(check))) == []
+    assert problems(monitor(real, runs, at("2026-11-24 15:00"))) == []
 
 
-def test_a_slot_filled_by_a_run_that_did_no_work_is_flagged(real):
-    runs = [gh_run(1, "2026-11-23T18:17:00Z"), gh_run(2, "2026-11-24T03:25:00Z"), gh_run(3, "2026-11-24T14:00:00Z")]
-    cache = {1: MONITOR_WORK, 2: MONITOR_WORK, 3: MONITOR_SKIPPED}
+def test_a_missed_monday_review_is_not_reported_while_the_daily_runs_work(real):
+    runs = [gh_run(1, "2026-11-23T07:00:00Z"), gh_run(2, "2026-11-24T07:00:00Z")]
 
-    (line,) = [f for f in monitor(real, runs, at("2026-11-25 12:00"), cache=cache) if f.kind == "problem"]
+    assert problems(monitor(real, runs, at("2026-11-25 07:00"))) == []
+
+
+def test_the_monday_review_due_time_needs_a_run_after_it(real):
+    """By Wednesday 06:00 the Monday review is past its grace and Tuesday's capture is not, so
+    Monday morning's capture alone does not answer the workflow."""
+    runs = [gh_run(1, "2026-11-23T07:00:00Z")]
+
+    assert [f.text for f in problems(monitor(real, runs, at("2026-11-25 06:00")))] == [
+        "Compare Live Monitoring: no counted run since the one due 2026-11-23; last counted run 2026-11-23"
+    ]
+
+
+def test_a_workflow_whose_runs_stopped_gets_one_line_for_both_schedules(real):
+    runs = [gh_run(1, "2026-11-23T07:00:00Z"), gh_run(2, "2026-11-23T18:00:00Z")]
+
+    assert [f.text for f in problems(monitor(real, runs, at("2026-11-26 12:00")))] == [
+        "Compare Live Monitoring: no counted run since the one due 2026-11-23; last counted run 2026-11-23"
+    ]
+
+
+def test_a_run_since_the_due_time_that_did_no_work_is_flagged(real):
+    runs = [gh_run(1, "2026-11-23T07:00:00Z"), gh_run(2, "2026-11-23T18:00:00Z"), gh_run(3, "2026-11-24T07:00:00Z")]
+    cache = {1: CAPTURE, 2: CAPTURE, 3: CAPTURE_SKIPPED}
+
+    (line,) = problems(monitor(real, runs, at("2026-11-25 19:00"), cache=cache))
 
     assert line.text == (
-        "Compare Live Monitoring (20 6 * * *): no counted run for the one due 2026-11-23; "
+        "Compare Live Monitoring: no counted run since the one due 2026-11-23; "
         "last counted run 2026-11-23; ran on 2026-11-24 but skipped its work"
     )
 
 
-def test_a_missing_monday_review_is_flagged_once(real):
-    runs = [gh_run(1, "2026-11-23T18:17:00Z"), gh_run(3, "2026-11-24T17:51:00Z")]
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
+def test_a_failed_monday_review_stays_reported_until_a_review_works(real, conclusion):
+    runs = [
+        gh_run(1, "2026-11-23T07:00:00Z"),
+        gh_run(2, "2026-11-23T17:40:00Z", conclusion),
+        gh_run(3, "2026-11-24T07:00:00Z"),
+    ]
+    cache = {1: CAPTURE, 2: review_ending(conclusion), 3: CAPTURE}
 
-    assert flagged_series(monitor(real, runs, at("2026-11-25 18:00"))) == ["Compare Live Monitoring (30 17 * * 1)"]
+    (line,) = problems(monitor(real, runs, at("2026-11-25 06:00"), cache=cache))
+    assert line.text == f"Compare Live Monitoring: the scheduled run started 2026-11-23 ended {conclusion}"
+    assert line.link == "https://github.com/example/PitchRank/actions/runs/2"
+
+    runs.append(gh_run(4, "2026-11-30T17:40:00Z"))
+    assert problems(monitor(real, runs, at("2026-12-01 06:00"), cache={**cache, 4: REVIEW_DONE})) == []
 
 
-def test_a_daily_slot_the_review_run_took_is_flagged(real):
-    """Wednesday's run fills Wednesday's slot and did its work, so the line names the last counted
-    run before the missed slot rather than one after it."""
-    runs = [gh_run(1, "2026-11-23T18:17:00Z"), gh_run(2, "2026-11-24T17:00:00Z"), gh_run(3, "2026-11-25T10:00:00Z")]
+def test_a_cancelled_run_that_started_no_step_is_cleared_by_any_run_that_did_its_work(real):
+    runs = [gh_run(1, "2026-11-23T17:40:00Z", "cancelled"), gh_run(2, "2026-11-24T07:00:00Z")]
+    cache = {1: jobs_payload(conclusion="cancelled")["jobs"], 2: CAPTURE}
 
-    findings = monitor(real, runs, at("2026-11-25 12:00"))
+    assert problems(monitor(real, runs, at("2026-11-25 06:00"), cache=cache)) == []
 
-    assert [f.text for f in findings if f.kind == "problem"] == [
-        "Compare Live Monitoring (20 6 * * *): no counted run for the one due 2026-11-23; last counted run 2026-11-23"
+
+def test_a_cancelled_run_that_started_no_step_stays_reported_past_a_run_that_skipped_its_work(real):
+    runs = [
+        gh_run(1, "2026-11-23T07:00:00Z"),
+        gh_run(2, "2026-11-24T05:00:00Z", "cancelled"),
+        gh_run(3, "2026-11-24T07:00:00Z"),
+    ]
+    cache = {1: CAPTURE, 2: jobs_payload(conclusion="cancelled")["jobs"], 3: CAPTURE_SKIPPED}
+
+    assert [f.text for f in problems(monitor(real, runs, at("2026-11-24 12:00"), cache=cache))] == [
+        "Compare Live Monitoring: the scheduled run started 2026-11-23 ended cancelled"
     ]
 
 
-def test_with_no_counted_run_before_a_missed_slot_the_line_does_not_deny_a_later_one(real):
-    """Monday's run did no work and Wednesday's did, so nothing counted before Tuesday's slot,
-    but the series did have a counted run in the window."""
-    runs = [gh_run(1, "2026-11-23T18:00:00Z"), gh_run(2, "2026-11-24T17:00:00Z"), gh_run(3, "2026-11-25T10:00:00Z")]
-    cache = {1: MONITOR_SKIPPED, 2: MONITOR_WORK, 3: MONITOR_WORK}
-
-    findings = monitor(real, runs, at("2026-11-25 12:00"), created="2026-11-23 00:00", cache=cache)
-
-    assert [f.text for f in findings if f.kind == "problem"] == [
-        "Compare Live Monitoring (20 6 * * *): no counted run for the one due 2026-11-23; "
-        "no earlier counted run in 15 days"
+def test_a_cleared_newer_failure_does_not_hide_an_older_failed_review(real):
+    """Tuesday's failed capture is cleared by Wednesday's; Monday's failed review is not."""
+    runs = [
+        gh_run(1, "2026-11-23T07:00:00Z"),
+        gh_run(2, "2026-11-23T17:40:00Z", "failure"),
+        gh_run(3, "2026-11-24T07:00:00Z", "failure"),
+        gh_run(4, "2026-11-25T07:00:00Z"),
     ]
+    cache = {1: CAPTURE, 2: review_ending("failure"), 3: CAPTURE_FAILED, 4: CAPTURE}
+
+    (line,) = problems(monitor(real, runs, at("2026-11-25 12:00"), cache=cache))
+
+    assert line.link == "https://github.com/example/PitchRank/actions/runs/2"
 
 
-def test_the_first_run_of_the_window_finds_its_predecessor_slot(real):
-    daily, review = real["compare-live-monitoring.yml"].series
-    run = gh_run(2, "2026-11-24T03:25:00Z")
+def test_a_failure_stays_reported_until_every_step_that_failed_succeeds(real):
+    both_failed = jobs_payload((REVIEW_STEP, "failure"), (PRESERVE_STEP, "failure"), conclusion="failure")["jobs"]
+    review_only = jobs_payload((REVIEW_STEP, "success"), (PRESERVE_STEP, "skipped"))["jobs"]
+    both_done = jobs_payload((REVIEW_STEP, "success"), (PRESERVE_STEP, "success"))["jobs"]
+    runs = [gh_run(1, "2026-11-23T17:40:00Z", "failure"), gh_run(2, "2026-11-30T17:40:00Z")]
+    cache = {1: both_failed, 2: review_only}
 
-    created, since, now = at("2026-11-01 00:00"), at("2026-11-24 00:00"), at("2026-11-24 15:00")
+    (line,) = problems(monitor(real, runs, at("2026-12-01 06:00"), cache=cache))
+    assert line.link == "https://github.com/example/PitchRank/actions/runs/1"
 
-    assignment = job.assign_runs([daily, review], [run], created, since, now)
-
-    assert assignment.runs[daily] == [run]
-    assert assignment.slots == {(daily, at("2026-11-23 06:20")): run}
-
-
-def test_a_run_after_every_open_slot_falls_back_to_the_latest_due_series():
-    monday, tuesday = job.build_series(("0 6 * * 1", "0 7 * * 2"))
-    run = gh_run(1, "2026-11-26T12:00:00Z")
-
-    assignment = job.assign_runs([monday, tuesday], [run], CREATED, at("2026-11-11 00:00"), at("2026-11-26 13:00"))
-
-    assert assignment.runs == {monday: [], tuesday: [run]}
-    assert assignment.slots == {}
+    runs.append(gh_run(3, "2026-12-07T17:40:00Z"))
+    assert problems(monitor(real, runs, at("2026-12-08 06:00"), cache={**cache, 3: both_done})) == []
 
 
 # --------------------------------------------------------------------------- #
@@ -1048,8 +1138,8 @@ def test_a_workflow_state_that_is_not_text_is_unreadable_rather_than_switched_of
     findings = job.collect(NOW)
 
     assert incomplete_lines(findings) == [
-        "Check incomplete: GitHub's workflow list could not be read, so the schedule and import checks did not "
-        "run (checked 2026-11-25)"
+        "Check incomplete: GitHub's workflow list could not be read, so the schedule, import, quiet-import and "
+        "unscored-game checks did not run (checked 2026-11-25)"
     ]
 
 
@@ -1077,8 +1167,8 @@ def importing_world(world):
     )
     world.post.answers[job.GAME_WINDOWS_QUERY] = row(
         game_windows=[
-            {"code": "affinity_wa", "last_week": 4, "week_before": 4, "baseline_4_weeks": 400},
-            {"code": "tgs", "last_week": 4, "week_before": 4, "baseline_4_weeks": 400},
+            {"code": "affinity_wa", "last_week": 4, "week_before": 4, "week_before_that": 100, "baseline_4_weeks": 400},
+            {"code": "tgs", "last_week": 4, "week_before": 4, "week_before_that": 100, "baseline_4_weeks": 400},
         ]
     )
 
@@ -1143,9 +1233,19 @@ SHORT_PUBLICATION = dict(row_count=90000, previous_snapshot_rows=150000, complet
     [
         (
             job.GAME_WINDOWS_QUERY,
-            row(game_windows=[{"code": None, "last_week": 0, "week_before": 0, "baseline_4_weeks": 0}]),
+            row(
+                game_windows=[
+                    {"code": None, "last_week": 0, "week_before": 0, "week_before_that": 0, "baseline_4_weeks": 0}
+                ]
+            ),
             "the new-game counts",
         ),
+        (
+            job.UNSCORED_GAMES_QUERY,
+            row(unscored_games=[{"code": "", "played": 30, "unscored": 30}]),
+            "the unscored-game counts",
+        ),
+        (job.UNSCORED_GAMES_QUERY, row(unscored_games={}), "the unscored-game counts"),
         (
             job.BUILD_HEARTBEAT_QUERY,
             row(heartbeats=[{"code": "", "last_logged": "2026-11-23T09:00:00+00:00"}]),
@@ -1168,6 +1268,8 @@ SHORT_PUBLICATION = dict(row_count=90000, previous_snapshot_rows=150000, complet
     ],
     ids=[
         "blank provider code",
+        "blank unscored code",
+        "unscored mapping",
         "blank heartbeat code",
         "heartbeats mapping",
         "boolean stuck count",
@@ -1190,7 +1292,7 @@ def test_a_malformed_database_value_is_incomplete(world, query, answer, what):
 def test_an_unreadable_run_history_keeps_the_other_providers_lines(world):
     """The TGS workflow's history is read; the YSSL one fails, and with it every later GitHub read.
     The late YSSL provider is incomplete on its own line, the TGS line still shows, and no
-    "N daily-or-weekly schedules on time" line appears."""
+    "N daily-or-weekly workflows on time" line appears."""
     importing_world(world)
     yssl_step = {"name": "Run", "run": "python scripts/import_games_enhanced.py f.csv yssl"}
     write_workflow(world.root, "z-yssl.yml", ["15 8 * * 1"], [yssl_step])
@@ -1388,8 +1490,8 @@ def test_a_blank_workflow_state_is_unreadable_rather_than_switched_off(world, st
     world.gh.routes[INVENTORY] = inventory({**state_row("weekly.yml"), "state": state})
 
     assert incomplete_lines(job.collect(NOW)) == [
-        "Check incomplete: GitHub's workflow list could not be read, so the schedule and import checks did not "
-        "run (checked 2026-11-25)"
+        "Check incomplete: GitHub's workflow list could not be read, so the schedule, import, quiet-import and "
+        "unscored-game checks did not run (checked 2026-11-25)"
     ]
 
 
@@ -1531,17 +1633,93 @@ def test_no_import_and_no_counted_run_since_it_was_due_flags():
     )
 
 
-def quiet(last, before, baseline):
-    windows = {"demosphere": {"last_week": last, "week_before": before, "baseline_4_weeks": baseline}}
+def quiet(last, before, before_that, baseline):
+    windows = {
+        "demosphere": {
+            "last_week": last,
+            "week_before": before,
+            "week_before_that": before_that,
+            "baseline_4_weeks": baseline,
+        }
+    }
     return job.quiet_findings({"demosphere": [synthetic(["23 5 * * 1"], name="Demosphere Scraper")]}, windows, NOW)
 
 
 @pytest.mark.parametrize(
-    "last, before, baseline, flagged",
-    [(4, 4, 200, True), (5, 4, 200, False), (4, 5, 200, False), (4, 4, 196, False)],
+    "last, before, before_that, baseline, flagged",
+    [
+        (4, 4, 5, 200, True),
+        (5, 4, 5, 200, False),
+        (4, 5, 5, 200, False),
+        (4, 4, 5, 196, False),
+        (4, 4, 4, 200, False),
+    ],
+    ids=["drop", "last week not quiet", "week before not quiet", "baseline under 50 a week", "quiet a week earlier"],
 )
-def test_the_quiet_rule_needs_a_busy_baseline_and_two_quiet_weeks(last, before, baseline, flagged):
-    assert bool(quiet(last, before, baseline)) is flagged
+def test_the_quiet_rule_needs_a_busy_baseline_and_two_quiet_weeks_after_one_that_was_not(
+    last, before, before_that, baseline, flagged
+):
+    assert bool(quiet(last, before, before_that, baseline)) is flagged
+
+
+def test_a_season_that_ended_is_reported_for_one_week_only():
+    """A league busy until two weeks ago, then the same league a week later, when the week before
+    its quiet fortnight is quiet too."""
+    (line,) = quiet(0, 1, 120, 398)
+
+    assert line.text == (
+        "demosphere (Demosphere Scraper): 0 new games in the last 7 days and 1 the week before, "
+        "against a usual 99.5 a week, in the two weeks to 2026-11-25"
+    )
+    assert quiet(0, 0, 1, 398) == []
+
+
+HI = synthetic(["30 9 * * 1"], name="Affinity HI Scraper", file="hi-scraper.yml")
+
+
+def unscored(played, missing):
+    counts = {"affinity_hi": {"code": "affinity_hi", "played": played, "unscored": missing}}
+    return job.unscored_findings({"affinity_hi": [HI]}, counts, NOW)
+
+
+@pytest.mark.parametrize(
+    "played, missing, flagged",
+    [(168, 168, True), (20, 11, True), (20, 10, False), (19, 19, False), (80412, 13839, False)],
+    ids=["every score missing", "just over half", "exactly half", "too few games", "a usual share"],
+)
+def test_the_unscored_rule_needs_enough_games_and_more_than_half_missing(played, missing, flagged):
+    assert bool(unscored(played, missing)) is flagged
+
+
+def test_an_unscored_line_names_the_counts_and_the_workflow():
+    (line,) = unscored(169, 162)
+
+    assert line.text == (
+        "affinity_hi (Affinity HI Scraper): 162 of 169 games played 8 to 28 days ago have no score, checked 2026-11-25"
+    )
+    assert line.link == f"https://github.com/{job.REPO}/actions/workflows/hi-scraper.yml"
+
+
+@pytest.mark.parametrize("played, missing", [(True, 30), (30, True)], ids=["played", "unscored"])
+def test_an_unscored_count_that_is_not_a_count_is_unreadable(played, missing):
+    with pytest.raises(TypeError):
+        unscored(played, missing)
+
+
+def test_the_unscored_check_reads_the_importing_workflows(world):
+    importing_world(world)
+    world.post.answers[job.UNSCORED_GAMES_QUERY] = row(
+        unscored_games=[
+            {"code": "affinity_wa", "played": 60, "unscored": 60},
+            {"code": "tgs", "played": 60, "unscored": 45},
+        ]
+    )
+
+    findings = job.collect(NOW)
+
+    assert [f.text for f in findings if f.check == "unscored"] == [
+        "tgs (TGS import): 45 of 60 games played 8 to 28 days ago have no score, checked 2026-11-25"
+    ]
 
 
 def queue(**overrides):
@@ -1607,7 +1785,7 @@ def test_an_unusable_answer_makes_only_its_check_incomplete(world, caplog, answe
     assert run_main(caplog=caplog) == 1
     assert len(world.post.calls["api.resend.com"]) == 1
     assert world.post.calls["api.resend.com"][0]["html"].count("Check incomplete") == 1
-    assert messages(caplog) == ["checks 5, problems 0, incomplete 1, email accepted"]
+    assert messages(caplog) == ["checks 6, problems 0, incomplete 1, email accepted"]
 
 
 def test_a_publication_that_is_not_read_only_is_incomplete(world, caplog):
@@ -1624,7 +1802,7 @@ def test_a_missing_access_token_makes_every_database_check_incomplete(world, cap
     assert run_main(caplog=caplog) == 1
     assert world.post.calls["api.supabase.com"] == []
     assert len(world.post.calls["api.resend.com"]) == 1
-    assert messages(caplog) == ["checks 5, problems 0, incomplete 4, email accepted, missing SUPABASE_ACCESS_TOKEN"]
+    assert messages(caplog) == ["checks 6, problems 0, incomplete 5, email accepted, missing SUPABASE_ACCESS_TOKEN"]
 
 
 def test_a_missing_mail_key_fails_even_a_quiet_day(world, caplog, monkeypatch):
@@ -1632,7 +1810,7 @@ def test_a_missing_mail_key_fails_even_a_quiet_day(world, caplog, monkeypatch):
 
     assert run_main(caplog=caplog) == 1
     assert world.post.calls["api.resend.com"] == []
-    assert messages(caplog) == ["checks 5, problems 0, incomplete 0, email not needed, missing RESEND_API_KEY"]
+    assert messages(caplog) == ["checks 6, problems 0, incomplete 0, email not needed, missing RESEND_API_KEY"]
 
 
 def test_one_github_outage_stops_every_later_github_read(world, caplog):
@@ -1653,7 +1831,7 @@ def test_one_failed_attempt_leaves_later_reads_enabled(world, caplog):
 
     assert run_main(caplog=caplog) == 0
     assert world.gh.calls.count(first) == 2
-    assert messages(caplog) == ["checks 5, problems 0, incomplete 0, email not needed"]
+    assert messages(caplog) == ["checks 6, problems 0, incomplete 0, email not needed"]
 
 
 def test_an_unreadable_cron_beside_a_valid_workflow(world, caplog):
@@ -1682,7 +1860,7 @@ def test_a_refused_email_fails_the_run(world, caplog, monkeypatch):
     monkeypatch.setattr(job, "send_email", lambda to, subject, body: False)
 
     assert run_main(caplog=caplog) == 1
-    assert messages(caplog) == ["checks 5, problems 1, incomplete 0, email refused"]
+    assert messages(caplog) == ["checks 6, problems 1, incomplete 0, email refused"]
 
 
 def test_a_quiet_day_sends_nothing(world, caplog):
@@ -1735,7 +1913,7 @@ def test_a_dry_run_is_refused_on_actions(world, caplog, monkeypatch):
 def test_a_healthy_live_run_logs_only_its_count_line(world, caplog, capsys):
     assert run_main(caplog=caplog) == 0
     assert capsys.readouterr().out == ""
-    assert messages(caplog) == ["checks 5, problems 0, incomplete 0, email not needed"]
+    assert messages(caplog) == ["checks 6, problems 0, incomplete 0, email not needed"]
 
 
 def test_a_refused_email_on_actions_never_logs_the_response_body(world, caplog, capsys, monkeypatch):
@@ -1744,10 +1922,10 @@ def test_a_refused_email_on_actions_never_logs_the_response_body(world, caplog, 
     world.post.resend_body = b'{"message": "BODY-MARKER"}'
 
     assert run_main(["--weekly"], caplog=caplog) == 1
-    assert world.post.calls["api.supabase.com"] == [200, 200, 200, 200]
+    assert world.post.calls["api.supabase.com"] == [200, 200, 200, 200, 200]
     assert messages(caplog) == [
         "Resend answered 422: (body hidden on Actions)",
-        "checks 5, problems 0, incomplete 0, email refused",
+        "checks 6, problems 0, incomplete 0, email refused",
     ]
     assert "BODY-MARKER" not in caplog.text + capsys.readouterr().out
 
@@ -1762,7 +1940,8 @@ def problem_findings(real):
     built = [job.rankings_finding(r, LATE) for r in RANKING_PROBLEMS.values()]
     built += problems(evaluate(WEEKLY, [gh_run(1, "2026-11-23T13:00:00Z", "failure")], NOW))
     built += heartbeat("2026-11-18 15:56", [gh_run(1, "2026-11-23T15:00:00Z", "failure")], {1: jobs_ending("failure")})
-    built += quiet(4, 4, 200)
+    built += quiet(4, 4, 5, 200)
+    built += unscored(169, 162)
     built += queue(
         stuck_processing=1,
         oldest_stuck_claimed="2026-10-05 21:33:19+00",
@@ -1776,7 +1955,7 @@ def test_every_problem_line_carries_a_labelled_date_and_a_link(real):
     findings = problem_findings(real)
     _, body = job.render_html(findings, False, NOW)
 
-    assert len(findings) == 11
+    assert len(findings) == 12
     for f in findings:
         assert DATED_LABEL.fullmatch(f.date_label), f
         assert f.date_label in f.text and html.escape(f.date_label) in body
@@ -1811,7 +1990,7 @@ def test_settings_load_from_the_env_files(tmp_path, world, caplog, monkeypatch):
     make_problem(world)
 
     assert run_main(caplog=caplog) == 0
-    assert world.post.calls["api.supabase.com"] == [200, 200, 200, 200]
+    assert world.post.calls["api.supabase.com"] == [200, 200, 200, 200, 200]
     assert [email["to"] for email in world.post.calls["api.resend.com"]] == [["local@example.com"]]
 
 

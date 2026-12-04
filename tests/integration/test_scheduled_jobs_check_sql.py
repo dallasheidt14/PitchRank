@@ -26,7 +26,10 @@ def database(postgres_database):
                 CREATE TABLE public.ranking_history (team_id uuid, snapshot_date date);
                 CREATE TABLE public.providers (id uuid PRIMARY KEY, code text);
                 CREATE TABLE public.build_logs (provider_id uuid, started_at timestamptz, parameters jsonb);
-                CREATE TABLE public.games (provider_id uuid, created_at timestamptz);
+                CREATE TABLE public.games (
+                  provider_id uuid, created_at timestamptz, game_date date,
+                  home_score integer, away_score integer, is_excluded boolean
+                );
                 CREATE TABLE public.scrape_requests (
                   status text, processed_at timestamptz, requested_at timestamptz, completed_at timestamptz
                 );
@@ -188,13 +191,78 @@ def test_a_dry_run_build_row_is_not_a_heartbeat(database):
 def test_new_games_fall_in_the_window_that_owns_each_edge(database):
     def setup(cursor):
         code = provider(cursor, "edges")
-        for interval in ("7 days", "14 days", "42 days", "42 days 1 second"):
+        for interval in (
+            "7 days",
+            "10 days",
+            "14 days",
+            "15 days",
+            "18 days",
+            "21 days",
+            "21 days 1 second",
+            "42 days",
+            "42 days 1 second",
+        ):
             cursor.execute(f"INSERT INTO public.games VALUES (%s, now() - interval '{interval}')", (code,))
 
     result = run_case(database, setup, job.GAME_WINDOWS_QUERY, start=None)
 
     (counts,) = result["game_windows"]
-    assert counts == {"code": "edges", "last_week": 1, "week_before": 1, "baseline_4_weeks": 1}
+    assert counts == {"code": "edges", "last_week": 1, "week_before": 2, "week_before_that": 3, "baseline_4_weeks": 5}
+
+
+def games_played(cursor, code, *rows):
+    for days_ago, home, away, hidden in rows:
+        cursor.execute(
+            "INSERT INTO public.games (provider_id, game_date, home_score, away_score, is_excluded)"
+            f" VALUES (%s, {job.ARIZONA_TODAY} - %s, %s, %s, %s)",
+            (code, days_ago, home, away, hidden),
+        )
+
+
+def test_a_game_counts_as_played_from_eight_to_twenty_eight_days_ago(database):
+    def setup(cursor):
+        games_played(
+            cursor,
+            provider(cursor, "played"),
+            (7, None, None, False),
+            (8, None, None, False),
+            (8, 2, None, False),
+            (8, None, 1, None),
+            (8, None, None, True),
+            (20, 3, 1, False),
+            (28, 0, 0, False),
+            (29, None, None, False),
+        )
+        games_played(cursor, provider(cursor, "other"), (10, 1, 0, False), (12, 2, 2, False), (14, 0, 3, False))
+
+    result = run_case(database, setup, job.UNSCORED_GAMES_QUERY, start=None)
+
+    assert result["unscored_games"] == [
+        {"code": "other", "played": 3, "unscored": 0},
+        {"code": "played", "played": 5, "unscored": 3},
+    ]
+
+
+def test_game_ages_count_in_arizona_days(database):
+    """At the daily check's 06:41 UTC it is still the previous day in Arizona, so a game eight
+    Arizona days old is nine UTC days old. Each date holds a different number of games, so a window
+    a day late or a day early counts differently. The clock is stopped as in the ranking-start test."""
+
+    def setup(cursor):
+        cursor.execute("CREATE SCHEMA test_clock")
+        cursor.execute(
+            "CREATE FUNCTION test_clock.now() RETURNS timestamptz LANGUAGE sql STABLE "
+            "AS $$ SELECT timestamptz '2026-12-03 06:41+00' $$"
+        )
+        cursor.execute("SET LOCAL search_path = test_clock, pg_catalog, public")
+        code = provider(cursor, "arizona")
+        for day, games in (("2026-11-25", 1), ("2026-11-24", 2), ("2026-11-04", 4), ("2026-11-03", 8)):
+            for _ in range(games):
+                cursor.execute("INSERT INTO public.games (provider_id, game_date) VALUES (%s, %s)", (code, day))
+
+    result = run_case(database, setup, job.UNSCORED_GAMES_QUERY, start=None)
+
+    assert result["unscored_games"] == [{"code": "arizona", "played": 6, "unscored": 6}]
 
 
 def queue(database, *rows):

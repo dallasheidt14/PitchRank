@@ -45,7 +45,12 @@ gh run view <run-id> --repo dallasheidt14/PitchRank --log-failed
 ## Runs GitHub Never Started
 
 - GitHub skips scheduled runs here, often most of them, and a skipped run leaves nothing in
-  `gh run list`; many that do fire start one to three hours after their slot.
+  `gh run list`; many that do fire start hours after their slot. Daily crons can run most of a day
+  late: `enqueue-yesterday-games` (`13 7 * * *`) started 8-13 hours after its slot from 2026-11-18
+  to 11-30, and on 2026-12-02 at 04:20 UTC, before that day's slot, so 21 hours after the
+  previous one. A run that starts an hour or two after a slot can be that slot's, or the
+  previous slot's a day late: the run list cannot tell which. The daily job check allows a day
+  and a half after a due time for this.
   `investigate-missing-game-requests.yml` (`50 */3 * * *`) ran 16 of about 42 scheduled runs from
   2026-11-18 to 11-23, every one green. Before trusting a green "nothing to do" from a job that
   covers only the window just before it, count its runs against the cron's slots over a stretch of
