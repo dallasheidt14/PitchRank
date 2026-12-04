@@ -708,6 +708,21 @@ and only placeholder AD fixtures this season.
   `FEEDS` sets a floor per competition, and `parse_feed` counts only events whose clubs and competition were all found
   and refuses a file below a floor: a floor on the whole file passed with all of Flex gone, and a lookup that missed on
   every event exited 0 with no squads.
+- MLS NEXT Fest (Dec 2-13 2026) is in its own file, `mls-next-fest-allstate-homegrown-division` in `EVENT_FEEDS`,
+  found 2026-12-03 through the iframe on `https://www.mlssoccer.com/mlsnext/tournaments/fest/schedule-and-standings`,
+  which is where to look for next year's. A `mls-next-fest-academy-division` file also exists but held no events that
+  day, so `EVENT_FEEDS` lists only the homegrown file, which holds both divisions (some games pair an HD squad with an
+  AD one). Its name carries no season, so every game in it must fall inside the current one. It reuses the league
+  files' squad ids, some under another club name (`De Anza Force` for `Force`); the league name stands, because the
+  club-state table, the play-up list and team renames key on the exact club name. Its all-star `Best of East` /
+  `Best of West` squads are no club's team: `ALL_STAR_CLUBS` leaves them out as unreadable, so they never reach the
+  club-state sheet or become teams (owner, 2026-12-03).
+- An event file that cannot be read for any reason is skipped with a `::warning::` and the league files still import
+  (owner, 2026-12-03). Expect that warning between Fests: a file Kitman stops syncing goes stale, and from Aug 1 its
+  games belong to the previous season. Check a Fest record in `parse_feed` or `build`, never after `run`'s `try` or in
+  a later step: a failure inside the `try` skips the Fest file alone, and one after it fails the whole run. The
+  in-season "no scored games" check reads the league files alone, so Fest scores cannot hide league files that lost
+  theirs.
 - Do not scrape from `/data/schedule/<stem>-26-27.json`. As of 2026-11-08 the League and Academy files still load but last
   synced 2026-10-29, and `mls-next-flex` answers with HTML. A frozen file looks healthy until you check `synced_at`,
   so the scraper refuses a standings file not synced in 8 days. When games stop arriving, check `synced_at` on the
@@ -743,7 +758,8 @@ and only placeholder AD fixtures this season.
   count; the cost is that a fixture Kitman re-lists with the sides swapped imports as a second game (one possible case
   on 2026-11-09). A different score imports as a new game. 9 of those 15 were 0-0, against 2.3% of past played games,
   so read a moved 0-0 as a placeholder; those 9 are hidden, and hidden stored games still count, so hiding one does not
-  let its moved copy in.
+  let its moved copy in. A stored game counts as left behind only when this run read an event of its competition: a
+  skipped Fest file leaves its stored games with no event, which says nothing about a move.
 - Pipeline, weekly through `mlsnext-kitman-scraper.yml`: `scripts/scrape_mlsnext_kitman.py`,
   `match_mlsnext_kitman_teams.py`, `link_mlsnext_kitman_teams.py`, `build_mlsnext_kitman_games_csv.py`, then
   `import_games_enhanced.py <csv> mlsnext_kitman`. An operator runs `prepare_mlsnext_kitman_club_states.py`
@@ -2116,6 +2132,16 @@ def parse_team_page(html: str) -> Optional[dict]:
         logger.warning(f"Parse error: {e}")
         return None  # Return None, don't crash
 ```
+
+### Provider text in an Actions log
+
+A scheduled scraper's output is a public Actions log, and the runner reads any stdout or stderr line starting with
+`::` (after leading whitespace) as a workflow command. Collapse every message that can carry provider text (a club
+name, a feed key, an exception message quoting either) to one line before printing it, and replace markup characters
+when the line also reaches the job summary. `repr()` and `!r` escape a newline, so switching an f-string from a repr
+to the raw value reopens forged `::error::` lines; a squad-clash message did exactly that during the 2026-12-03 Kitman
+change. `_public_line` in `scripts/scrape_mlsnext_kitman.py` is the shipped form, used for the Kitman event-file skip
+warning and the fatal `ERROR:` line. Keep provider ids out of these lines too, per CLAUDE.md's public-log rule.
 
 ## Data Extraction Pattern
 
