@@ -81,6 +81,27 @@ def test_a_reviewer_may_apply_only_what_its_own_name_settles_and_the_rules_would
     assert rs.not_allowed(proposal, reading) == barred
 
 
+@pytest.mark.parametrize(
+    "name, old, new, tier, barred",
+    [
+        ("Washington Knights 2012", "NJ", "WA", "B",
+         {"apply": "nothing in its own name or its club's name places it in WA"}),
+        ("Washington United U8 Boys", None, "NJ", "B",
+         {"apply": "nothing in its own name or its club's name places it in NJ", "reject": FILL_DECLINE}),
+        ("Oregon Knights 2012", None, "OR", "A", {"reject": FILL_DECLINE}),
+        ("Oregon Knights 2012", None, "OR", "C",
+         {"apply": "nothing in its own name or its club's name places it in OR", "reject": FILL_DECLINE}),
+    ],
+    ids=["town-team-moved", "town-team-filled-elsewhere", "town-team-filled-in-its-state", "name-vouching-for-itself"],
+)  # fmt: skip
+def test_a_state_word_that_names_towns_lets_a_reviewer_apply_only_the_state_it_already_holds_or_is_given(
+    name, old, new, tier, barred
+):
+    proposal = _row("", "t", old, new, tier=tier)
+    reading = pages.name_place(pt._team("t", state=old, club="", name=name), {}, proposal)
+    assert rs.not_allowed(proposal, reading) == barred
+
+
 # --- answers --------------------------------------------------------------------------------------
 
 
@@ -176,12 +197,12 @@ TEAMS = [
 ]
 
 
-def _week(tmp_path, monkeypatch, decisions=DECISIONS, teams=TEAMS, **tables):
+def _week(tmp_path, monkeypatch, decisions=DECISIONS, teams=TEAMS, scope=("NV",), **tables):
     for table, columns in EXTRA_COLUMNS.items():
         monkeypatch.setitem(pt.COLUMNS, table, pt.COLUMNS.get(table, set()) | columns)
     store = tmp_path / "store"
-    pt._reviewing(store)
-    pt._states(store, decisions)
+    pt._reviewing(store, scope=scope)
+    pt._states(store, decisions, scope=scope)
     return store, pt._Db(teams=teams, **tables)
 
 
@@ -311,6 +332,33 @@ def test_the_evidence_shows_what_settles_a_state_and_leaves_out_where_the_team_p
     assert lines[11] == 'state history: 2026-09-02 assign_team_states apply -- -> NV "fill from tier B"'
     assert lines[12] == "hold check: passes"
     assert "opponent" not in block.lower()
+
+
+def test_a_town_named_state_word_reaches_the_reviewer_only_through_a_proposal_its_name_did_not_make(
+    tmp_path, monkeypatch
+):
+    decisions = [pt._decision("record", None, "OR", tier="A"), pt._decision("name", None, "OR", tier="C")]
+    teams = [
+        pt._team("record", state=None, club="Knights SC", name="Oregon Knights 2012"),
+        pt._team("name", state=None, club="Knights SC", name="Oregon Knights 2013"),
+    ]
+    store, db = _week(tmp_path, monkeypatch, decisions, teams, scope=["OR"])
+    folder = pt.stage_dir(store, pt.RUN, "states")
+
+    rows, chosen, evidence = rs.review_changes(db, folder, 100)
+    blocks = rs.evidence_blocks(db, rows, chosen, evidence, folder)
+
+    assert {r["team_id_master"]: r["not_allowed"] for r in rows} == {
+        "record": {"reject": FILL_DECLINE},
+        "name": {"apply": "nothing in its own name or its club's name places it in OR", "reject": FILL_DECLINE},
+    }
+    assert {
+        re.search(r"team_id=(\S+)", b).group(1): next(line for line in b.splitlines() if line.startswith("its name:"))
+        for b in blocks
+    } == {
+        "record": "its name: the team name places it in OR",
+        "name": "its name: it names a state the name pass cannot place",
+    }
 
 
 def test_a_state_change_the_review_did_not_reach_stays_a_card_while_a_club_guess_is_left_off():

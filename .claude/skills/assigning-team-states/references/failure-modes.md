@@ -7,6 +7,7 @@ quickly, and to spend review effort hunting for new ones.
 
 - [A club that is uniformly mislabelled](#a-club-that-is-uniformly-mislabelled)
 - [A hunt that finds mostly false friends](#a-hunt-that-finds-mostly-false-friends)
+- [A state word that names a town](#a-state-word-that-names-a-town)
 - [A club name that is not a club](#a-club-name-that-is-not-a-club)
 - [Two clubs sharing a name](#two-clubs-sharing-a-name)
 - [A club name our own cleanup wrote](#a-club-name-our-own-cleanup-wrote)
@@ -95,6 +96,20 @@ full sweep reaches those too, at roughly six times the calls.
 `--audit-contradictions` implements this rule, with the askability narrowing noted above: see
 SKILL.md Step 2a. The measurements behind this section are in
 `.turbo/reports/2026-08-31-targeting-the-gotsport-probe.md`.
+
+## A state word that names a town
+
+The name pass read a state word as the state twice where it named a town. On 2026-10-15 it set
+"Oregon Crew FC BU7" to OR over a queue row proposing its club's OH; the club is in Oregon,
+Ohio, as all twelve club-mates and GotSport say. On 2026-12-03 its dry run would have sent
+"Washington United U8 Boys", a Washington Township, New Jersey team with no state, to WA.
+
+**Recognising it:** Washington, Delaware, Oregon or Indiana in a team or club name, with the
+stored state, the club-mates or a provider answer somewhere else.
+
+**Fixing it:** `STATE_NAMED_TOWNS` in `scripts/review_state_queue_by_name.py` leaves such a row
+for a person (SKILL.md Step 6). A write it made before that rule existed stays until the owner
+answers it with `--set`.
 
 ## A club name that is not a club
 

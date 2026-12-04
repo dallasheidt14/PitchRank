@@ -106,7 +106,7 @@ def review_changes(sb, folder: Path, cap: int) -> tuple[list[dict], Selection, o
         if (p["team_id_master"], p["field"], p["new_value"]) in signals.reverted or sure_because(STATES, p, signals):
             continue
         team = evidence.by_id.get(p["team_id_master"]) or chosen.teams[p["team_id_master"]]
-        reading = name_place(team, evidence.locality_index)
+        reading = name_place(team, evidence.locality_index, p)
         rows.append({**p, "item": f"S{len(rows) + 1:04d}", "not_allowed": not_allowed(p, reading)})
     return rows[:cap], chosen, evidence
 
@@ -163,7 +163,7 @@ def evidence_blocks(sb, rows: list[dict], chosen: Selection, evidence, folder: P
         tid = row["team_id_master"]
         team, live = chosen.teams[tid], evidence.by_id.get(tid) or {}
         club = club_key(team.get("club_name"))
-        state, how = name_place(live or team, evidence.locality_index)
+        state, how = name_place(live or team, evidence.locality_index, row)
         reported = (live.get("state") or "").strip()
         itself = (state_label(live.get("state_code")), live.get("state_source") or "unstamped")
         others = mates[club] - Counter({itself: 1})
