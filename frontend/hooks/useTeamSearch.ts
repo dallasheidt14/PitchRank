@@ -10,6 +10,8 @@ interface SearchResponse {
 
 const DEBOUNCE_MS = 200;
 const MIN_QUERY_LENGTH = 2;
+// How many matches to read when a cohort goes first: a club's other ages can bury the team past `limit`.
+const COHORT_POOL = 50;
 
 const cache = new Map<string, SearchResponse>();
 
@@ -51,18 +53,38 @@ async function fetchSearch(query: string, limit: number, signal: AbortSignal): P
 
 interface SearchState {
   query: string;
+  requestLimit: number;
   teams: RankingRow[];
   match: TeamSearchMatch;
   error: Error | null;
 }
 
+/** The age, and the gender when known, whose teams the searcher most likely means. */
+export interface SearchCohort {
+  age: number;
+  gender: RankingRow['gender'] | null;
+}
+
 interface UseTeamSearchOptions {
   limit: number;
   excludeId?: string | null;
+  /** Its teams are listed first; both parts keep the route's order. */
+  cohort?: SearchCohort | null;
+}
+
+/** None when the team's age is unresolved (stored as 0). */
+export function cohortOf(team: RankingRow | null | undefined): SearchCohort | null {
+  return team?.age ? { age: team.age, gender: team.gender } : null;
+}
+
+function cohortFirst(teams: RankingRow[], cohort: SearchCohort): RankingRow[] {
+  const inCohort = (team: RankingRow) =>
+    team.age === cohort.age && (cohort.gender === null || team.gender === cohort.gender);
+  return [...teams.filter(inCohort), ...teams.filter((team) => !inCohort(team))];
 }
 
 interface UseTeamSearchReturn {
-  /** Rows for the query currently typed; empty until its response arrives. */
+  /** Rows for the query currently typed, its cohort first; empty until the read at the current size arrives. */
   results: RankingRow[];
   match: TeamSearchMatch;
   isLoading: boolean;
@@ -78,14 +100,20 @@ interface UseTeamSearchReturn {
  * it into the anon bundle. Responses are cached for the page lifetime so back-spacing over a
  * query does not refetch it.
  */
-export function useTeamSearch(query: string, { limit, excludeId }: UseTeamSearchOptions): UseTeamSearchReturn {
+export function useTeamSearch(query: string, { limit, excludeId, cohort }: UseTeamSearchOptions): UseTeamSearchReturn {
   const trimmed = query.trim();
   const active = trimmed.length >= MIN_QUERY_LENGTH;
   // One extra row so excluding a team still leaves `limit` to show.
-  const requestLimit = limit + 1;
+  const requestLimit = cohort ? Math.max(COHORT_POOL, limit + 1) : limit + 1;
 
   const [debounced, setDebounced] = useState('');
-  const [state, setState] = useState<SearchState>({ query: '', teams: [], match: 'exact', error: null });
+  const [state, setState] = useState<SearchState>({
+    query: '',
+    requestLimit: 0,
+    teams: [],
+    match: 'exact',
+    error: null,
+  });
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
@@ -106,12 +134,13 @@ export function useTeamSearch(query: string, { limit, excludeId }: UseTeamSearch
       .then((response) => {
         if (!cached) cache.set(key, response);
         if (stale) return;
-        setState({ query: debounced, teams: response.teams, match: response.match, error: null });
+        setState({ query: debounced, requestLimit, teams: response.teams, match: response.match, error: null });
       })
       .catch((e) => {
         if (stale) return;
         setState({
           query: debounced,
+          requestLimit,
           teams: [],
           match: 'exact',
           error: e instanceof Error ? e : new Error(String(e)),
@@ -130,8 +159,10 @@ export function useTeamSearch(query: string, { limit, excludeId }: UseTeamSearch
     setNonce((n) => n + 1);
   }, []);
 
-  const settled = active && state.query === trimmed;
-  const results = settled ? state.teams.filter((team) => team.team_id_master !== excludeId).slice(0, limit) : [];
+  // Rows read at another size don't count: a narrower read can miss the teams the cohort lists first.
+  const settled = active && state.query === trimmed && state.requestLimit === requestLimit;
+  const kept = settled ? state.teams.filter((team) => team.team_id_master !== excludeId) : [];
+  const results = (cohort ? cohortFirst(kept, cohort) : kept).slice(0, limit);
 
   return {
     results,

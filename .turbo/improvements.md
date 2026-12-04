@@ -306,6 +306,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `ScopedTeamSelector` is a near-clone of `TeamSelector` — same `highlightMatch`, same `selectedIndex` keyboard model, same markup — but hand-rolls its row label three different ways and has no `aria-label` at all, where its three siblings do. Pitfall 10 lists only the three `useTeamSearch` consumers, so this fourth surface is missed by exactly the grep the pitfall tells you to run; it fetches `/api/teams/search`, whose select list returns neither `league` nor `distinction`.
 - **Noted**: 2026-08-27
 - **Update (2026-10-12)**: Re-anchored: `/api/teams/search` calls the `search_teams` RPC, which returns `league`, `distinction` and `is_ranked`, so the `route.ts:33` select list and `useTeamSearch.ts:90` no longer exist; the row label is now `ScopedTeamSelector.tsx:123,214-219,230-231`. Pitfall 10 names this component and `MergeTeamsDialog`, which also fetches the route itself with its own row type and, unlike this one, has no guard against an older response landing last. `useTeamSearch` cannot replace either as it stands: it takes only `{ limit, excludeId }` and caches by query and limit, while both send `ageGroup`, `gender` and `stateCode`.
+- **Update (2026-12-03)**: `useTeamSearch` also takes a `cohort` now, but it only reorders the rows it reads (that age and gender first) and filters nothing, so it is still no substitute for the server-side `ageGroup`/`gender`/`stateCode` filter these two send.
 
 ### Clamp the Top10 infographic preview so it matches the canvas export
 
@@ -3856,17 +3857,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `rankingsName` and its steps (`tidy`, `stripYears`, `stripClassYears`, `clubInitialsWord`) in `frontend/lib/rankingsDisplayName.ts`
 - **Why**: Checked on 24,383 live national rows (2026-12-02), 32 shown names carry a stray bracket or separator ("Carolina United (CUSA) Lightning - U12 B (Gomez)" shows "Carolina United SA ) Lightning - B (Gomez)"; "Manhattan Kickers FC - 2015's" shows "Manhattan Kickers FC 's"); "VISTA HL92 Soccer Academy U12B Yellow" loses its club to "HL92 SA Yellow"; a removed class year leaves "Class of" behind. The module is an exact port of a frozen, owner-approved formatter, so a fix goes through the owner's research process: a fresh untouched set read row by row plus the programme-word check, then the port's parity harness.
 - **Noted**: 2026-12-02
-
-### Let header search and Compare's team picker find a team by its rankings board name
-
-- **ID**: IMP-426
-- **Status**: open
-- **Type**: plan
-- **Category**: feature
-- **Where**: `parseTeamSearchQuery` in `frontend/lib/teamSearchQuery.ts` and the `search_teams` call in `GET` of `frontend/app/api/teams/search/route.ts` (reached through `useTeamSearch` from `GlobalSearch`, 8 results, and `TeamSelector` in `ComparePanel`, 10)
-- **Why**: Rankings boards show a shared name that leaves out the age (`boardTeamName` in `frontend/lib/rankingsBoardName.ts`), while this search spans every age. On 2026-12-03, 400 live searches typing the board name exactly found the team in the header's top 8 for 332 teams, against 357 when typing today's registration (Compare's top 10: 349 vs 360). The club's other age groups push the team out. Typing the age too found 54 of the 68 misses (386/400), so age context comes first (a board-scoped search, or ranking the viewer's current board age first). Most of the last 14 use SC, SA, FC or YS where the stored club spells the words out ("Athletic SC" vs "Athletic Soccer Club"), so the parser should read those short forms too. The board's own search already matches the shown name. Measurements: `data/backups/display_name_review_2026-12-01/shared_frontend/REPORT.md`, "Re-check (2026-12-03)".
-- **Noted**: 2026-12-03
-- **Update (2026-12-03)**: #1513 shipped the short-form half: header search and Compare's picker show up to 15 results, and `/api/teams/search` also searches SC, FC, SA and YS spelled out (`shortFormReadings` in `frontend/lib/teamSearchQuery.ts`). Through the route handler on the same 400 live teams, the board name now finds the team in 381 (was 332 in the top 8). The age-context half is still open.
 
 ### Re-base the job check's rankings deadline if ranking runs keep starting later
 

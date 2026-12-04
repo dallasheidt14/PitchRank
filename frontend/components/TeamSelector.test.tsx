@@ -6,7 +6,8 @@ const { mockUseTeamSearch } = vi.hoisted(() => ({
   mockUseTeamSearch: vi.fn(),
 }));
 
-vi.mock('@/hooks/useTeamSearch', () => ({
+vi.mock('@/hooks/useTeamSearch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useTeamSearch')>()),
   useTeamSearch: mockUseTeamSearch,
 }));
 
@@ -71,6 +72,7 @@ type SelectorProps = {
   selectedTeam?: RankingRow | null;
   onChange?: () => void;
   excludeTeamId?: string;
+  pairedTeam?: RankingRow | null;
 };
 
 function selectorElement(props: SelectorProps = {}) {
@@ -80,6 +82,7 @@ function selectorElement(props: SelectorProps = {}) {
     selectedTeam: props.selectedTeam ?? null,
     onChange: props.onChange ?? vi.fn(),
     excludeTeamId: props.excludeTeamId,
+    pairedTeam: props.pairedTeam,
   });
 }
 
@@ -201,7 +204,19 @@ describe('TeamSelector rows', () => {
     ({ root, container } = rendered);
     await flushRender(root, rendered.element);
 
-    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('', { limit: 15, excludeId: 'team-dash' });
+    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('', { limit: 15, excludeId: 'team-dash', cohort: null });
+  });
+
+  it("lists the other selected team's age and gender first", async () => {
+    const rendered = renderSelector({ excludeTeamId: 'team-copper', pairedTeam: copper });
+    ({ root, container } = rendered);
+    await flushRender(root, rendered.element);
+
+    expect(mockUseTeamSearch).toHaveBeenLastCalledWith('', {
+      limit: 15,
+      excludeId: 'team-copper',
+      cohort: { age: 13, gender: 'F' },
+    });
   });
 
   it.each([
