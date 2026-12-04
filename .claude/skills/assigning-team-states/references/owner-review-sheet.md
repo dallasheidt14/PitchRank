@@ -11,22 +11,23 @@ applies.
 
 ## Apply each answer
 
-Re-read the queue row and the team just before each write. Skip and report a team that has moved
-since the sheet was built, or a row that is no longer `pending`. Apply one row at a time and log
-each outcome. Then take the first row of this table that matches the answer:
+Re-read the team, and for a queue row the queue row, just before each write. Skip and report a team
+that has moved since the sheet was built, or a queue row that is no longer `pending`. Apply one row
+at a time and log each outcome. Then take the first row of this table that matches:
 
-| Answer | Write |
+| Sheet row and answer | Write |
 |---|---|
 | Blank or SKIP | nothing |
+| A set-only row, any state | `--set` the answer (a confirm when the team already holds it) |
 | Equals the stored state | `--set` that state (a confirm: the owner vouches), then `reject_team_state(p_review_id, p_reviewer)` |
 | Equals the row's proposal | `approve_team_state(p_review_id, p_approver)` |
 | Any other state | `--set` the answer, then `reject_team_state` |
-| A set-only row | `--set` the answer |
 
-The stored-state row comes first because an R9 "keep" row proposes the stored state, and Step 6
-closes that row with a reject, never an approval. `--set` is Step 7's command, run with
-`--execute`; without it the command only prints "Would confirm" or "Would set". Reject a row only
-after its `--set` has landed: the team holds the answer with `state_source` `operator`.
+The stored-state row comes before the proposal row because an R9 "keep" row proposes the stored
+state, and Step 6 closes that row with a reject, never an approval. `--set` is Step 7's command,
+run with `--execute`; without it the command only prints "Would confirm" or "Would set". Reject a
+queue row only after its `--set` has landed: the team holds the answer with `state_source`
+`operator`.
 
 `approve_team_state` writes through `apply_team_state`, mirrors the state into `rankings_full`, and
 marks the row approved. It raises if the row was already reviewed or the team moved since the row
