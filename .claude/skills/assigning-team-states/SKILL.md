@@ -428,6 +428,9 @@ reopens them.
 The weekly cleanup's unattended reviewers work this queue with no person to ask, and judge by
 **Deciding without a person** below.
 
+When the owner answers rows in a spreadsheet rather than the dashboard, build the sheet and apply
+the answers by [references/owner-review-sheet.md](references/owner-review-sheet.md).
+
 ## Step 7: Record what ran, and what you could not decide
 
 Note the actor and the time window you used, so the batch can be found later. Then look at
@@ -501,3 +504,5 @@ GotSport's record still applies on its own (owner, 2026-10-29).
 - [references/calling-apply-team-state.md](references/calling-apply-team-state.md) — what the
   RPC does not do for you: mirroring the board, restoring provenance on a revert, and which
   tier to stamp. For new code calling it directly, not for the operator path above.
+- [references/owner-review-sheet.md](references/owner-review-sheet.md) — building a review
+  spreadsheet for the owner and applying their answers to the queue outside the dashboard.
