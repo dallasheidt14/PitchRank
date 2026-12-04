@@ -361,10 +361,10 @@ def _decision(team_id, pre, proposed, action="apply", tier="B"):
 # --- a run in review, its stage files written by the propose step's own code -----------------
 
 
-def _reviewing(store, stages=None):
+def _reviewing(store, stages=None, scope=("NV",)):
     write_run(
         store,
-        {"run_id": RUN, "scope": {"states": ["NV"]}, "status": "reviewing", "budgets": {}, "stages": stages or {}},
+        {"run_id": RUN, "scope": {"states": list(scope)}, "status": "reviewing", "budgets": {}, "stages": stages or {}},
     )
 
 
@@ -378,9 +378,9 @@ def _folder(store, stage, proposals, stale=()):
     return folder
 
 
-def _states(store, decisions, stale=()):
+def _states(store, decisions, stale=(), scope=("NV",)):
     snapshot = {"rules": "authority", "created_at": "2026-10-14T18:00:00", "live_teams": 9, "decisions": decisions}
-    scoped, proposals = pw.state_proposals(snapshot, ["NV"])
+    scoped, proposals = pw.state_proposals(snapshot, list(scope))
     folder = _folder(store, "states", proposals, stale)
     write_json(folder / pw.SCOPED_STATES, scoped, indent=1)
 
@@ -1364,6 +1364,27 @@ def test_a_state_card_shows_the_name_reading_the_name_pass_keeps_and_no_placehol
     evidence = _cards(store, "states")[0]["evidence"]
     assert evidence["name"] == reading
     assert evidence["club"] == ({} if club == "No Club Selection" else {"NV": 1})
+
+
+def test_a_blank_teams_card_reads_a_town_named_state_word_only_through_a_proposal_its_name_did_not_make(
+    tmp_path, monkeypatch, capsys
+):
+    store = tmp_path / "store"
+    _reviewing(store, scope=["OR"])
+    decisions = [_decision("record", None, "OR", tier="A"), _decision("name", None, "OR", tier="C")]
+    _states(store, decisions, scope=["OR"])
+    teams = [
+        _team("record", state=None, club="Knights SC", name="Oregon Knights 2012"),
+        _team("name", state=None, club="Knights SC", name="Oregon Knights 2013"),
+    ]
+
+    code, _ = _build(monkeypatch, capsys, store, _Db(teams=teams))
+
+    assert code == 0
+    assert {card["team"]["name"]: card["evidence"]["name"] for card in _cards(store, "states")} == {
+        "Oregon Knights 2012": {"state": "OR", "how": "team"},
+        "Oregon Knights 2013": {"state": None, "how": "unplaced"},
+    }
 
 
 # --- the automatic lane ----------------------------------------------------------------------------

@@ -386,6 +386,11 @@ again next week, so reject deliberately rather than leaving a row pending.
 A dashboard approval fails if the team has moved since the row was filed. That is correct: the
 decision you are looking at was computed against a state that no longer exists. Re-run the sweep.
 
+Close a row that proposes the state the team already holds (an R9 "keep") with reject, which
+changes no team: approving it records the stored value as a person's approval, which every
+later tier defers to. When the owner vouches for the stored state, record that with `--set`
+(Step 7) instead.
+
 **Settle what the names already answer before reading rows by hand.** The sweep never
 corrects a state from a name alone, so "Colorado Elevation FC" stored as UT and "SLSG IL"
 proposed for MO both reach a person. Run the name pass first:
@@ -404,8 +409,12 @@ Fe FC, from New Mexico, to California on "santa". The team's own words outrank i
 since a club's branches are separate clubs. Anything ambiguous is left for a person — state
 words that name a place ("Washington Co", "Delaware Knights" stored in OH, "Oregon SC" stored
 in WI), affiliate markers, a disagreeing GotSport answer, and any move over a provider,
-operator, approved or reverted value — and the dry run counts each reason. Add a town to
-`STATE_NAMED_TOWNS` when the sample shows a new one.
+operator, approved or reverted value — and the dry run counts each reason.
+
+A state word that is also a town's name (`STATE_NAMED_TOWNS`) keeps a team in its state but
+never moves one there, and fills a blank team only from a proposal not read from the names (not
+Tier C or E). Add a word when the sample shows another; [A state word that names a
+town](references/failure-modes.md#a-state-word-that-names-a-town) has the writes behind it.
 
 Read the sample as a person would before `--execute`. Every state it writes, approvals
 included, is stamped `tier_c` under the actor `review_state_queue_by_name`: a name is
@@ -441,8 +450,10 @@ holds that value, as a confirm, so the stamp lands and the next anchor pass defe
 rather than overwriting a held row the owner agreed with. The stamp makes it the owner's own
 answer, which every weekly rule and reviewer then defers to, so write it only on the owner's
 word, quoted in `--reason`. Before asking, check the owner's earlier answers for the team and
-its club: approved review-queue rows, earlier `--set` answers, and the cleanup page's
-decisions. A team or club name that seems to settle it goes into the question as the
+its club: approved review-queue rows (not those `reviewed_by` the name pass, which are a name's
+evidence), earlier `--set` answers, and the cleanup page's decisions (`team_cleanup_decisions`
+rows with `superseded_at` null whose `source` does not start with `auto:`; an `auto:` row is the
+automatic lane's). A team or club name that seems to settle it goes into the question as the
 suggested answer, never into `--set`: a name is Tier C's evidence (Step 6), and a club name
 naming a state is often a false friend. Weaker evidence, such as who a team plays, where it
 travelled, a lone GotSport answer or a league tag, goes into the question the same way.

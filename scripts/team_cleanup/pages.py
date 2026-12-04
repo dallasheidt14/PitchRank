@@ -306,7 +306,7 @@ def load_answered(proposals, evidence) -> dict[str, str]:
         if answer and answer == held:
             answered[tid] = f"GotSport's record says {held}"
             continue
-        row = {"current_state_code": held, "proposed_state_code": p["new_value"]}
+        row = {"current_state_code": held, "proposed_state_code": p["new_value"], "tier": p["tier"]}
         # The approved and reverted ledgers are left out: classify rejects before it reads them.
         if classify(row, evidence.by_id.get(tid), evidence.locality_index, answer)[0] == "reject":
             answered[tid] = f"its name or club name places it in {held}"
@@ -397,17 +397,19 @@ def held_state(team: dict) -> str | None:
     return (team.get("state_code") or "").strip() or None
 
 
-def name_place(team: dict, locality_index: dict[str, str]) -> tuple[str | None, str]:
+def name_place(team: dict, locality_index: dict[str, str], proposal: dict) -> tuple[str | None, str]:
     """The state a team's name places it in, as the states skill's name pass reads it, and how (``team``, ``club``,
-    ``town``, ``conflict``, ``unplaced`` or ``none``)."""
+    ``town``, ``conflict``, ``unplaced`` or ``none``). ``proposal`` is the card's, whose new state the name pass
+    weighs for a team holding none unless the proposal was itself read from the name."""
     state, how = name_reading(team, locality_index)
     # A town word can point outside the US (ON, Ontario), which the name pass reads as no state.
     if state and state not in STATE_CODE_TO_NAME:
         return None, "none"
-    # A state word the name pass's own checks set aside (a place called after another state, an affiliate marker
-    # naming one) is no reading; shown as one, it would argue against a right card.
+    # A state word the name pass's own checks set aside (a county or town named for a state, an affiliate marker
+    # naming another) is no reading: shown as one, it would argue against a right card, or let a card read from
+    # the name vouch for itself.
     if state and (
-        names_a_place(team, state)
+        names_a_place(team, state, proposal["new_value"], proposal["tier"])
         or affiliate_contradicts(team.get("team_name"), state)
         or affiliate_contradicts(team.get("club_name"), state)
     ):
@@ -415,7 +417,7 @@ def name_place(team: dict, locality_index: dict[str, str]) -> tuple[str | None, 
     return state, how
 
 
-def state_facts(evidence, ev, teams, team_ids) -> dict[str, dict]:
+def state_facts(evidence, ev, teams, proposals) -> dict[str, dict]:
     """What the states skill reads beside each state card's proposal, for the owner to see and never to decide
     it: its opponents' and club-mates' stored states, GotSport's recent answer, and the state its name points
     at. Opponents who agree prove nothing inside a mislabelled cluster, and club-mates are what proposed a
@@ -424,14 +426,15 @@ def state_facts(evidence, ev, teams, team_ids) -> dict[str, dict]:
         return {}
     clubs = build_club_index(evidence.by_id.values())
     facts = {}
-    for tid in team_ids:
+    for p in proposals:
+        tid = p["team_id_master"]
         team = teams[tid]
         opponents = [held_state(evidence.by_id.get(o) or {}) for o in ev.opponents[tid]]
         live = evidence.by_id.get(tid) or {}
         mates = Counter(clubs.get(club_key(live.get("club_name")), {}))
         if held_state(live):
             mates[held_state(live)] -= 1
-        state, how = name_place(team, evidence.locality_index)
+        state, how = name_place(team, evidence.locality_index, p)
         facts[tid] = {
             "opponents": dict(Counter(s for s in opponents if s).most_common()),
             "opponents_total": len(opponents),
@@ -725,11 +728,10 @@ def build(
         shown = [p for p in shown if not idle_club_card(p, ev)]
     shown, overflow = shown[: caps.cards], shown[caps.cards :] + unreviewed
 
-    page_ids = [team for p in (*shown, *auto) for team in teams_of(p)]
     providers = {p["id"]: p["code"] for p in sb.table("providers").select("id,code").execute().data}
     shown.sort(key=display_order(stage, interest, ev))
     auto.sort(key=display_order(stage, interest, ev))
-    facts = state_facts(evidence, ev, teams, page_ids)
+    facts = state_facts(evidence, ev, teams, (*shown, *auto))
     names = shared_opponent_names(sb, (*shown, *auto), ev) if stage == MERGES else {}
     page_run = new_page_run()
     lanes, by_lane = {}, {}

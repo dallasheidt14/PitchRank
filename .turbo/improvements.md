@@ -1382,6 +1382,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: reliability
 - **Where**: `scripts/backfill_state_from_team_name.py:state_from_name` (beside `_PLACE_PREFIX` and `FALSE_FRIENDS`); the guard to move is `names_a_place` (with `PLACE_SUFFIXES` and `STATE_NAMED_TOWNS`) in `scripts/review_state_queue_by_name.py`
 - **Why**: `state_from_name` reads "Washington County SC - U14" and "Washington City FC" as WA (verified 2026-09-22), so the weekly sweep's Tier C keeps proposing those moves and only the queue-review script knows to leave them. Moving the suffix check into the shared reader fixes every caller, but it changes what the scheduled sweep proposes, so measure the blast radius first. It was held out of the 2026-09-22 queue-review change because the owner asked to leave the weekly job's decisions alone.
+- **Update (2026-12-03)**: only the `PLACE_SUFFIXES` half of `names_a_place` can move into `state_from_name`. The `STATE_NAMED_TOWNS` half reads the team's stored state and the queue row's proposal and tier, which a text-only reader does not have.
 - **Noted**: 2026-09-22
 
 ### Doorway C pairs only on club equality, so a club spelled two ways stays invisible

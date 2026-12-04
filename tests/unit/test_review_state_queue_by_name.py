@@ -18,7 +18,12 @@ from postgrest.exceptions import APIError
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import scripts.review_state_queue_by_name as review  # noqa: E402
-from scripts.review_state_queue_by_name import PLACE_SUFFIXES, STATE_NAMED_TOWNS, classify  # noqa: E402
+from scripts.review_state_queue_by_name import (  # noqa: E402
+    NAME_READING_TIERS,
+    PLACE_SUFFIXES,
+    STATE_NAMED_TOWNS,
+    classify,
+)
 from src.utils.us_states import STATE_NAME_TO_CODE  # noqa: E402
 
 LOCALITY = {"diego": "CA", "boise": "ID", "colorado": "CO", "montreal": "QC"}
@@ -34,13 +39,20 @@ def team(name, club, state, source=None, team_id="t1"):
     }
 
 
-def row(current, proposed, review_id=7, team_id="t1"):
-    return {"id": review_id, "team_id_master": team_id, "current_state_code": current, "proposed_state_code": proposed}
+def row(current, proposed, review_id=7, team_id="t1", tier="B"):
+    return {
+        "id": review_id,
+        "team_id_master": team_id,
+        "current_state_code": current,
+        "proposed_state_code": proposed,
+        "tier": tier,
+    }
 
 
-def decide(name, club, current, proposed, provider=None, source=None, locality=None, **ledger):
+def decide(name, club, current, proposed, provider=None, source=None, locality=None, tier="B", **ledger):
     subject = team(name, club, current, source)
-    return classify(row(current, proposed), subject, LOCALITY if locality is None else locality, provider, **ledger)
+    proposal = row(current, proposed, tier=tier)
+    return classify(proposal, subject, LOCALITY if locality is None else locality, provider, **ledger)
 
 
 def test_a_state_spelled_in_the_team_name_overrides_both_sides():
@@ -83,27 +95,68 @@ def test_a_team_with_no_state_yet_can_be_filled():
     assert decide("Idaho Timbers 2012", "Timbers", None, "ID") == ("approve", "ID")
 
 
+def test_the_place_suffixes_are_the_seven_known_ones():
+    assert PLACE_SUFFIXES == ("county", "co", "city", "valley", "township", "twp", "heights")
+
+
 @pytest.mark.parametrize("suffix", PLACE_SUFFIXES)
 def test_a_state_word_naming_a_county_town_or_region_is_left(suffix):
-    assert decide(f"Washington {suffix.title()} SC - U14", "", "OK", "WA") == ("left: state word names a place", None)
+    assert decide(f"Washington {suffix.title()} SC - U14", "", None, "WA") == ("left: state word names a place", None)
 
 
 def test_the_place_check_reads_across_punctuation_and_the_club_name():
-    assert decide("Washington-County SC", "", "OK", "WA") == ("left: state word names a place", None)
-    assert decide("G2012 Blue", "Washington County SC", "OK", "WA") == ("left: state word names a place", None)
+    assert decide("Washington-County SC", "", None, "WA") == ("left: state word names a place", None)
+    assert decide("G2012 Blue", "Washington County SC", None, "WA") == ("left: state word names a place", None)
 
 
 def test_another_states_place_name_does_not_block_the_state_that_was_read():
     assert decide("Idaho Timbers 2012", "Washington County Rec", "WY", "ID") == ("approve", "ID")
 
 
-@pytest.mark.parametrize(("word", "town_state"), sorted(STATE_NAMED_TOWNS))
-def test_a_town_named_for_a_state_is_left_only_in_the_towns_state(word, town_state):
+def test_the_town_named_state_words_are_the_four_known_ones():
+    assert STATE_NAMED_TOWNS == {"delaware", "oregon", "washington", "indiana"}
+
+
+@pytest.mark.parametrize("word", sorted(STATE_NAMED_TOWNS))
+def test_a_state_word_that_names_towns_keeps_a_team_in_its_state_but_never_moves_one(word):
     state = STATE_NAME_TO_CODE[word.title()]
-    other = "NE" if town_state != "NE" else "KS"
     name = f"{word.title()} Knights 2012"
-    assert decide(name, "", town_state, state) == ("left: state word names a place", None)
-    assert decide(name, "", other, state) == ("approve", state)
+    assert decide(name, "", state, "NE") == ("reject", state)
+    assert decide(name, "", "NE", state) == ("left: state word names a place", None)
+    assert decide(name, "", "NE", "KS") == ("left: state word names a place", None)
+
+
+@pytest.mark.parametrize("word", sorted(STATE_NAMED_TOWNS))
+def test_a_blank_team_is_filled_from_a_town_named_state_word_only_when_the_queue_proposes_that_state(word):
+    state = STATE_NAME_TO_CODE[word.title()]
+    name = f"{word.title()} Knights 2012"
+    assert decide(name, "", None, state) == ("approve", state)
+    assert decide(name, "", None, "NE") == ("left: state word names a place", None)
+
+
+def test_a_washington_township_team_with_no_state_is_not_sent_to_washington():
+    assert decide("Washington United U8 Boys", "WTSC", None, "NJ") == ("left: state word names a place", None)
+
+
+def test_a_town_named_state_word_in_the_club_name_alone_is_read_the_same_way():
+    assert decide("U8 Blue", "Washington United", "NJ", "WA") == ("left: state word names a place", None)
+    assert decide("U8 Blue", "Washington United", None, "WA") == ("approve", "WA")
+
+
+def test_the_tiers_that_read_the_names_are_c_and_e():
+    assert NAME_READING_TIERS == {"C", "E"}
+
+
+@pytest.mark.parametrize("tier", ["C", "E"])
+def test_a_proposal_read_from_the_names_cannot_vouch_for_a_town_named_word(tier):
+    name = "No Club Selection - Washington United U8 Boys"
+    assert decide(name, "No Club Selection", None, "WA", tier=tier) == ("left: state word names a place", None)
+    assert decide("U8 Blue", "Washington United", None, "WA", tier=tier) == ("left: state word names a place", None)
+    assert decide(name, "No Club Selection", None, "WA", tier="B") == ("approve", "WA")
+
+
+def test_a_proposal_read_from_the_name_still_approves_a_state_word_that_names_no_town():
+    assert decide("Central California Aztecs", "No Club Selection", None, "CA", tier="C") == ("approve", "CA")
 
 
 def test_an_affiliate_marker_naming_another_state_is_left():
@@ -404,6 +457,7 @@ def test_execute_settles_each_decided_row_and_never_touches_a_left_one(monkeypat
         team("Idaho Rapids", "", "WY", team_id="twice"),
         team("Idaho Surf", "", "WY", source="tier_e", team_id="approved"),
         team("Idaho Rush", "", "WY", team_id="reverted"),
+        team("No Club Selection - Washington United U8 Boys", "No Club Selection", None, team_id="named"),
     ]
     queue = [
         row("UT", "UT", review_id=1, team_id="set"),
@@ -414,6 +468,7 @@ def test_execute_settles_each_decided_row_and_never_touches_a_left_one(monkeypat
         row("WY", "ID", review_id=6, team_id="twice"),
         row("WY", "ID", review_id=8, team_id="approved"),
         row("WY", "ID", review_id=9, team_id="reverted"),
+        row(None, "WA", review_id=10, team_id="named", tier="C"),
     ]
     db = _Db(queue, {t["team_id_master"]: t["state_code"] for t in teams}, failing={1})
 
@@ -429,6 +484,7 @@ def test_execute_settles_each_decided_row_and_never_touches_a_left_one(monkeypat
         6: "pending",
         8: "pending",
         9: "pending",
+        10: "pending",
     }
     assert db.states == {
         "set": "CO",
@@ -438,4 +494,5 @@ def test_execute_settles_each_decided_row_and_never_touches_a_left_one(monkeypat
         "twice": "ID",
         "approved": "WY",
         "reverted": "WY",
+        "named": None,
     }
