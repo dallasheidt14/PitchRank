@@ -1,17 +1,17 @@
 'use client';
 
 import { useState, useRef, useEffect, useDeferredValue, useId } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { InlineLoader } from '@/components/ui/LoadingStates';
 import { ErrorDisplay } from '@/components/ui/ErrorDisplay';
 import { Search, X } from 'lucide-react';
-import { useTeamSearch } from '@/hooks/useTeamSearch';
+import { useTeamSearch, type SearchCohort } from '@/hooks/useTeamSearch';
 import type { RankingRow } from '@/types/RankingRow';
 import { trackSearchUsed, trackSearchResultClicked } from '@/lib/events';
-import { teamDisplayName, spokenTeamMeta, scrollBehavior } from '@/lib/utils';
+import { teamDisplayName, spokenTeamMeta, scrollBehavior, normalizeAgeGroup } from '@/lib/utils';
 import { TeamRowSubtitle } from '@/components/TeamRowSubtitle';
 import { FeedbackModal } from '@/components/FeedbackModal';
 
@@ -50,6 +50,18 @@ function highlightMatch(text: string, query: string): React.ReactNode {
   }
 }
 
+const BOARD_PATH = /^\/rankings\/[^/]+\/(u[0-9]{1,2})\/(male|female)\/?$/;
+// The age page renders /rankings/age/U12 as it is, where a board redirects to its lowercase address.
+const AGE_PAGE_PATH = /^\/rankings\/age\/([uU][0-9]{1,2})\/?$/;
+
+/** The cohort a rankings page lists: a board's age and gender, or an age page's age. */
+function pageCohort(pathname: string): SearchCohort | null {
+  const board = pathname.match(BOARD_PATH);
+  const age = normalizeAgeGroup(board?.[1] ?? pathname.match(AGE_PAGE_PATH)?.[1]);
+  if (!age) return null;
+  return { age, gender: board ? (board[2] === 'female' ? 'F' : 'M') : null };
+}
+
 /** The header renders one GlobalSearch below lg and another from lg up; each input gets its own id. */
 export const GLOBAL_SEARCH_INPUT_IDS = { mobile: 'global-search-mobile', desktop: 'global-search-desktop' } as const;
 
@@ -66,6 +78,7 @@ export function GlobalSearch({ inputId }: { inputId?: string }) {
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
   const router = useRouter();
+  const pathname = usePathname();
 
   // Defer the search query to prevent UI jank during typing
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -79,7 +92,7 @@ export function GlobalSearch({ inputId }: { inputId?: string }) {
     isError,
     error,
     refetch,
-  } = useTeamSearch(deferredSearchQuery, { limit: 15 });
+  } = useTeamSearch(deferredSearchQuery, { limit: 15, cohort: pageCohort(pathname) });
 
   // selectedIndex is reset to 0 when search query changes (in handleSearchChange below)
 

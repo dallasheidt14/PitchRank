@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React, { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { useTeamSearch } from './useTeamSearch';
+import { cohortOf, useTeamSearch, type SearchCohort } from './useTeamSearch';
+import type { RankingRow } from '@/types/RankingRow';
 
 type HookResult = ReturnType<typeof useTeamSearch>;
 
@@ -33,17 +34,24 @@ let container: HTMLDivElement | null = null;
 // Real fetch rejects once its signal aborts; switch off to model a response that resolved first.
 let honourAbort = true;
 
-function Probe({ query, limit, excludeId }: { query: string; limit: number; excludeId?: string | null }) {
-  const result = useTeamSearch(query, { limit, excludeId });
+interface ProbeProps {
+  query: string;
+  limit: number;
+  excludeId?: string | null;
+  cohort?: SearchCohort | null;
+}
+
+function Probe({ query, limit, excludeId, cohort }: ProbeProps) {
+  const result = useTeamSearch(query, { limit, excludeId, cohort });
   useEffect(() => {
     latest = result;
   });
   return null;
 }
 
-async function render(query: string, limit = 2, excludeId?: string | null) {
+async function render(query: string, limit = 2, excludeId?: string | null, cohort?: SearchCohort | null) {
   await act(async () => {
-    root!.render(React.createElement(Probe, { query, limit, excludeId }));
+    root!.render(React.createElement(Probe, { query, limit, excludeId, cohort }));
   });
 }
 
@@ -291,5 +299,105 @@ describe('useTeamSearch', () => {
     await respond(0, [team('t1', 'Rebels')], 'similar');
 
     expect(latest!.match).toBe('similar');
+  });
+
+  describe('with a cohort to list first', () => {
+    const u13Girls: SearchCohort = { age: 13, gender: 'F' };
+
+    it('reads fifty rows, however small the limit', async () => {
+      await render('legends', 2, null, u13Girls);
+      await settleDebounce();
+
+      expect(pending[0].url).toBe('/api/teams/search?q=legends&limit=50');
+    });
+
+    it('still reads one past a limit above fifty', async () => {
+      await render('legends fc', 60, null, u13Girls);
+      await settleDebounce();
+
+      expect(pending[0].url).toBe('/api/teams/search?q=legends+fc&limit=61');
+    });
+
+    // The route's order follows no name, id or age order, so sorting either part by one shows.
+    it('lists the cohort first, each part in the route order, then cuts to the limit', async () => {
+      await render('albion', 4, null, u13Girls);
+      await settleDebounce();
+      await respond(0, [
+        team('y-u14-girls', 'Yorba', { age_group: 'u14' }),
+        team('z-u13-girls', 'Zeta'),
+        team('b-u12-girls', 'Bravo', { age_group: 'u12' }),
+        team('m-u13-boys', 'Mike', { gender: 'Male' }),
+        team('a-u13-girls', 'Alpha'),
+      ]);
+
+      expect(latest!.results.map((r) => r.team_id_master)).toEqual([
+        'z-u13-girls',
+        'a-u13-girls',
+        'y-u14-girls',
+        'b-u12-girls',
+      ]);
+    });
+
+    it('re-reads a query already shown once a cohort arrives, and lists a team from past the old rows first', async () => {
+      await render('slammers', 15);
+      await settleDebounce();
+      const others = Array.from({ length: 16 }, (_, i) => team(`other-${i}`, `Other ${i}`, { age_group: 'u15' }));
+      await respond(0, others);
+      expect(latest!.results).toHaveLength(15);
+
+      await render('slammers', 15, null, u13Girls);
+      await settleDebounce();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(pending[1].url).toBe('/api/teams/search?q=slammers&limit=50');
+      expect(latest!.isLoading).toBe(true);
+      expect(latest!.results).toEqual([]);
+
+      await respond(1, [...others, team('mine', 'Mine'), team('u14-girls', 'Fourteen', { age_group: 'u14' })]);
+      expect(latest!.results.slice(0, 2).map((r) => r.team_id_master)).toEqual(['mine', 'other-0']);
+
+      await render('slammers', 15, null, { age: 14, gender: 'F' });
+      await settleDebounce();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(latest!.results.slice(0, 2).map((r) => r.team_id_master)).toEqual(['u14-girls', 'other-0']);
+    });
+
+    it('puts every gender of the age first when no gender is known', async () => {
+      await render('blues', 3, null, { age: 13, gender: null });
+      await settleDebounce();
+      await respond(0, [
+        team('u12-girls', 'A', { age_group: 'u12' }),
+        team('u13-boys', 'B', { gender: 'Male' }),
+        team('u13-girls', 'C'),
+      ]);
+
+      expect(latest!.results.map((r) => r.team_id_master)).toEqual(['u13-boys', 'u13-girls', 'u12-girls']);
+    });
+
+    it('leaves the excluded team out of the cohort rows', async () => {
+      await render('pateadores', 2, 'u13-girls-1', u13Girls);
+      await settleDebounce();
+      await respond(0, [
+        team('u12-girls', 'A', { age_group: 'u12' }),
+        team('u13-girls-1', 'B'),
+        team('u13-girls-2', 'C'),
+      ]);
+
+      expect(latest!.results.map((r) => r.team_id_master)).toEqual(['u13-girls-2', 'u12-girls']);
+    });
+  });
+});
+
+describe('cohortOf', () => {
+  const row = (age: number, gender: RankingRow['gender']) => ({ age, gender }) as RankingRow;
+
+  it("is the selected team's age and gender", () => {
+    expect(cohortOf(row(13, 'F'))).toEqual({ age: 13, gender: 'F' });
+    expect(cohortOf(row(19, 'M'))).toEqual({ age: 19, gender: 'M' });
+  });
+
+  it('is none for no team, or a team whose age is unresolved', () => {
+    expect(cohortOf(null)).toBeNull();
+    expect(cohortOf(undefined)).toBeNull();
+    expect(cohortOf(row(0, 'M'))).toBeNull();
   });
 });
