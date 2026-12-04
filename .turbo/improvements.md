@@ -3374,6 +3374,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the log output and artifact uploads of the scraping and unknown-opponent workflows; the call sites are listed in `.turbo/private/actions-provider-id-exposure.md` in the main checkout
 - **Why**: This repo is public, and its run logs and artifacts carry GotSport team ids beside our team ids, which the database hides from the public key. The owner chose one repo-wide fix over trimming single workflows.
 - **Noted**: 2026-11-20
+- **Update (2026-12-03)**: Kitman ids leak the same way. `mlsnext-kitman-scraper.yml`'s "Upload MLS NEXT output" step (`if: always()`) uploads all of `data/mlsnext_kitman/` on every run, and that folder includes `match_report.csv` (`provider_team_id` and `key` beside `candidate_ids`) and `handback.csv` (`provider_team_id` beside `pitchrank_team_id`). Checked against a guarded dry run's output files that day. Include this workflow in the repo-wide fix.
 
 ### Name National 1 and EA in the cohort boards' "Which leagues are tracked" answer
 

@@ -88,7 +88,7 @@ def test_a_scheduled_game_is_dropped():
         ({"date": "2026-10-15"}, "completed but dated in the future"),
         ({"date": "2026-07-31"}, "before the season window"),
         ({"away": "13"}, "a team is not linked"),
-        ({"away": ""}, "a squad label is not a board age"),
+        ({"away": ""}, "a squad could not be read (see unreadable_squads.csv)"),
         ({"away": "12"}, "the two squads are on different boards"),
     ],
 )
@@ -124,11 +124,14 @@ def test_the_moved_check_comes_before_the_future_check():
     assert held[0]["hold_reason"] == "a stored game Kitman moved to this date"
 
 
-def _stored(home="10", away="11", hs=3, as_=1, date="2026-09-12", gid=1, provider="prov-kitman", **extra):
+def _stored(
+    home="10", away="11", hs=3, as_=1, date="2026-09-12", gid=1, provider="prov-kitman", competition="League", **extra
+):
     return {
         "id": gid,
         "provider_id": provider,
         "game_date": date,
+        "competition": competition,
         "home_provider_id": f"{home}:2026",
         "away_provider_id": f"{away}:2026",
         "home_score": hs,
@@ -186,6 +189,19 @@ def test_a_home_and_away_swap_on_the_stored_date_is_still_that_game():
 def test_one_stored_game_accounts_for_one_event_the_earliest():
     later, earlier = _game(eid="L", date="2027-02-07"), _game(eid="E", date="2026-11-21")
     assert build.moved_event_ids([later, earlier], [_stored()]) == {"E"}
+
+
+def test_a_stored_game_from_a_competition_this_run_did_not_read_is_not_left_behind():
+    rematch = _game(eid="R", date="2027-03-14")
+    assert build.moved_event_ids([rematch], [_stored(competition="Fest - Showcase")]) == set()
+    fest_read = _game(eid="F", competition="Fest - Showcase", status="scheduled", date="2026-12-12")
+    assert build.moved_event_ids([rematch, fest_read], [_stored(competition="Fest - Showcase")]) == {"R"}
+
+
+def test_a_stored_game_from_an_unread_competition_still_counts_as_stored_on_its_date():
+    on_its_date = _game(eid="A")
+    stored = [_stored(competition="Fest - Showcase"), _stored(gid=2, date="2026-09-19")]
+    assert build.moved_event_ids([on_its_date], stored) == set()
 
 
 def test_two_stored_games_account_for_two_events():
@@ -529,6 +545,30 @@ def test_a_u17_game_against_a_u17b_squad_scraped_from_the_feed_becomes_two_impor
     assert [(r["team_id"], r["team_name"], r["age_group"]) for r in rows] == [
         ("30:2026", "FC Dallas U17 HD II", "u17"),
         ("31:2026", "Alpha SC U17 HD", "u17"),
+    ]
+
+
+def test_a_fest_game_between_a_homegrown_and_an_academy_squad_becomes_two_import_rows(tmp_path, monkeypatch):
+    from tests.unit.test_scrape_mlsnext_kitman import FEST, _event
+    from tests.unit.test_scrape_mlsnext_kitman import _run as scrape_run
+
+    league = [_event(1, home=(10, "U16", 100, "Alpha SC"), away=(11, "U16", 101, "Beta FC"))]
+    academy = [_event(3, home=(20, "U16 AD", 200, "Gamma"), away=(21, "U16 AD", 201, "Delta"))]
+    fest = [
+        _event(7, home=(10, "U16", 100, "Alpha Soccer Club"), away=(20, "U16 AD", 200, "Gamma"), scores=(1, 3),
+               competition="Fest - Showcase")
+    ]
+    feeds = {"mls-next-league": league, "mls-next-2-academy-division": academy, FEST: fest}
+    scrape_run(tmp_path, feeds, date(2026, 10, 14), monkeypatch)
+    squads = {r["provider_team_id"]: r for r in build._read_csv(tmp_path / "squads.csv")}
+    games = [g for g in build._read_csv(tmp_path / "games.csv") if g["event_id"] == "7"]
+
+    rows, held = build.build_rows(games, squads, {"10:2026": "M10", "20:2026": "M20"}, SINCE, TODAY, set())
+
+    assert held == []
+    assert [(r["team_id"], r["team_name"], r["goals_for"], r["division_name"], r["event_name"]) for r in rows] == [
+        ("10:2026", "Alpha SC U16 HD", 1, "AD/HD", "MLS NEXT AD/HD - Fest - Showcase"),
+        ("20:2026", "Gamma U16 AD", 3, "AD/HD", "MLS NEXT AD/HD - Fest - Showcase"),
     ]
 
 
