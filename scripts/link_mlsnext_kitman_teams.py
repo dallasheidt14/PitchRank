@@ -7,7 +7,7 @@ arrives through ``--decisions`` (``provider_team_id,your_pick`` with a team id, 
 ``skip``). This is the only thing that writes ``mlsnext_kitman`` aliases or creates MLS NEXT teams
 from Kitman; the game import only follows the aliases written here.
 
-``--names`` instead gives a team carrying a squad's alias that squad's Kitman name
+``--names`` instead gives a team carrying a league squad's alias that squad's Kitman name
 (``<club> U<age> <HD|AD>``, at the team's own age for a play-up club's team one board below its squad),
 so a team from another provider takes it and a Kitman team keeps it current after the Aug 1 rollover;
 ``plan_renames`` says which teams it skips. Without ``--execute``
@@ -335,13 +335,16 @@ def apply_plan(sb, provider_id: str, plan: list[LinkAction], log_path: Path) -> 
 def plan_renames(
     provider_id: str, squads: list[dict], aliases: list[dict], teams: list[dict], holders: list[dict]
 ) -> list[dict]:
-    """``{team_id_master, old, new}`` for each linked team whose name is not its squad's Kitman name at its own age.
+    """``{team_id_master, old, new}`` for each linked team not named its league squad's Kitman name at its own age.
 
-    A team is renamed only when it fits its squad, is linked only to squads sharing one Kitman name,
-    and no other live team holds or is given that name. ``holders`` are live teams found holding a planned name, linked
-    or not. A team from another provider is not renamed to a suffixed (``II``) squad's name, because
-    the matcher reads a suffix only from a team Kitman created. A play-up team is named at its own age so
-    the name follows its real age across the Aug 1 rollover.
+    A team is renamed only when it carries a squad a league file lists (``source`` ``league`` in ``squads.csv``;
+    a guest club's Fest-only squad is not one), fits its squad, is linked only to squads sharing one Kitman name,
+    and no other live team holds or is given that name. ``teams.league`` cannot stand in for ``source``: linking
+    leaves it as it was, and the league backfill fills it from the alias division, which guests' aliases carry.
+    ``holders`` are live teams found holding a planned name, linked or not.
+    A team from another provider is not renamed to a suffixed (``II``) squad's name, because the matcher reads
+    a suffix only from a team Kitman created. A play-up team is named at its own age so the name follows its
+    real age across the Aug 1 rollover.
     """
     squad_by_key = {s["key"]: s for s in squads}
     squads_of_team: dict[str, list[dict]] = {}
@@ -359,6 +362,8 @@ def plan_renames(
         squad = team_squads[0]
         ages = team_ages_for_squad(squad["age_group"], squad["club_name"])
         if len({s["display_name"] for s in team_squads}) != 1 or not _fits_squad(team, ages):
+            continue
+        if not any(s.get("source") == "league" for s in team_squads):
             continue
         if squad.get("suffix") and team.get("provider_id") != provider_id:
             continue
@@ -672,7 +677,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--in-dir", type=Path, default=Path("data/mlsnext_kitman"))
     parser.add_argument("--decisions", type=Path, help="CSV with provider_team_id,your_pick")
     parser.add_argument("--execute", action="store_true", help="write links and new teams, or with --names the names")
-    parser.add_argument("--names", action="store_true", help="give linked teams their squads' Kitman names")
+    parser.add_argument("--names", action="store_true", help="give teams linked to league squads their Kitman names")
     parser.add_argument("--undo", type=Path, help="reverse the writes logged in this file")
     args = parser.parse_args(argv)
 

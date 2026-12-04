@@ -3,10 +3,11 @@ name: MLS NEXT Kitman Scraper
 # MLS NEXT (Homegrown and Academy Divisions) publishes through Kitman Labs from 2026-27; the
 # Modular11 MLS NEXT workflows no longer find its games. Without `execute` a manual run writes
 # CSVs to an artifact and nothing to the database; with it, it links/creates teams, imports
-# played games since Aug 1, then gives linked teams their squads' Kitman names (a rename that does
-# not take turns the run red after the import). The weekly run executes. A squad that would be created but
-# whose club has no state in config/mlsnext_kitman_club_states.json is held, counted in the summary and
-# listed in the artifact's handback.csv. The MLS NEXT Fest file is read too; when it cannot be read it is
+# played games since Aug 1, then gives teams linked to league squads those squads' Kitman names (a
+# team linked only to Fest-file squads, such as a guest club's, keeps its own). A rename that does
+# not take turns the run red after the import. The weekly run executes. A squad that would be
+# created but whose club has no state in config/mlsnext_kitman_club_states.json is held, counted
+# in the summary and listed in the artifact's handback.csv. The MLS NEXT Fest file is read too; when it cannot be read it is
 # skipped with a warning in the summary, the run stays green and the league games still import.
 
 on:
@@ -33,7 +34,7 @@ concurrency:
 jobs:
   scrape-mlsnext-kitman:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       EXECUTE: ${{ github.event_name == 'schedule' || inputs.execute }}
 

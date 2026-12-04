@@ -337,7 +337,9 @@ def fetch_kitman_named(supabase, team_ids: List[str], today: Optional[date] = No
     """Teams with an approved MLS NEXT (Kitman) alias of the newest season linked, whose name the Kitman run owns.
 
     That season is this one once any of its squads is linked and the one before until then, so a team
-    keeps the exemption across the Aug 1 rollover and loses it when its squad is not linked again.
+    keeps the exemption across the Aug 1 rollover and loses it when its squad is not linked again. A guest
+    team linked only to a Fest squad is exempt too, though the Kitman run leaves its name alone: the owner
+    chose on 2026-12-04 that neither run renames it.
     """
     providers = supabase.table("providers").select("id").eq("code", KITMAN_PROVIDER_CODE).execute().data or []
     if not providers:
