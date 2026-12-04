@@ -3888,3 +3888,23 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `clears` in `evaluate_workflow` and `steps_ended` in `scripts/check_scheduled_jobs.py`
 - **Why**: In a workflow with several crons (today Compare Live Monitoring and the job check itself), a failed run is cleared only when a later counted run succeeded every step name that failed. A fix that renames the failed step, edits an unnamed `run:` step's first line or bumps an action's version (GitHub names unnamed steps `Run <first line>` / `Run <action>@<ref>`) leaves the old name in no later run, so the failure stays on every email until it leaves the 15-day history. Treating an absent name as cleared would instead let a daily capture clear a renamed Monday-review failure, so the rule needs a decision.
 - **Noted**: 2026-12-03
+
+### Key the MLS NEXT Kitman club tables by Kitman club id, not club name
+
+- **ID**: IMP-431
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `club_state_or_blank` and `plays_up` in `src/models/mlsnext_kitman_keys.py`, reading `config/mlsnext_kitman_club_states.json` and `config/mlsnext_kitman_play_up_clubs.json`
+- **Why**: Both look a club up by its exact Kitman name, and Kitman renames clubs: on 2026-12-04 "Columbus Crew" became "Columbus Crew SC", which held the club's new U15 HD squad for a missing state. A rename of a play-up club (San Jose Earthquakes is the only one) would turn `plays_up` false, so `team_ages_for_squad` stops accepting its one-board-younger teams and its games stop matching, with no hold to show it. `squads.csv` already carries `club_id`.
+- **Noted**: 2026-12-04
+
+### Cache the importer's team age check for the run
+
+- **ID**: IMP-432
+- **Status**: open
+- **Type**: direct
+- **Category**: performance
+- **Where**: `GameHistoryMatcher._validate_team_age_group` in `src/models/game_matcher.py`, reached from `_match_by_provider_id` (and so from `MlsNextKitmanGameMatcher._match_team`)
+- **Why**: It runs one `teams` `age_group, gender` query per call with no cache. The 2026-12-04 MLS NEXT import (21,498 rows) made 21,537 of them at about 0.1 s each, and its import step took 54.5 of the job's 60 minutes (8 the week before), so the job timeout went to 120 as a stopgap. The check only reads, so a per-run dict keyed by `team_id_master` would make it one query per team.
+- **Noted**: 2026-12-04

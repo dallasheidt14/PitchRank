@@ -700,7 +700,9 @@ From 2026-27 MLS NEXT Homegrown (HD) and Academy (AD) schedules and results are 
 Kitman Labs' host, one GET each, no proxy or login. To find next season's files, log the XHR requests
 of `mlssoccer.com/mlsnext/schedule/homegrown-division/` and `/schedule/academy_division/` in a headless
 browser. The main `/mlsnext/schedule/` page still embeds the Modular11 frame, which returns no HD data
-and only placeholder AD fixtures this season.
+and only placeholder AD fixtures this season. When a page embeds another site, the page's own requests are
+only cookie-consent calls: read the `src` of each `iframe` in the page, wait a few seconds for it to load, then
+filter the network requests by the iframe's host, and drop the `?_t=` cache-buster from the file URL.
 
 - Files: `https://mls-assist.theintelligenceplatform.com/data/standings/<stem>-26-27.json` with stem
   `mls-next-league` (HD, holding League, Pro Player Pathway and Flex) or `mls-next-2-academy-division` (AD).
@@ -766,16 +768,41 @@ and only placeholder AD fixtures this season.
   first to fill the club-to-state table, because the linker holds a new team for a club with no state. The
   script never changes an entry already in the table, so correct a wrong state by editing
   `config/mlsnext_kitman_club_states.json` by hand; teams already created from the wrong entry keep its
-  state, so correct those too.
+  state, so correct those too. A squad held because its club has no state, when the table already has that
+  club under another spelling, usually means Kitman renamed the club (2026-12-04: `Columbus Crew` became
+  `Columbus Crew SC`). Near spellings can be different clubs, so first check that the held squad's `club_id`
+  in `squads.csv` matches squads already linked under the old spelling; then add the new spelling with the same
+  state, and to `config/mlsnext_kitman_play_up_clubs.json` too if the old one is there. IMP-431 tracks keying
+  the tables by club id.
   Provider code `mlsnext_kitman`, alias keys `<squad id>:<season>`.
-- After the import, `link_mlsnext_kitman_teams.py --names --execute` gives a team carrying a squad's alias
+- After the import, `link_mlsnext_kitman_teams.py --names --execute` gives a team carrying a league squad's alias
   that squad's Kitman name (`<club> U<age> <HD|AD>[ II]`), as the owner asked on 2026-11-17: "The gotsport name
   then can be changed to the kitman format". A team Kitman created starts with that name, and the run puts it back
-  on any linked team whose name drifts: an Aug 1 rollover, a club renamed in the feed, or a hand edit. It skips a
+  on any such team whose name drifts: an Aug 1 rollover, a club renamed in the feed, or a hand edit. It renames
+  only a team carrying a squad a league file lists (`source` `league` in `squads.csv`), so a guest team (another
+  league's club invited to MLS NEXT Fest and linked to its Fest squad) keeps its own name, as the owner asked on
+  2026-12-04: "dont change their names. Since they are not mls next teams they are guest teams". A club's own
+  Fest-only squad (`Real Salt Lake U13 HD II`) is skipped the same way. Do not decide this from `teams.league`:
+  linking leaves it as it was, 175 live Modular11 boys teams have it blank (2026-12-04), and
+  `backfill_team_leagues.py` fills it from the alias division, which the guests' aliases carry. It also skips a
   team in another age (bar a play-up club's, next bullet) or gender, one linked to two differently named squads, and one whose new name another live
   team holds or would get. A `II` name goes only to a Kitman-created team (see the `U17B` bullet above). `--names` alone lists the
   renames; `--undo` restores them. A rename that does not take turns the run red after the games are in. The
-  GotSport reconcile leaves the name of a team linked in the newest Kitman season alone.
+  GotSport reconcile leaves the name of a team linked in the newest Kitman season alone, so neither run renames a
+  linked guest team; the owner chose to keep it that way on 2026-12-04.
+- Report a link plan to the owner by its actions, `link`, `create` and `hold`, each with its teams' names
+  (`keep`, already linked, needs only a count). On 2026-12-04 a report listing only the six new Fest teams left
+  the owner asking "now you are saying there is 15 other teams also? what is going on ?", and they named a team
+  for seven of the held squads. To apply a few picks without executing the rest of the plan, copy only those
+  squads' rows of `squads.csv` and `match_report.csv` into a folder under the main checkout's data/backups (so
+  the link log that `--undo` reads outlives a worktree), write a decisions file (`provider_team_id,your_pick`:
+  the bare squad id and a team id), and run the linker with `--in-dir` and `--decisions`, first without
+  `--execute`. A subset folder skips the linker's same-team hold, so first confirm no other squad already links
+  to a picked team (its approved `mlsnext_kitman` aliases). From a worktree, call `load_dotenv` on the main
+  checkout's root `.env` in a small wrapper before running the script, without printing it. To undo some writes
+  and keep the rest, pass `--undo` a jsonl holding only those log lines, keeping a created squad's `team` line
+  (just before its `alias` line). A held squad's Fest games import only while the scraper still reads the Fest
+  file, until 8 days past its `synced_at`; after that they need a one-off import.
 - Clubs that play a year up: `config/mlsnext_kitman_play_up_clubs.json`, edited by hand on the owner's word,
   names the Kitman clubs (exact Kitman spelling) whose squads play one division up; each entry records the owner's
   evidence. Teams are filed by real age, so for a listed club a team one board younger than its squad

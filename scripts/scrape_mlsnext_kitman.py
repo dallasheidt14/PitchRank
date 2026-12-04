@@ -14,7 +14,9 @@ carry no gender field.
 
 An event file (MLS NEXT Fest) holds both divisions, so each squad's division comes from its label, and its
 name carries no season, so every game in it must fall inside this one. It reuses the league files' squad ids
-under club names that can differ, and a squad a league file already named keeps that name. An event file
+under club names that can differ, and a squad a league file already named keeps that name. ``squads.csv``
+gives each squad's ``source``: ``league`` when a league file reads it, ``event`` when only an event file does
+(an invited guest club's squad, or a club's squad that plays only at the event). An event file
 that cannot be read is skipped with a warning and the league files still import. The Fest's all-star selections
 (``ALL_STAR_CLUBS``) are no club's team, so their squads are left out as unreadable.
 
@@ -64,6 +66,7 @@ SQUAD_COLUMNS = [
     "suffix",
     "gender",
     "season",
+    "source",
 ]
 GAME_COLUMNS = [
     "event_id",
@@ -317,7 +320,7 @@ def run(out_dir: Path, session, today: date) -> tuple[dict[str, int], dict[str, 
         (division, _fetch(session, stem, season, floors, today, seasonal=True)) for stem, division, floors in FEEDS
     ]
     built = build(feeds, season)
-    _, league_games, _ = built
+    league_squads, league_games, _ = built
     if _played(league_games) == 0 and (today.month, today.day) >= IN_SEASON_FROM and today.year == season:
         raise ScrapeError("no scored games in an in-season feed")
     skipped: dict[str, str] = {}
@@ -347,6 +350,7 @@ def run(out_dir: Path, session, today: date) -> tuple[dict[str, int], dict[str, 
                 "suffix": s.suffix,
                 "gender": "Male",
                 "season": season,
+                "source": "league" if s.squad_id in league_squads else "event",
             }
             for s in sorted(squads.values(), key=lambda s: (s.division, s.age_group, s.club_name, s.squad_id))
         ],

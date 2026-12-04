@@ -501,6 +501,7 @@ def test_run_writes_squads_and_games_and_never_needs_the_database(tmp_path, monk
         "https://mls-assist.theintelligenceplatform.com/data/standings/mls-next-fest-allstate-homegrown-division.json",
     ]
     squads = list(csv.DictReader((tmp_path / "squads.csv").open(encoding="utf-8")))
+    assert {s["source"] for s in squads} == {"league"}
     assert {(s["provider_team_id"], s["key"], s["division"], s["gender"], s["season"]) for s in squads} >= {
         ("10", "10:2026", "HD", "Male", "2026"),
         ("20", "20:2026", "AD", "Male", "2026"),
@@ -560,6 +561,8 @@ def test_a_run_adds_the_event_files_games_and_squads(tmp_path, monkeypatch):
     assert fest_game == ("10:2026", "20:2026", "2026-11-10")
     squads = {s["provider_team_id"]: s for s in _csv_rows(tmp_path / "squads.csv")}
     assert squads["10"]["club_name"] == "Alpha SC" and set(squads) == {"10", "11", "20", "21", "60", "61"}
+    sources = {sid: s["source"] for sid, s in squads.items()}
+    assert sources == {"10": "league", "11": "league", "20": "league", "21": "league", "60": "event", "61": "event"}
     assert (squads["60"]["key"], squads["60"]["display_name"]) == ("60:2026", "Zeta FC U15 HD")
 
 
