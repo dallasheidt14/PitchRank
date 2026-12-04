@@ -297,6 +297,17 @@ guard. It needs `SUPABASE_SERVICE_ROLE_KEY` even for a dry run, read from `.env.
 working directory when that file exists, else from `.env` there. The weekly team-cleanup loop
 does not run it, but its apply refuses to start while it is running.
 
+It cannot fill a blank club. An entry whose `from_club` is empty or null fails the required-field
+check when the file loads, which stops the whole file. A blank is stored either as NULL or as an
+empty string, and a log cannot tell the two apart, so `--revert` would write an empty string over a
+NULL. Move those teams into a separate list, and note the blank each one holds. Write each with a
+guarded update, outside Monday's `update-missing-club-and-state.yml` run, whose fillers pick
+exactly these teams and overwrite on team id alone:
+`UPDATE teams SET club_name = <to_club> WHERE team_id_master = <id> AND coalesce(club_name, '') = ''
+AND NOT is_deprecated RETURNING team_id_master, club_name`. No row back means the team changed or
+was merged since it was read; leave it out of the log. Keep a hand-written log of each write, with
+the undo that sets the team back to the blank it held where it still holds the written value.
+
 ## When club_name holds a squad name
 
 A team whose `club_name` is its own squad name ("AFC United U12 Boys Black") sits outside every

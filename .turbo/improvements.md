@@ -3898,3 +3898,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the club-run and repeated-word steps of `rankingsName` (`clubAndSquad`, `dedupe`) in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
 - **Why**: The 2026-12-04 blind review of untouched boards found one identity failure in its 276 ordinary rows, and it predates IMP-425. "GSA U11 Academy I Green" stored under the club Global Sports Academy shows "Global Sports Academy I Green", so the Academy squad reads like the club's other team ("GSA U11G Green 2" shows "Global Sports Academy Green 2"). The owner's release criterion treats a lost programme word as a failure.
 - **Noted**: 2026-12-04
+
+### Let the vetted club-name applier fill a blank club
+
+- **ID**: IMP-433
+- **Status**: open
+- **Type**: direct
+- **Category**: dx
+- **Where**: `scripts/apply_vetted_club_names.py` `load_vetted` (`REQUIRED_FIELDS`), the guarded write in `main` (`.eq("club_name", entry["from_club"])`), and the `--revert` branch of `main`
+- **Why**: `load_vetted` raises when an entry's `from_club` is empty or null, so one blank-club team stops the whole file, and the write guard cannot match NULL anyway. The `--revert` branch skips `load_vetted`, so a log row with an empty `from_club` would be written back as an empty string, not NULL. On 2026-12-04 one of 40 owner-typed club fixes had a blank club and needed a hand-guarded SQL update and a hand-written log, the workaround the `normalizing-club-names` skill now documents. Accept a null `from_club`, guard that write with `.is_("club_name", "null")`, and have `--revert` write NULL back under a guard on the written value.
+- **Noted**: 2026-12-04
