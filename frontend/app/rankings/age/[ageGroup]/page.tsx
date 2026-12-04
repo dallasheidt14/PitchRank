@@ -74,11 +74,11 @@ export async function generateMetadata({ params }: AgeGroupPageProps): Promise<M
 }
 
 /**
- * Generate static params for all age groups
+ * Prerender no age page. Returning [] rather than omitting this function still caches each page (ISR) once its
+ * first visit renders it, and a page prerendered during the build would fail the deploy on a database timeout.
  */
 export async function generateStaticParams() {
-  const popular = ['u10', 'u11', 'u12', 'u13', 'u14', 'u15', 'u16'];
-  return popular.map((ageGroup) => ({ ageGroup }));
+  return [];
 }
 
 export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
@@ -95,57 +95,32 @@ export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
 
   const ageDisplay = validAge.toUpperCase();
 
-  // Fetch national top 25 for boys and girls
-  let topBoys: Array<{
-    team_id_master: string;
-    team_name: string;
-    club_name: string | null;
-    state: string | null;
-    power_score_final: number;
-    rank_in_cohort_final: number;
-  }> = [];
-  let topGirls: Array<{
-    team_id_master: string;
-    team_name: string;
-    club_name: string | null;
-    state: string | null;
-    power_score_final: number;
-    rank_in_cohort_final: number;
-  }> = [];
-  let totalBoys = 0;
-  let totalGirls = 0;
+  // A failed fetch throws rather than rendering empty: a failed refresh then keeps the last good page and retries on a
+  // later visit, where an empty render would be cached for an hour.
+  const [boysData, girlsData, totalBoys, totalGirls] = await Promise.all([
+    api.getRankings(null, validAge, 'M', { limit: 25 }),
+    api.getRankings(null, validAge, 'F', { limit: 25 }),
+    api.getRankingsCount(null, validAge, 'M'),
+    api.getRankingsCount(null, validAge, 'F'),
+  ]);
 
-  try {
-    const [boysData, girlsData, boysCount, girlsCount] = await Promise.all([
-      api.getRankings(null, validAge, 'M', { limit: 25 }),
-      api.getRankings(null, validAge, 'F', { limit: 25 }),
-      api.getRankingsCount(null, validAge, 'M'),
-      api.getRankingsCount(null, validAge, 'F'),
-    ]);
+  const topBoys = boysData.map((t) => ({
+    team_id_master: t.team_id_master,
+    team_name: boardTeamName(t).label,
+    club_name: clubBesideName(t),
+    state: t.state,
+    power_score_final: t.power_score_final,
+    rank_in_cohort_final: t.rank_in_cohort_final,
+  }));
 
-    totalBoys = boysCount;
-    totalGirls = girlsCount;
-
-    topBoys = boysData.map((t) => ({
-      team_id_master: t.team_id_master,
-      team_name: boardTeamName(t).label,
-      club_name: clubBesideName(t),
-      state: t.state,
-      power_score_final: t.power_score_final,
-      rank_in_cohort_final: t.rank_in_cohort_final,
-    }));
-
-    topGirls = girlsData.map((t) => ({
-      team_id_master: t.team_id_master,
-      team_name: boardTeamName(t).label,
-      club_name: clubBesideName(t),
-      state: t.state,
-      power_score_final: t.power_score_final,
-      rank_in_cohort_final: t.rank_in_cohort_final,
-    }));
-  } catch (error) {
-    console.error('Error fetching age group data:', error);
-  }
+  const topGirls = girlsData.map((t) => ({
+    team_id_master: t.team_id_master,
+    team_name: boardTeamName(t).label,
+    club_name: clubBesideName(t),
+    state: t.state,
+    power_score_final: t.power_score_final,
+    rank_in_cohort_final: t.rank_in_cohort_final,
+  }));
 
   // Adjacent age groups for navigation
   const currentIdx = (VALID_AGE_GROUPS as readonly string[]).indexOf(validAge);
@@ -257,6 +232,7 @@ export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
                         <td className="px-3 py-2">
                           <Link
                             href={`/teams/${team.team_id_master}`}
+                            prefetch={false}
                             className="flex min-h-11 min-w-0 items-center hover:text-primary font-medium"
                           >
                             <span className="min-w-0 break-words">{team.team_name}</span>
@@ -321,6 +297,7 @@ export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
                         <td className="px-3 py-2">
                           <Link
                             href={`/teams/${team.team_id_master}`}
+                            prefetch={false}
                             className="flex min-h-11 min-w-0 items-center hover:text-primary font-medium"
                           >
                             <span className="min-w-0 break-words">{team.team_name}</span>

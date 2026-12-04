@@ -131,12 +131,11 @@ export async function generateMetadata({ params }: StateOverviewPageProps): Prom
 }
 
 /**
- * Generate static params for popular states
+ * Prerender no state page. Returning [] rather than omitting this function still caches each page (ISR) once its
+ * first visit renders it, and a page prerendered during the build would fail the deploy on a database timeout.
  */
 export async function generateStaticParams() {
-  // Pre-generate pages for popular states + national
-  const popularStates = ['national', 'ca', 'fl', 'tx', 'az', 'ny', 'nj', 'ga', 'pa', 'il', 'nc', 'wa', 'co', 'oh'];
-  return popularStates.map((region) => ({ region }));
+  return [];
 }
 
 export default async function StateOverviewPage({ params }: StateOverviewPageProps) {
@@ -151,63 +150,29 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
   const isNational = region.toLowerCase() === 'national';
   const { totalTeams: siteTeamCount } = await getPublicStats();
 
-  // Fetch top teams for each gender in popular age groups (for preview)
-  let boysTeamCount = 0;
-  let girlsTeamCount = 0;
-  const topBoys: Array<{
-    age: string;
-    teams: Array<{ team_id_master: string; team_name: string; club_name: string | null; power_score_final: number }>;
-  }> = [];
-  const topGirls: Array<{
-    age: string;
-    teams: Array<{ team_id_master: string; team_name: string; club_name: string | null; power_score_final: number }>;
-  }> = [];
+  const previewAges = ['u12', 'u13', 'u14'];
+  const regionParam = isNational ? null : region;
 
-  try {
-    const previewAges = ['u12', 'u13', 'u14'];
-    const regionParam = isNational ? null : region;
+  // A failed fetch throws rather than rendering empty: a failed refresh then keeps the last good page and retries on a
+  // later visit, where an empty render would be cached for an hour.
+  const [boysTeamCount, girlsTeamCount, ...previews] = await Promise.all([
+    api.getRankingsCount(regionParam, 'u12', 'M'),
+    api.getRankingsCount(regionParam, 'u12', 'F'),
+    ...previewAges.flatMap((age) => [
+      api.getRankings(regionParam, age, 'M', { limit: 3 }),
+      api.getRankings(regionParam, age, 'F', { limit: 3 }),
+    ]),
+  ]);
 
-    // Fetch top-3 teams per age/gender AND counts for U12 in parallel
-    const [boysCount, girlsCount, ...previews] = await Promise.all([
-      api.getRankingsCount(regionParam, 'u12', 'M'),
-      api.getRankingsCount(regionParam, 'u12', 'F'),
-      ...previewAges.flatMap((age) => [
-        api.getRankings(regionParam, age, 'M', { limit: 3 }),
-        api.getRankings(regionParam, age, 'F', { limit: 3 }),
-      ]),
-    ]);
-
-    boysTeamCount = boysCount;
-    girlsTeamCount = girlsCount;
-
-    for (let i = 0; i < previewAges.length; i++) {
-      const boysData = previews[i * 2];
-      const girlsData = previews[i * 2 + 1];
-      const age = previewAges[i].toUpperCase();
-
-      topBoys.push({
-        age,
-        teams: boysData.map((t) => ({
-          team_id_master: t.team_id_master,
-          team_name: boardTeamName(t).label,
-          club_name: clubBesideName(t),
-          power_score_final: t.power_score_final,
-        })),
-      });
-
-      topGirls.push({
-        age,
-        teams: girlsData.map((t) => ({
-          team_id_master: t.team_id_master,
-          team_name: boardTeamName(t).label,
-          club_name: clubBesideName(t),
-          power_score_final: t.power_score_final,
-        })),
-      });
-    }
-  } catch (error) {
-    console.error('Error fetching state overview data:', error);
-  }
+  const previewTeams = (teams: (typeof previews)[number]) =>
+    teams.map((t) => ({
+      team_id_master: t.team_id_master,
+      team_name: boardTeamName(t).label,
+      club_name: clubBesideName(t),
+      power_score_final: t.power_score_final,
+    }));
+  const topBoys = previewAges.map((age, i) => ({ age: age.toUpperCase(), teams: previewTeams(previews[i * 2]) }));
+  const topGirls = previewAges.map((age, i) => ({ age: age.toUpperCase(), teams: previewTeams(previews[i * 2 + 1]) }));
 
   // Visible FAQ content — schema must match rendered markup exactly
   const stateLabel = isNational ? 'National' : stateInfo.name;
@@ -366,6 +331,7 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
                           <span className="text-muted-foreground w-4">{idx + 1}.</span>
                           <Link
                             href={`/teams/${team.team_id_master}`}
+                            prefetch={false}
                             className="flex min-h-11 min-w-0 items-center hover:text-primary"
                           >
                             <span className="line-clamp-2 break-words">{team.team_name}</span>
@@ -406,6 +372,7 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
                           <span className="text-muted-foreground w-4">{idx + 1}.</span>
                           <Link
                             href={`/teams/${team.team_id_master}`}
+                            prefetch={false}
                             className="flex min-h-11 min-w-0 items-center hover:text-primary"
                           >
                             <span className="line-clamp-2 break-words">{team.team_name}</span>

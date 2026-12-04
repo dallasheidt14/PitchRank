@@ -3213,6 +3213,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the `boysTeamCount` / `girlsTeamCount` headline in `StateOverviewPage` (`frontend/app/rankings/[region]/page.tsx`), which calls `api.getRankingsCount(regionParam, 'u12', …)`; `api.getActiveRankingsCount` in `frontend/lib/api.ts`
 - **Why**: The hub headline counts U12 only ("(U12 division)"), and `get_*_rankings_count` also counts 'Not Enough Ranked Games' teams. Owner, 2026-11-16: show ranked teams only, to match the home page (Arizona ranks 841 boys across all ages). `api.getActiveRankingsCount` already counts ranked teams: one all-ages call per gender nationally, one call per age for a state. Eighteen per-age national counts at once timed out under the anon role and blanked the hub's previews (smoke test 2026-11-16).
 - **Noted**: 2026-11-16
+- **Update (2026-12-04)**: `getRankingsCount` now throws and the hub throws with it, so a timed-out count fails the render (a refresh keeps the last good page) rather than blanking the previews. `getActiveRankingsCount` returns null on failure, so a swap to it must throw on null to keep that.
 
 ### Report card team search flashes "No teams matching" when the second letter is typed
 
@@ -3907,4 +3908,24 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: dx
 - **Where**: `scripts/apply_vetted_club_names.py` `load_vetted` (`REQUIRED_FIELDS`), the guarded write in `main` (`.eq("club_name", entry["from_club"])`), and the `--revert` branch of `main`
 - **Why**: `load_vetted` raises when an entry's `from_club` is empty or null, so one blank-club team stops the whole file, and the write guard cannot match NULL anyway. The `--revert` branch skips `load_vetted`, so a log row with an empty `from_club` would be written back as an empty string, not NULL. On 2026-12-04 one of 40 owner-typed club fixes had a blank club and needed a hand-guarded SQL update and a hand-written log, the workaround the `normalizing-club-names` skill now documents. Accept a null `from_club`, guard that write with `.is_("club_name", "null")`, and have `--revert` write NULL back under a guard on the written value.
+- **Noted**: 2026-12-04
+
+### Keep the home page's Recent Movers through a failed refresh instead of caching an empty box
+
+- **ID**: IMP-434
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the movers `try`/`catch` around `api.getRankings` in `Home` in `frontend/app/page.tsx`
+- **Why**: `movers7d`/`movers30d` stay empty when `api.getRankings` throws, the page is ISR (`revalidate = 3600`) and `RecentMovers` only renders the lists it is handed, so a refresh whose lookup times out caches "No significant rank changes in the past 7 days" for an hour. The age and state hubs throw on a failed fetch so Next keeps the last good page, but `/` is prerendered at build, where the movers RPC can time out and there is no earlier page to keep: log, then rethrow unless `NEXT_PHASE` is `phase-production-build`. The stats catch can stay, since `HomeStats` falls back to fixed numbers. Not seen recently: Vercel's runtime-error log, which records this catch's `console.error` line, showed nothing for `/` in the 7 days to 2026-12-04.
+- **Noted**: 2026-12-04
+
+### Animate the board row's tap shrink, which Tailwind v4 snaps
+
+- **ID**: IMP-435
+- **Status**: open
+- **Type**: direct
+- **Category**: readability
+- **Where**: the row `Link` className in `RankingsRow` in `frontend/components/RankingsTable.tsx` (`active:scale-[0.997]` with `transition-[background-color,box-shadow,opacity,transform]`)
+- **Why**: Tailwind v4's `scale-*` utilities set the CSS `scale` property, not `transform` (checked in the installed tailwindcss 4.2.2 dist, 2026-12-04), so the arbitrary transition list never animates the press shrink and it snaps. Name `scale` in the list instead of `transform`.
 - **Noted**: 2026-12-04

@@ -547,3 +547,13 @@ RESEND_API_KEY
     the segment cache (checked in next@16.2.6's `segment-cache` and `refresh-reducer`), so `router.push` after a
     sign-in can replay the paywall to a paying member without asking the server. A full load also gives the
     layout's `useUser` (the header) the new session when the sign-in happened in a server action.
+28. **An ISR page throws when its data fetch fails; it never renders the failure as empty** — a caught error
+    rendered as zero teams is what ISR caches for the whole `revalidate` window, while a throw keeps serving the
+    last good page and retries later. A page whose fetch can time out also stays out of `generateStaticParams`
+    (return `[]`, which in Next 16 still caches each page after its first visit; omitting the function renders it on
+    every request): a prerender that throws fails the build, and the build's mass prerender is when the database
+    times out. The age and state hubs (`app/rankings/age/[ageGroup]`, `app/rankings/[region]`) follow this.
+29. **Tailwind v4's `translate-*`, `scale-*` and `rotate-*` set their own CSS properties, not `transform`** —
+    `transition-transform` lists all four, but an arbitrary list must name the one that moves
+    (`transition-[translate,visibility]`), or the change snaps with no error. Class-name tests cannot see this,
+    because happy-dom applies no CSS; check the motion in a browser.
