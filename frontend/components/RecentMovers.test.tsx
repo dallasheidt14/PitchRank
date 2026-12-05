@@ -1,5 +1,21 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import React, { act } from 'react';
+
+const { linkProps } = vi.hoisted(() => ({ linkProps: [] as Array<Record<string, unknown>> }));
+
+// Next prefetches only in production builds, so the prop Link receives is all a test can check.
+vi.mock('next/link', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('next/link')>();
+  const { createElement } = await import('react');
+  return {
+    ...actual,
+    default: (props: Record<string, unknown>) => {
+      linkProps.push(props);
+      return createElement(actual.default, props as unknown as React.ComponentProps<typeof actual.default>);
+    },
+  };
+});
+
 import { createRoot, type Root } from 'react-dom/client';
 import { RecentMovers } from './RecentMovers';
 import { makeRankingRow as makeTeam } from '@/test/fixtures';
@@ -35,6 +51,7 @@ afterEach(async () => {
   container?.remove();
   root = null;
   container = null;
+  linkProps.length = 0;
   localStorage.clear();
 });
 
@@ -52,6 +69,14 @@ describe('RecentMovers', () => {
 
     expect(container!.textContent).toContain('258');
     expect(container!.textContent).toContain('Now #89');
+  });
+
+  it("does not prefetch the movers' team pages, which a signed-out visitor is only redirected from", async () => {
+    await renderMovers([makeTeam({ rank_in_cohort_final: 89, rank_change_7d: 258 })]);
+
+    const teamLinks = linkProps.filter((props) => String(props.href).startsWith('/teams/'));
+    expect(teamLinks.length).toBeGreaterThanOrEqual(1);
+    expect(teamLinks.every((props) => props.prefetch === false)).toBe(true);
   });
 
   it('shows the current rank for fallers too', async () => {

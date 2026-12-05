@@ -97,6 +97,7 @@ export function RecentMovers({
                 <Link
                   key={team.team_id_master}
                   href={`/teams/${team.team_id_master}`}
+                  prefetch={false}
                   className="flex items-center justify-between p-3 rounded-md hover:bg-secondary/50 border border-transparent hover:border-border transition-all duration-300 group"
                   aria-label={spokenRankingRow(team, currentRank, rankChange, MOVERS_WINDOW_DAYS[timeWindow])}
                   tabIndex={0}

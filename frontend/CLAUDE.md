@@ -547,3 +547,7 @@ RESEND_API_KEY
     the segment cache (checked in next@16.2.6's `segment-cache` and `refresh-reducer`), so `router.push` after a
     sign-in can replay the paywall to a paying member without asking the server. A full load also gives the
     layout's `useUser` (the header) the new session when the sign-in happened in a server action.
+28. **Tailwind v4's `translate-*`, `scale-*` and `rotate-*` set their own CSS properties, not `transform`** —
+    `transition-transform` lists all four, but an arbitrary list must name the one that moves
+    (`transition-[translate,visibility]`), or the change snaps with no error. Class-name tests cannot see this,
+    because happy-dom applies no CSS; check the motion in a browser.

@@ -3928,3 +3928,23 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `GameHistoryMatcher._validate_team_age_group` in `src/models/game_matcher.py`, reached from `_match_by_provider_id` (and so from `MlsNextKitmanGameMatcher._match_team`)
 - **Why**: It runs one `teams` `age_group, gender` query per call with no cache. The 2026-12-04 MLS NEXT import (21,498 rows) made 21,537 of them at about 0.1 s each, and its import step took 54.5 of the job's 60 minutes (8 the week before), so the job timeout went to 120 as a stopgap. The check only reads, so a per-run dict keyed by `team_id_master` would make it one query per team.
 - **Noted**: 2026-12-04
+
+### Keep the home page's Recent Movers through a failed refresh instead of caching an empty box
+
+- **ID**: IMP-436
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the movers `try`/`catch` around `api.getRankings` in `Home` in `frontend/app/page.tsx`
+- **Why**: `movers7d`/`movers30d` stay empty when `api.getRankings` throws, the page is ISR (`revalidate = 3600`) and `RecentMovers` only renders the lists it is handed, so a refresh whose lookup times out caches "No significant rank changes in the past 7 days" for an hour. `/` is prerendered at build, where the movers RPC can time out and there is no earlier page to keep, so the fix is to log, then rethrow unless `NEXT_PHASE` is `phase-production-build` (the board page's rule). The stats catch can stay, since `HomeStats` falls back to fixed numbers. Not seen recently: Vercel's runtime-error log, which records this catch's `console.error` line, showed nothing for `/` in the 7 days to 2026-12-04.
+- **Noted**: 2026-12-04
+
+### Animate the board row's tap shrink, which Tailwind v4 snaps
+
+- **ID**: IMP-437
+- **Status**: open
+- **Type**: direct
+- **Category**: readability
+- **Where**: the row `Link` className in `RankingsRow` in `frontend/components/RankingsTable.tsx` (`active:scale-[0.997]` with `transition-[background-color,box-shadow,opacity,transform]`)
+- **Why**: Tailwind v4's `scale-*` utilities set the CSS `scale` property, not `transform` (checked in the installed tailwindcss 4.2.2 dist, 2026-12-04), so the arbitrary transition list never animates the press shrink and it snaps. Name `scale` in the list instead of `transform`.
+- **Noted**: 2026-12-04
