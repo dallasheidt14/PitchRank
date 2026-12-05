@@ -2082,3 +2082,25 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-12-02
 - **Update (2026-12-04)**: Fixed in `tidyPunctuation`, the `classYears` patterns in `cohortRules` and `dropRosterGenderWord` (`frontend/lib/rankingsDisplayName.ts`), and in the reference formatter: empty or unmatched brackets, a lone `'s`, a dash or underscore with a word on one side and a space on the other (also one a registration wrote, e.g. "Blue- Foxes"), and the "Class of" before a removed class year now go. Of the 96,961 live national rows, the names with these defects fell from 687 to 1 (IMP-431), and 686 names changed: 665 punctuation only, 14 a lone "'s", 7 a Boys/Girls that a glued dash had hidden from the roster-word rule; no club line changed. "VISTA" stays dropped: it is the stored umbrella's initials, and the line keeps the team's own club (owner, 2026-12-04). Checked the owner's way: rules frozen before fetching 17 untouched boards (282 rows), all read blind; 275 of the 276 ordinary rows keep club, programme and squad (the other 6 are MLS NEXT rows, whose names stay exactly as before), and the one failure predates this change (IMP-432); programme check unchanged; Python and TypeScript identical on 6,818 reviewed rows and 80,000 fuzz cases.
 - **Refs**: branch `fix/rankings-name-punctuation`
+
+### Create teams for unmatched GotSport opponents more often than weekly
+
+- **Status**: done
+- **Type**: plan
+- **Category**: feature
+- **Where**: `scripts/discover_teams_from_opponents.py`, run only by `.github/workflows/unknown-opponent-hygiene-weekly.yml` (Tuesdays)
+- **Why**: In the 2026-11-24..30 scrape review, `new_team` requests (almost all created by this stage; the admin create-team route adds a few) were the best producer: 858 scrapes, 87% found new games, 2.82 games per scrape. The daily opponent-frontier runs on 11-29 and 11-30 each saw 1,000-2,200 saved game rows whose opponent has no team (`opponent_master_null`), and those wait up to a week. Discovery looks GotSport team details up through `TeamDetailsPacer`, so measure its lookup volume and block rate before raising the cadence.
+- **Noted**: 2026-11-30
+- **Update (2026-12-04)**: `unknown-opponent-hygiene-weekly.yml` now runs daily at 18:17 UTC (owner, 2026-12-04). The lookup volume and block rate were measured first: the 2026-12-02 run made 4,071 GotSport lookups with no failures, and the 2026-11-10 block predated `TeamDetailsPacer` (#1425). It came off the team-cleanup autopilot's wait list, since a daily cron fires inside every apply window.
+- **Refs**: branch `feat/queue-catchup`
+
+### Let the drainers' top-up take a freshly sighted team without the 14-day wait
+
+- **Status**: done
+- **Type**: plan
+- **Category**: performance
+- **Where**: `find_topup_teams` (the `last_scraped_at < p_cutoff` gate) in `supabase/migrations/20261201120100_scrape_selectors_read_own_scrapes_and_sightings.sql`; `_update_team_scrape_dates` in `src/etl/enhanced_pipeline.py`
+- **Why**: The importer stamps `last_scraped_at` on both teams of every game it saves, so the game that sights a team also holds it out of the top-up for 14 days. Gating on our own scrapes (`own_scraped_at`) would admit a team we last scraped ourselves more than 14 days ago the day after it is sighted; a team with no own scrape on record needs its own rule, since falling back to `last_scraped_at` keeps it waiting. The owner kept the wait on 2026-11-30 because the sighted teams' 66% hit rate and 1.49 games per scrape were measured with it. The faster version is unmeasured, overlaps the opponent-frontier job's rescrape list, and needs the top-up query re-timed.
+- **Noted**: 2026-11-30
+- **Update (2026-12-04)**: `find_topup_teams` (`20261205120000`) now also admits a team we last scraped ourselves before the cutoff once a sighting is more than a day newer than that scrape, and never while any own `team_scrape_log` attempt since the cutoff is logged (owner, 2026-12-04). Teams with no own scrape keep the old rule. The drainers log which picks only this rule admitted, for the re-measure about 2026-12-12.
+- **Refs**: branch `feat/queue-catchup`

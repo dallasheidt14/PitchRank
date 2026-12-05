@@ -548,3 +548,66 @@ def test_is_scrapeable_team_does_not_read_the_activity_columns():
     assert _is_scrapeable_team(
         {"team_id_master": "t-1", "team_name": "T", "provider_team_id": "1", "age_group": "u12", "birth_year": 2014}
     )
+
+
+def _own_scrape_log_lines(caplog):
+    return [r.getMessage() for r in caplog.records if "own-scrape rule" in r.getMessage()]
+
+
+def test_the_picks_only_the_own_scrape_rule_admitted_are_named_in_one_line(caplog):
+    """Only that rule returns a team stamped on or after the cutoff, which the database
+    reads as UTC, so a pick stamped inside it is one the rule admitted."""
+    import datetime as _dt
+
+    now = _dt.datetime.now()
+    inside = {**_team_row("t-inside"), "last_scraped_at": (now - _dt.timedelta(days=2)).isoformat() + "+00:00"}
+    outside = {**_team_row("t-outside"), "last_scraped_at": (now - _dt.timedelta(days=20)).isoformat() + "+00:00"}
+    supabase = _supabase_returning([inside, outside])
+
+    with caplog.at_level("INFO", logger="scripts.drain_queue"):
+        _fetch_topup_teams(supabase, "prov-1", 5, set())
+
+    assert _own_scrape_log_lines(caplog) == ["Top-up picks admitted by the own-scrape rule: 1 of 2: t-inside"]
+
+
+def test_a_top_up_with_no_own_scrape_picks_says_so(caplog):
+    import datetime as _dt
+
+    stale = (_dt.datetime.now() - _dt.timedelta(days=20)).isoformat() + "+00:00"
+    supabase = _supabase_returning([{**_team_row("t-0"), "last_scraped_at": stale}])
+
+    with caplog.at_level("INFO", logger="scripts.drain_queue"):
+        _fetch_topup_teams(supabase, "prov-1", 5, set())
+
+    assert _own_scrape_log_lines(caplog) == ["Top-up picks admitted by the own-scrape rule: 0 of 1: "]
+
+
+def test_the_own_scrape_log_compares_every_stamp_with_the_cutoff_as_utc(monkeypatch, caplog):
+    """The cutoff is 2026-11-20 12:00, read as UTC as the database reads it. A stamp at it counts;
+    one a second before does not, in any offset; a stamp with no offset is read as UTC."""
+    import datetime as _dt
+
+    import scripts.drain_queue as dq
+
+    class _Clock(_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _dt.datetime(2026, 12, 4, 12, 0)
+
+    monkeypatch.setattr(dq, "datetime", _Clock)
+    stamps = {
+        "t-at-utc": "2026-11-20T12:00:00+00:00",
+        "t-at-arizona": "2026-11-20T05:00:00-07:00",
+        "t-at-z": "2026-11-20T12:00:00Z",
+        "t-at-naive": "2026-11-20T12:00:00",
+        "t-before-utc": "2026-11-20T11:59:59+00:00",
+        "t-before-arizona": "2026-11-20T04:59:59-07:00",
+    }
+    supabase = _supabase_returning([{**_team_row(t), "last_scraped_at": stamp} for t, stamp in stamps.items()])
+
+    with caplog.at_level("INFO", logger="scripts.drain_queue"):
+        _fetch_topup_teams(supabase, "prov-1", 10, set())
+
+    assert _own_scrape_log_lines(caplog) == [
+        "Top-up picks admitted by the own-scrape rule: 4 of 6: t-at-utc, t-at-arizona, t-at-z, t-at-naive"
+    ]

@@ -514,6 +514,110 @@ def test_two_top_up_pages_are_disjoint_and_together_the_whole_list(database):
     assert first + second == whole
 
 
+
+def own_scrape_candidate(cursor, gotsport, *, own="now() - interval '20 days'", sighted="now() - interval '2 days'"):
+    """A team the opponent's stamp holds inside the cutoff (scraped 2 days ago, played 5 days ago), so
+    only the own-scrape arm can return it. Its own success is logged at own_scraped_at itself."""
+    candidate = team(
+        cursor,
+        gotsport,
+        str(uuid4().int)[:9],
+        last_played_at="CURRENT_DATE - 5",
+        last_scraped_at="now() - interval '2 days'",
+        own_scraped_at=own,
+        sighted_at=sighted,
+    )
+    if own != "NULL":
+        cursor.execute(f"INSERT INTO public.team_scrape_log VALUES (%s, %s, 'success', {own})", (candidate, gotsport))
+    return candidate
+
+
+def own_scrape_case(database, build):
+    def setup(cursor):
+        ids = providers(cursor)
+        return ids["gotsport"], build(cursor, ids)
+
+    def check(cursor, context):
+        gotsport, candidate = context
+        return candidate in topup(cursor, gotsport)
+
+    return run_case(database, setup, check)
+
+
+def test_a_team_sighted_since_our_own_scrape_past_the_cutoff_is_returned(database):
+    assert own_scrape_case(database, lambda cursor, ids: own_scrape_candidate(cursor, ids["gotsport"])) is True
+
+
+@pytest.mark.parametrize("status", ["success", "partial", "error"])
+def test_an_own_attempt_since_the_cutoff_holds_the_team_whatever_its_status(database, status):
+    """A GotSport 404 logs 'error' and stamps the team; re-admitting it would re-scrape a dead page on
+    every drainer run."""
+
+    def build(cursor, ids):
+        candidate = own_scrape_candidate(cursor, ids["gotsport"])
+        scrape(cursor, candidate, ids["gotsport"], status, "2 hours")
+        return candidate
+
+    assert own_scrape_case(database, build) is False
+
+
+def test_an_own_scrape_exactly_at_the_cutoff_is_not_past_it(database):
+    def build(cursor, ids):
+        return own_scrape_candidate(cursor, ids["gotsport"], own="now() - interval '14 days'")
+
+    assert own_scrape_case(database, build) is False
+
+
+def test_a_sighting_exactly_a_day_after_our_own_scrape_is_not_a_sighting(database):
+    def build(cursor, ids):
+        return own_scrape_candidate(cursor, ids["gotsport"], sighted="now() - interval '19 days'")
+
+    assert own_scrape_case(database, build) is False
+
+
+def test_an_own_attempt_exactly_at_the_cutoff_holds_the_team(database):
+    def build(cursor, ids):
+        candidate = own_scrape_candidate(cursor, ids["gotsport"])
+        scrape(cursor, candidate, ids["gotsport"], "error", "14 days")
+        return candidate
+
+    assert own_scrape_case(database, build) is False
+
+
+def test_a_failed_attempt_from_before_the_cutoff_does_not_hold_the_team(database):
+    def build(cursor, ids):
+        candidate = own_scrape_candidate(cursor, ids["gotsport"])
+        scrape(cursor, candidate, ids["gotsport"], "error", "15 days")
+        return candidate
+
+    assert own_scrape_case(database, build) is True
+
+
+def test_another_teams_recent_scrape_does_not_hold_the_team(database):
+    def build(cursor, ids):
+        candidate = own_scrape_candidate(cursor, ids["gotsport"])
+        scrape(cursor, team(cursor, ids["gotsport"], "other"), ids["gotsport"], "success", "2 hours")
+        return candidate
+
+    assert own_scrape_case(database, build) is True
+
+
+def test_a_recent_scrape_under_another_provider_does_not_hold_the_team(database):
+    def build(cursor, ids):
+        candidate = own_scrape_candidate(cursor, ids["gotsport"])
+        scrape(cursor, candidate, ids["other"], "success", "2 hours")
+        return candidate
+
+    assert own_scrape_case(database, build) is True
+
+
+@pytest.mark.parametrize("column", ["own", "sighted"])
+def test_a_team_with_no_own_scrape_or_no_sighting_keeps_the_old_rule(database, column):
+    def build(cursor, ids):
+        return own_scrape_candidate(cursor, ids["gotsport"], **{column: "NULL"})
+
+    assert own_scrape_case(database, build) is False
+
 # --------------------------------------------------------------------------- #
 # find_recently_active_teams
 # --------------------------------------------------------------------------- #

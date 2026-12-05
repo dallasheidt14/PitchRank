@@ -1,9 +1,10 @@
-name: Unknown Opponent Hygiene Weekly
+name: Unknown Opponent Hygiene
 
 on:
   schedule:
-    # Weekly on Tuesday at 18:00 UTC
-    - cron: '0 18 * * 2'
+    # Daily at 18:17 UTC (11:17 AM Arizona). Not a catch-up target: a skipped day
+    # waits for the next run, which re-reads every outstanding unknown.
+    - cron: '17 18 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -43,6 +44,10 @@ on:
         default: "1"
         type: string
 
+concurrency:
+  group: unknown-opponent-hygiene
+  cancel-in-progress: false
+
 env:
   SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
   SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -63,7 +68,7 @@ jobs:
     name: Unknown Opponent Hygiene
     runs-on: ubuntu-latest
     # Every GotSport lookup in this job is spaced 3 s apart (TeamDetailsPacer), so a
-    # week with a few thousand unknown opponents runs for hours.
+    # run with a few thousand unknown opponents takes hours.
     timeout-minutes: 360
 
     steps:
@@ -299,7 +304,7 @@ jobs:
             MODE="DRY-RUN"
           fi
 
-          echo "## Unknown Opponent Hygiene Weekly" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Unknown Opponent Hygiene" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- Mode: **$MODE**" >> "$GITHUB_STEP_SUMMARY"
           echo "- Provider: **$PROVIDER**" >> "$GITHUB_STEP_SUMMARY"
@@ -314,7 +319,7 @@ jobs:
           echo "- Teams created: **$DISCOVERY_CREATED**" >> "$GITHUB_STEP_SUMMARY"
           echo "- Games backfilled: **$DISCOVERY_BACKFILLED**" >> "$GITHUB_STEP_SUMMARY"
           echo "- Skipped (metadata): **$DISCOVERY_SKIPPED**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Skipped (GotSport lookup failed, left for next week): **$DISCOVERY_SKIPPED_LOOKUP_FAILED**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Skipped (GotSport lookup failed, left for the next run): **$DISCOVERY_SKIPPED_LOOKUP_FAILED**" >> "$GITHUB_STEP_SUMMARY"
           echo "- Coed teams created excluded from rankings: **$DISCOVERY_COED_EXCLUDED**" >> "$GITHUB_STEP_SUMMARY"
           echo "- Errors: **$DISCOVERY_ERRORS**" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"

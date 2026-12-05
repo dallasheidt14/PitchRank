@@ -15,6 +15,9 @@ on:
     # platform. On minute 0 this drifted to 17:56 on 2026-08-27 and was skipped
     # entirely on 2026-08-28, which emptied the queue and stopped scraping.
     # process-missing-games already runs at 7,22,37,52 for the same reason.
+    #
+    # A late or skipped start loses little: the job reads the last three days'
+    # unscored games, so the next run covers a missed day.
     - cron: '13 7 * * *'
   workflow_dispatch:
     inputs:

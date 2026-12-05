@@ -904,6 +904,9 @@ EXEMPT_WRITERS = {
     "tgs-score-reconcile.yml": "corrects the stored score of TGS games, or hides a row a corrected copy "
     "supersedes, found by provider team ids; it never changes a team's club, state or age and reads none of them. "
     "Its Tuesday and Friday crons sit inside the apply week, before the Monday import the hard stop is set by",
+    "unknown-opponent-hygiene-weekly.yml": "creates teams for unknown opponents, writes their aliases and "
+    "team_ranking_exclusions rows, and fills NULL game sides; it never changes an existing team's club, state or "
+    "age; its daily cron fires inside every apply window",
     "refresh-team-scrape-activity.yml": "writes only the teams' six derived activity columns (last_played_at, "
     "last_fixture_at, game_row_count, scrape_attempts, own_scraped_at, sighted_at), which no stage writes or "
     "reads; its daily cron fires inside every apply window",
@@ -1050,7 +1053,7 @@ def test_every_workflow_is_checked_or_named_as_left_out():
 def test_every_checked_writer_is_one_the_freeze_guard_finds_or_one_pinned_by_name():
     found = {workflow for workflow, _, _ in _writing_steps()}
 
-    assert found - set(ap.WRITER_WORKFLOWS) == {"auto-merge-queue.yml"}
+    assert found - set(ap.WRITER_WORKFLOWS) == {"auto-merge-queue.yml", "unknown-opponent-hygiene-weekly.yml"}
     assert set(ap.WRITER_WORKFLOWS) - found == set(UNDETECTED_WRITERS)
 
 

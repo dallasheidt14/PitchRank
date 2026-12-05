@@ -204,7 +204,6 @@ WRITER_WORKFLOWS = (
     "calculate-rankings.yml",
     "data-hygiene-weekly.yml",
     "update-missing-club-and-state.yml",
-    "unknown-opponent-hygiene-weekly.yml",
     "fill-team-states-weekly.yml",
     "fix-age-year-discrepancies.yml",
     "ea-scraper.yml",

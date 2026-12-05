@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 import requests
+import yaml
 from requests.structures import CaseInsensitiveDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -319,6 +320,15 @@ TIMEOUTS = {
 }
 
 
+
+def test_the_cleanup_runs_daily_one_run_at_a_time():
+    """A second run waits for the first rather than repeating its lookups."""
+    doc = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+    assert doc["name"] == "Unknown Opponent Hygiene"
+    assert doc["on"]["schedule"] == [{"cron": "17 18 * * *"}]
+    assert doc["concurrency"] == {"group": "unknown-opponent-hygiene", "cancel-in-progress": "false"}
+
 def _workflow_scripts_reading_team_details():
     names = dict.fromkeys(re.findall(r"python3 scripts/(\w+)\.py", WORKFLOW.read_text(encoding="utf-8")))
     readers = []
@@ -367,7 +377,7 @@ def test_the_cooldown_can_be_set_from_the_environment(monkeypatch):
 
 @pytest.mark.parametrize("module,expected", PACED_EXPECTATIONS)
 def test_a_lookup_sends_the_team_id_to_team_details_with_a_timeout(module, expected):
-    """Without a timeout, one stalled connection holds the weekly job until GitHub kills it."""
+    """Without a timeout, one stalled connection holds the daily job until GitHub kills it."""
     resolver = _make_resolver(module)
     session = _FakeSession(TEAM_DETAILS)
     resolver.session = session

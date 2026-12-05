@@ -46,3 +46,26 @@ jobs:
         run: |
           echo "Processing completed. Check logs above for details."
 
+  start-late-daily-jobs:
+    # Starts any daily queue job GitHub's scheduler has not started 30 minutes after
+    # its slot (scripts/catch_up_daily_jobs.py). An outside trigger dispatches this
+    # workflow every 30 minutes far more reliably than any cron here fires. Runs
+    # beside the drain, so neither job can stop the other.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install requests pyyaml python-dotenv
+      - name: Start late daily queue jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u -m scripts.catch_up_daily_jobs

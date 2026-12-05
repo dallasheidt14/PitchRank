@@ -4,10 +4,9 @@ on:
   schedule:
     # Wednesday 09:37 UTC. Not Monday: data hygiene (11:00) runs ~2h45m and the ranking
     # run (12:30) another ~3h, so they cover the whole afternoon, and mirroring into
-    # rankings_full while the ranking run is rewriting it would lose the mirror. Not
-    # Tuesday either: unknown-opponent hygiene (18:00) creates teams, and those are new
-    # blanks this exists to fill. Wednesday sees the whole week's creations, after the
-    # club-name standardisation on Monday 10:00 that Tier B's grouping depends on.
+    # rankings_full while the ranking run is rewriting it would lose the mirror.
+    # Wednesday also follows the club-name standardisation on Monday 10:00 that Tier B's
+    # grouping depends on.
     # Minute 37 rather than 0, which is GitHub's most contended slot and drops runs.
     - cron: '37 9 * * 3'
   workflow_dispatch:

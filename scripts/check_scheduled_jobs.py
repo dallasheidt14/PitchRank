@@ -23,9 +23,11 @@ and the GitHub run history, and emails ALERT_EMAIL only when something did not d
 
 The schedules, and the providers each workflow imports, are read from the workflow files and the
 importer scripts they run, so a new workflow is checked without editing this. A schedule shape it
-cannot judge is reported as incomplete. Only scheduled runs on main count, plus the bot-dispatched
-links on a chain's own chained-runs line: a manual run can be a dry run that would clear a real
-failure with nothing imported.
+cannot judge is reported as incomplete. Only scheduled runs on main count, plus bot-dispatched runs
+in two places: the links on a chain's own chained-runs line, and the runs that
+scripts/catch_up_daily_jobs.py starts for a `CATCH_UP_TARGETS` job GitHub started late or not at
+all. A manual run can be a dry run that would clear a real failure with nothing imported. The
+drainer runs that catch-up in a job of its own, so the drainer is judged by its other jobs.
 
 Report only: it writes nothing. It keeps no state, so every date it reports is derived from the
 data on each run. The Tuesday run (--weekly) always emails, so a silent week also shows the
@@ -74,6 +76,17 @@ logger = logging.getLogger(__name__)
 DEFAULT_ALERT_EMAIL = "pitchrankio@gmail.com"
 REPO = os.environ.get("GITHUB_REPOSITORY", "dallasheidt14/PitchRank")
 CHECKER_WORKFLOW = "scheduled-jobs-check.yml"
+
+# The daily queue jobs that scripts/catch_up_daily_jobs.py starts when GitHub has not started them
+# shortly after their schedule, and the job it runs in. Their bot-dispatched runs count for them here.
+CATCH_UP_TARGETS = (
+    "enqueue-viewed-teams.yml",
+    "enqueue-yesterday-games.yml",
+    "enqueue-opponent-frontier.yml",
+    "enqueue-active-teams.yml",
+    "refresh-team-scrape-activity.yml",
+)
+CATCH_UP_JOB = "start-late-daily-jobs"
 
 # Arizona keeps standard time all year, and the owner reads the email in it.
 ARIZONA = timezone(timedelta(hours=-7))
@@ -259,6 +272,8 @@ class Workflow:
     productive_names: frozenset[str]
     setup_names: frozenset[str]
     importer_steps: tuple[tuple[str, frozenset[str]], ...]
+    caught_up: bool = False
+    has_catch_up_job: bool = False
 
 
 @dataclass(frozen=True)
@@ -497,6 +512,7 @@ def _load_workflow(path: Path, root: Path) -> Workflow | None:
         if entry.get("timezone", "UTC") not in ("UTC", "Etc/UTC"):
             raise NonUtcSchedule(entry["timezone"])
     crons = tuple(entry["cron"] for entry in schedule)
+    jobs = doc.get("jobs") or {}
     steps = _steps(doc)
     guarded = any(step.get("id") == "guard" for step in steps)
     named = [(display_name(step), step) for step in steps]
@@ -515,6 +531,8 @@ def _load_workflow(path: Path, root: Path) -> Workflow | None:
         productive_names=frozenset(gated if guarded else ()),
         setup_names=frozenset(name for name, step in named if name and is_setup(step)),
         importer_steps=tuple(importers),
+        caught_up=path.name in CATCH_UP_TARGETS,
+        has_catch_up_job=CATCH_UP_JOB in jobs and len(jobs) > 1,
     )
 
 
@@ -619,10 +637,31 @@ def started(run: dict) -> datetime:
     return ts(run.get("run_started_at") or run["created_at"])
 
 
-def run_jobs(run_id: int, jobs_cache: dict) -> list[dict]:
-    if run_id not in jobs_cache:
-        jobs_cache[run_id] = _paged(f"runs/{run_id}/jobs", "jobs")
-    return jobs_cache[run_id]
+def run_jobs(run: dict, jobs_cache: dict) -> list[dict]:
+    """The jobs of the attempt the run record names, so an attempt is never judged by another's jobs."""
+    attempt = run.get("run_attempt")
+    key = (run["id"], attempt)
+    if key not in jobs_cache:
+        path = f"runs/{run['id']}/attempts/{attempt}/jobs" if attempt is not None else f"runs/{run['id']}/jobs"
+        jobs_cache[key] = _paged(path, "jobs")
+    return jobs_cache[key]
+
+
+def _judged_jobs(run: dict, wf: Workflow, jobs_cache: dict) -> list[dict]:
+    jobs = run_jobs(run, jobs_cache)
+    return [job for job in jobs if job["name"] != CATCH_UP_JOB] if wf.has_catch_up_job else jobs
+
+
+def without_catch_up(run: dict, wf: Workflow, jobs_cache: dict) -> dict:
+    """The run concluded as its jobs other than the catch-up did, so a failed catch-up never reads as
+    a failed drain. A catch-up that failed to start a due job surfaces instead as a missed slot on that
+    job."""
+    if not wf.has_catch_up_job or run.get("status") != "completed" or run.get("conclusion") == "success":
+        return run
+    conclusions = [job["conclusion"] for job in _judged_jobs(run, wf, jobs_cache)]
+    if not conclusions:
+        return run
+    return {**run, "conclusion": next((c for c in conclusions if c != "success"), "success")}
 
 
 def _productive(step_name: str, wf: Workflow) -> bool:
@@ -645,7 +684,7 @@ def is_counted(run: dict, wf: Workflow, jobs_cache: dict) -> bool:
             step["conclusion"] == "success" and _productive(text_of(step["name"]), wf)
             for step in records_of(job["steps"])
         )
-        for job in run_jobs(run["id"], jobs_cache)
+        for job in _judged_jobs(run, wf, jobs_cache)
     )
 
 
@@ -677,7 +716,7 @@ def failure_flag(runs: list[dict], clears, bad: frozenset[str] = FAILED) -> dict
 def steps_ended(run: dict, conclusions: frozenset[str], jobs_cache: dict) -> set[str]:
     return {
         text_of(step["name"])
-        for job in run_jobs(run["id"], jobs_cache)
+        for job in run_jobs(run, jobs_cache)
         for step in records_of(job["steps"])
         if step["conclusion"] in conclusions
     }
@@ -963,16 +1002,23 @@ def incomplete_finding(what: str, now: datetime) -> Finding:
 
 def _merge(seen: dict[int, dict], read: list[dict]) -> None:
     """Add a read's runs to those already seen. The later copy of a run wins, except that a
-    stale copy of the same attempt cannot take a finished run back to unfinished."""
+    stale copy cannot take a run back to an earlier attempt, or a finished attempt back to
+    unfinished."""
     for run in read:
         earlier = seen.get(run["id"])
+        older_attempt = (
+            earlier is not None
+            and run.get("run_attempt") is not None
+            and earlier.get("run_attempt") is not None
+            and run["run_attempt"] < earlier["run_attempt"]
+        )
         regressed = (
             earlier is not None
             and earlier.get("status") == "completed"
             and run.get("status") != "completed"
             and run.get("run_attempt") == earlier.get("run_attempt")
         )
-        if not regressed:
+        if not (older_attempt or regressed):
             seen[run["id"]] = run
 
 
@@ -989,9 +1035,11 @@ def read_and_evaluate(
     links: dict[int, dict] = {}
     for _ in range(2):
         _merge(runs, list_runs(wf.file, runs_query("schedule", since)))
+        if wf.caught_up:
+            _merge(runs, list_runs(wf.file, runs_query("workflow_dispatch", since, bot=True)))
         if wf.chain:
             _merge(links, list_runs(wf.file, runs_query("workflow_dispatch", since, bot=True)))
-        merged = list(runs.values())
+        merged = [without_catch_up(run, wf, jobs_cache) for run in runs.values()]
         findings, on_time = evaluate_workflow(wf, created_at, merged, list(links.values()), now, jobs_cache)
         if not any(f.kind == "problem" for f in findings):
             break

@@ -10,7 +10,7 @@ and the other side is still NULL, then exports:
 
 Optional:
 - Resolve GotSport team details (name, club_name, age group, gender, state) for
-  unknown IDs. This is the only stage the weekly workflow resolves with, so these
+  unknown IDs. This is the only stage the daily workflow resolves with, so these
   columns are where every downstream stage gets its cohort.
 
 Examples:
