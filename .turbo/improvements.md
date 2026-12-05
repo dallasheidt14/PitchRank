@@ -3929,3 +3929,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `frontend/components/BlogFAQSchema.tsx` (`BlogFAQSchema` doc comment); `frontend/lib/blog-faqs.ts` (header comment above `BLOG_FAQS`, "rich snippet eligibility"); IMP-070's **Why**
 - **Why**: The doc comment says the FAQPage markup "Helps Google display FAQ rich results in search". Google's Search Central updates page says the feature "will no longer appear in Google Search starting May 7, 2026" (May 8, 2026) and "is no longer shown in Google Search results" (June 15, 2026). The markup is still valid schema.org, and Google's AI-features guide says its AI search needs no special markup, so state the component's purpose without either claim rather than removing it. IMP-070's rich-result-eligibility rationale needs the same correction.
 - **Noted**: 2026-12-04
+
+### Let the hub team-count lookup report a failure instead of 0
+
+- **ID**: IMP-441
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `getRankingsCount` in `frontend/lib/api.ts`; its callers `AgeGroupPage` (`frontend/app/rankings/age/[ageGroup]/page.tsx`) and `StateOverviewPage` (`frontend/app/rankings/[region]/page.tsx`)
+- **Why**: It returns 0 on every failure path (state RPC, national RPC, `rankings_view` fallback), while its sibling `getActiveRankingsCount` returns null so callers can tell a failed lookup from a real zero. Both callers hide a zero with their own `> 0` guard, so a new caller that forgets it prints "0 Boys teams" whenever the lookup times out (the national count failed 451 of 864 calls on 2026-12-04, in bursts during page rebuilds). Return `number | null` and hide on `null`. IMP-402 would move `StateOverviewPage` to `getActiveRankingsCount`, leaving `AgeGroupPage` as the only caller. Owner chose to note it rather than widen the fast-boards count PR (2026-12-04).
+- **Noted**: 2026-12-04
