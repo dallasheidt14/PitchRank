@@ -366,6 +366,7 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
                           <span className="text-muted-foreground w-4">{idx + 1}.</span>
                           <Link
                             href={`/teams/${team.team_id_master}`}
+                            prefetch={false}
                             className="flex min-h-11 min-w-0 items-center hover:text-primary"
                           >
                             <span className="line-clamp-2 break-words">{team.team_name}</span>
@@ -406,6 +407,7 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
                           <span className="text-muted-foreground w-4">{idx + 1}.</span>
                           <Link
                             href={`/teams/${team.team_id_master}`}
+                            prefetch={false}
                             className="flex min-h-11 min-w-0 items-center hover:text-primary"
                           >
                             <span className="line-clamp-2 break-words">{team.team_name}</span>

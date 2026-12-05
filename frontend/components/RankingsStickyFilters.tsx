@@ -30,8 +30,11 @@ export const RankingsStickyFilters = forwardRef<HTMLDivElement, RankingsStickyFi
         data-testid="rankings-sticky-filters"
         aria-hidden={!visible}
         style={{ top: 'var(--site-header-height)' }}
-        className={`sm:hidden fixed left-0 right-0 z-30 bg-background border-b transition-transform duration-150 ${
-          visible ? 'translate-y-0' : '-translate-y-full'
+        // The header is see-through, so the slid-away bar must also be invisible. translate-y-* sets the CSS translate
+        // property, so the transition names translate: naming transform would snap the bar under the header and leave it
+        // showing until visibility flips.
+        className={`sm:hidden fixed left-0 right-0 z-30 bg-background border-b transition-[translate,visibility] duration-150 ${
+          visible ? 'translate-y-0 visible' : '-translate-y-full invisible'
         }`}
       >
         <button

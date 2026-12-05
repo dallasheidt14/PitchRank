@@ -257,6 +257,7 @@ export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
                         <td className="px-3 py-2">
                           <Link
                             href={`/teams/${team.team_id_master}`}
+                            prefetch={false}
                             className="flex min-h-11 min-w-0 items-center hover:text-primary font-medium"
                           >
                             <span className="min-w-0 break-words">{team.team_name}</span>
@@ -321,6 +322,7 @@ export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
                         <td className="px-3 py-2">
                           <Link
                             href={`/teams/${team.team_id_master}`}
+                            prefetch={false}
                             className="flex min-h-11 min-w-0 items-center hover:text-primary font-medium"
                           >
                             <span className="min-w-0 break-words">{team.team_name}</span>

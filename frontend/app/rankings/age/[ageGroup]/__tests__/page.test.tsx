@@ -88,6 +88,30 @@ describe('AgeGroupPage', () => {
     expect(text('block text-xs text-muted-foreground truncate')).toEqual(['Desert Valley Youth Soccer']);
   });
 
+  it("does not prefetch the top teams' pages, which a signed-out visitor is only redirected from", async () => {
+    const top = [
+      {
+        team_id_master: 'team-1',
+        team_name: 'Futboltech U12 Liverpool',
+        club_name: 'Futboltech',
+        state: 'NJ',
+        age: 12,
+        gender: 'M',
+        last_calculated: '2026-11-30T12:00:00Z',
+        power_score_final: 0.5,
+        rank_in_cohort_final: 1,
+      },
+    ] as Awaited<ReturnType<typeof api.getRankings>>;
+    vi.mocked(api.getRankings).mockResolvedValueOnce(top).mockResolvedValueOnce(top);
+
+    const teamLinks = flatten(await render('u12')).filter((el) =>
+      String((el.props as { href?: unknown }).href).startsWith('/teams/')
+    );
+
+    expect(teamLinks).toHaveLength(2);
+    expect(teamLinks.every((el) => (el.props as { prefetch?: unknown }).prefetch === false)).toBe(true);
+  });
+
   it('links U17 straight on to U19 and never to the U18 page', async () => {
     const links = ageLinks(flatten(await render('u17')));
 
