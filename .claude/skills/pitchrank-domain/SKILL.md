@@ -67,7 +67,7 @@ helper rather than recomputing an offset, and change the SQL with it if the rang
 ### Tertiary: Modular11
 - Provider code: `modular11`
 - Tournament data
-- Divisions: HD (High Division), AD (Academy Division)
+- Divisions: HD (Homegrown Division), AD (Academy Division)
 
 ### Other: SincSports
 - Provider code: `sincsports`
@@ -81,13 +81,15 @@ helper rather than recomputing an offset, and change the SQL with it if the rang
 - **These are DIFFERENT tiers - never merge teams across them!**
 
 ### MLS NEXT Divisions
-- **HD** = High Division (top)
-- **AD** = Academy Division (lower)
+- **HD** = Homegrown Division (top): every MLS academy plus non-MLS "Elite Academies"
+- **AD** = Academy Division (second tier since 2025-26), run by league operators including NAL and EA; clubs can advance from AD to HD
 - **These are DIFFERENT - never merge across divisions!**
+- NAL (National Academy League) and EA (Elite Academy League) also run their own separate leagues, so an NAL or EA label alone does not mean MLS NEXT
 
 ### Other Leagues
-- DPL = Development Player League
-- NPL = National Premier League
+- DPL = Development Player League, a girls league that feeds Girls Academy and GA Aspire. Never a boys league, never "Discovery Premier League"
+- GA Aspire = Girls Academy's second tier (launched 2025), below GA and above DPL
+- NPL = National Premier Leagues; its last season was 2025-26. From 2026-27 the National 1 League replaces it together with US Youth Soccer's National League (NL)
 - GA = Girls Academy, a girls-only league. On a boys team "GA" is the state of Georgia, never this tier
 - Premier, Elite, Select, Classic = club-specific tiers
 

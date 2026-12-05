@@ -1279,12 +1279,12 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'What are the levels of youth soccer in the US?',
       answer:
-        'From top to bottom: national platforms (ECNL, MLS NEXT, Girls Academy), regional development leagues (ECNL Regional, National 1 League, EDP, DPL), then state premier divisions, local travel and recreational. US Club Soccer and US Youth Soccer ran parallel structures for years, which is why the picture looks confusing; their top team-based competitions merged into the National 1 League for 2026-27.',
+        "From top to bottom: national platforms (ECNL, MLS NEXT's Homegrown Division, Girls Academy), regional and development leagues (ECNL Regional League, GA Aspire, MLS NEXT's Academy Division, National 1 League, EDP, and the girls' DPL), then state premier divisions, local travel and recreational. US Club Soccer and US Youth Soccer ran parallel structures for years, which is why the picture looks confusing; their top team-based competitions merged into the National 1 League for 2026-27.",
     },
     {
       question: 'Is ECNL or MLS NEXT higher level?',
       answer:
-        'For boys, MLS NEXT and ECNL are both top-tier and largely separate ecosystems — most top boys clubs play one or the other. For girls, ECNL is the dominant top tier alongside Girls Academy. "Higher" depends on the club, the age group, and your region.',
+        'For boys, MLS NEXT\'s Homegrown Division and ECNL are both top-tier and largely separate ecosystems — most top boys clubs play one or the other. For girls, ECNL is the dominant top tier alongside Girls Academy. "Higher" depends on the club, the age group, and your region.',
     },
     {
       question: 'What is the difference between ECNL and ECNL Regional League?',
@@ -1292,14 +1292,24 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
         'ECNL is the national platform with showcase events drawing top college coaches. ECNL Regional League (often called ECNL-RL or ECRL) is the development tier directly below it, played mostly within a region. Many clubs run both, and rosters move between them.',
     },
     {
+      question: 'What are the MLS NEXT divisions?',
+      answer:
+        'MLS NEXT has two. The Homegrown Division is the top level, where every MLS academy plays alongside 122 non-MLS Elite Academies (the 2025-26 count). The Academy Division, launched in 2025-26 with about 230 clubs, is the second level, run by operators including the National Academy League and the Elite Academy League. Academy Division players are allowed to play high school soccer.',
+    },
+    {
       question: 'What is NPL in soccer?',
       answer:
         "NPL stood for National Premier Leagues — US Club Soccer's competitive tier below ECNL, well-attended at showcases and a common home for clubs without an ECNL bid. It no longer runs: 2026 was its final season, and the National 1 League replaces it as a joint US Club Soccer and US Youth Soccer competition. Entry criteria have not been published yet.",
     },
     {
+      question: 'Is DPL higher than ECNL?',
+      answer:
+        'No. ECNL is a national platform. The DPL (Development Player League) is a girls league that Girls Academy names as the pathway into GA and its second tier, GA Aspire, so it sits below both, in the same broad tier as ECNL Regional League and the National 1 League.',
+    },
+    {
       question: 'Is travel soccer the same as club soccer?',
       answer:
-        'Roughly yes — most "club soccer" is travel soccer, meaning teams travel to play league games and tournaments. Recreational soccer typically stays within one local league. The line gets blurry at the lower travel tiers, where some town travel teams do not belong to a full club organization.',
+        'Roughly yes — most "club soccer" is travel soccer, meaning teams travel to play league games and tournaments. Recreational soccer typically stays within one local league. The line gets blurry at the lower travel tiers, where some town travel teams don\'t belong to a full club organization.',
     },
     {
       question: "How do I know what league my kid's team plays in?",
@@ -1309,12 +1319,12 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'Does playing higher-level soccer help with college recruiting?',
       answer:
-        'Visibility helps, especially at the top tiers (ECNL, MLS NEXT, GA) where college coaches attend showcases. But individual highlight video, academic eligibility, and direct contact with coaches matter more than the team’s league. A strong National 1 League player who emails coaches will out-recruit a national-platform player who does nothing.',
+        'Visibility helps, especially at the top tiers (ECNL, MLS NEXT, GA) where college coaches attend showcases. But individual highlight video, academic eligibility, and direct contact with coaches matter more than your team’s league. A strong National 1 League player who emails coaches will out-recruit a national-platform player who does nothing.',
     },
     {
       question: 'Can a team move between levels season to season?',
       answer:
-        "Yes. Clubs apply for league bids each year. Teams get promoted, relegated, or move between platforms as rosters and results change. It's normal for a club's U14 ECNL team to drop to ECNL-RL the following year, or for a strong state premier team to move up to the next platform.",
+        "Yes, mostly at the club level and over time. The ECNL promotes clubs from its Regional League on results over several seasons, and high-performing National 1 League clubs are eligible for promotion to the ECNL Regional League. Players also move between a club's teams from one season to the next as rosters change.",
     },
   ],
 
@@ -1360,7 +1370,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'How does a club get into MLS NEXT?',
       answer:
-        'Through an expansion application to the league rather than by promotion from a lower division. Unlike the ECNL, MLS NEXT does not operate a published feeder tier that clubs earn their way up from, so there is no on-field route into it.',
+        'Through an expansion application to the league rather than by promotion from another league, so unlike the ECNL there is no on-field route in from outside. Inside MLS NEXT, clubs can move up from the Academy Division to the Homegrown Division: five did for 2026-27.',
     },
     {
       question: 'Does the ECNL have a boys league?',
