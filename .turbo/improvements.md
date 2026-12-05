@@ -3214,16 +3214,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: The hub headline counts U12 only ("(U12 division)"), and `get_*_rankings_count` also counts 'Not Enough Ranked Games' teams. Owner, 2026-11-16: show ranked teams only, to match the home page (Arizona ranks 841 boys across all ages). `api.getActiveRankingsCount` already counts ranked teams: one all-ages call per gender nationally, one call per age for a state. Eighteen per-age national counts at once timed out under the anon role and blanked the hub's previews (smoke test 2026-11-16).
 - **Noted**: 2026-11-16
 
-### Report card team search flashes "No teams matching" when the second letter is typed
-
-- **ID**: IMP-403
-- **Status**: open
-- **Type**: direct
-- **Category**: reliability
-- **Where**: the scoped-results fetch effect and results panel in `ScopedTeamSelector` (`frontend/components/ScopedTeamSelector.tsx`)
-- **Why**: When the deferred query reaches two characters, `isLoading` is still false and `results` empty, so one render (~15 ms, every run in a 2026-11-16 smoke test) shows the empty state before the fetch effect sets loading. Distinct from the cancelled-request `.finally` race fixed on `fix/site-quick-wins-1116`. Owner chose to log rather than fix it there.
-- **Noted**: 2026-11-16
-
 ### Relabel duplicate check misses a copy named like GotSport's current name
 
 - **ID**: IMP-404
@@ -3863,26 +3853,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: In a workflow with several crons (today Compare Live Monitoring and the job check itself), a failed run is cleared only when a later counted run succeeded every step name that failed. A fix that renames the failed step, edits an unnamed `run:` step's first line or bumps an action's version (GitHub names unnamed steps `Run <first line>` / `Run <action>@<ref>`) leaves the old name in no later run, so the failure stays on every email until it leaves the 15-day history. Treating an absent name as cleared would instead let a daily capture clear a renamed Monday-review failure, so the rule needs a decision.
 - **Noted**: 2026-12-03
 
-### Tidy the punctuation the rankings name formatter still leaves after IMP-425
-
-- **ID**: IMP-431
-- **Status**: open
-- **Type**: plan
-- **Category**: reliability
-- **Where**: `tidy`, `tidyPunctuation` and `dropRosterGenderWord` in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
-- **Why**: Left after IMP-425. An underscore is left when the roster-word step removes Boys/Girls after `tidy` has run: "TSC U13 Boys_Johnson (24-25)" shows "Topton SC U13 _Johnson (24-25)", 1 of 96,961 live national rows on 2026-12-04. A "*" left by a removed age stays ("GR SPURS 12U*" shows "GREEN RIVER SPURS *"), and so does a registration's own "•" ("Teton FC U11 Girls • Lund" shows "Teton FC • Lund"; whether a written bullet should go is the owner's call); both were found in the 2026-12-04 blind review of untouched boards. A dash or underscore next to an accented letter is not tidied, because the rules read `[A-Za-z0-9]`: a made-up "Hawks U12 _Águilas" keeps its "_" (no live row has one).
-- **Noted**: 2026-12-04
-
-### Keep a programme word that the club's name also ends with
-
-- **ID**: IMP-432
-- **Status**: open
-- **Type**: investigate
-- **Category**: reliability
-- **Where**: the club-run and repeated-word steps of `rankingsName` (`clubAndSquad`, `dedupe`) in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
-- **Why**: The 2026-12-04 blind review of untouched boards found one identity failure in its 276 ordinary rows, and it predates IMP-425. "GSA U11 Academy I Green" stored under the club Global Sports Academy shows "Global Sports Academy I Green", so the Academy squad reads like the club's other team ("GSA U11G Green 2" shows "Global Sports Academy Green 2"). The owner's release criterion treats a lost programme word as a failure.
-- **Noted**: 2026-12-04
-
 ### Let the vetted club-name applier fill a blank club
 
 - **ID**: IMP-433
@@ -3931,7 +3901,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: readability
 - **Where**: the row `Link` className in `RankingsRow` in `frontend/components/RankingsTable.tsx` (`active:scale-[0.997]` with `transition-[background-color,box-shadow,opacity,transform]`)
 - **Why**: Tailwind v4's `scale-*` utilities set the CSS `scale` property, not `transform` (checked in the installed tailwindcss 4.2.2 dist, 2026-12-04), so the arbitrary transition list never animates the press shrink and it snaps. Name `scale` in the list instead of `transform`.
-- **Noted**: 2026-12-04
 
 ### Follow a merge before the unknown-opponent cleanup writes a link
 

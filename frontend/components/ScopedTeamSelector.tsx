@@ -51,6 +51,11 @@ function highlightMatch(text: string, query: string): React.ReactNode {
   }
 }
 
+/** The search a set of results answers: the query as sent, and the three filters. */
+function searchKey(query: string, ageGroup: string | null, gender: string | null, stateCode: string | null): string {
+  return [query.trim(), ageGroup, gender, stateCode].join('|');
+}
+
 export function ScopedTeamSelector({ ageGroup, gender, stateCode, value, onChange }: ScopedTeamSelectorProps) {
   const allFiltersSet = Boolean(ageGroup && gender && stateCode);
   const [searchQuery, setSearchQuery] = useState('');
@@ -58,13 +63,16 @@ export function ScopedTeamSelector({ ageGroup, gender, stateCode, value, onChang
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [results, setResults] = useState<ScopedTeam[]>([]);
   const [match, setMatch] = useState<TeamSearchMatch>('exact');
-  const [isLoading, setIsLoading] = useState(false);
+  const [answeredKey, setAnsweredKey] = useState<string | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<ScopedTeam | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const deferredQuery = useDeferredValue(searchQuery);
   const isSearchPending = searchQuery !== deferredQuery;
+  // The search starts in an effect, a render after the query changes, so until it answers this query the held
+  // results belong to an earlier one (or to none) and must not read as "no match"
+  const isSearching = isSearchPending || answeredKey !== searchKey(deferredQuery, ageGroup, gender, stateCode);
 
   // Reset selection when filters change
   useEffect(() => {
@@ -80,12 +88,14 @@ export function ScopedTeamSelector({ ageGroup, gender, stateCode, value, onChang
   useEffect(() => {
     if (!allFiltersSet || deferredQuery.trim().length < 2) {
       setResults([]);
-      setIsLoading(false);
+      setAnsweredKey(null);
       return;
     }
 
+    const key = searchKey(deferredQuery, ageGroup, gender, stateCode);
+    // a search under way answers nothing yet, even when it repeats the query the held results answered
+    setAnsweredKey(null);
     const controller = new AbortController();
-    setIsLoading(true);
     // state_code in the teams table is uppercase ('AZ'); our dropdown emits the
     // lowercase URL-slug form ('az'). Normalize at the fetch boundary.
     //
@@ -107,15 +117,14 @@ export function ScopedTeamSelector({ ageGroup, gender, stateCode, value, onChang
         setResults(data.teams || []);
         setMatch(data.match ?? 'exact');
         setSelectedIndex(0);
+        setAnsweredKey(key);
       })
       .catch((err) => {
+        // A cancelled search was replaced by a newer one, which answers for itself
         if (err.name === 'AbortError') return;
         console.error('[ScopedTeamSelector] Search error:', err);
         setResults([]);
-      })
-      // A cancelled search was replaced by a newer one, whose loading state is not this one's to clear.
-      .finally(() => {
-        if (!controller.signal.aborted) setIsLoading(false);
+        setAnsweredKey(key);
       });
 
     return () => controller.abort();
@@ -157,8 +166,8 @@ export function ScopedTeamSelector({ ageGroup, gender, stateCode, value, onChang
     }
   }, [selectedIndex]);
 
-  const showResults = isOpen && allFiltersSet && searchQuery.length >= 2;
-  const showListbox = showResults && !isLoading && !isSearchPending && results.length > 0;
+  const showResults = isOpen && allFiltersSet && searchQuery.trim().length >= 2;
+  const showListbox = showResults && !isSearching && results.length > 0;
 
   // One instance per page, so its ids are fixed.
   return (
@@ -200,7 +209,7 @@ export function ScopedTeamSelector({ ageGroup, gender, stateCode, value, onChang
       {showResults && (
         <Card className="absolute z-50 w-full mt-1 max-h-60 overflow-y-auto shadow-lg">
           <CardContent className="p-2">
-            {isLoading || isSearchPending ? (
+            {isSearching ? (
               <InlineLoader text="Searching your group..." />
             ) : results.length === 0 ? (
               <div className="p-3 text-sm text-muted-foreground text-center">

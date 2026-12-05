@@ -2083,6 +2083,66 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Update (2026-12-04)**: Fixed in `tidyPunctuation`, the `classYears` patterns in `cohortRules` and `dropRosterGenderWord` (`frontend/lib/rankingsDisplayName.ts`), and in the reference formatter: empty or unmatched brackets, a lone `'s`, a dash or underscore with a word on one side and a space on the other (also one a registration wrote, e.g. "Blue- Foxes"), and the "Class of" before a removed class year now go. Of the 96,961 live national rows, the names with these defects fell from 687 to 1 (IMP-431), and 686 names changed: 665 punctuation only, 14 a lone "'s", 7 a Boys/Girls that a glued dash had hidden from the roster-word rule; no club line changed. "VISTA" stays dropped: it is the stored umbrella's initials, and the line keeps the team's own club (owner, 2026-12-04). Checked the owner's way: rules frozen before fetching 17 untouched boards (282 rows), all read blind; 275 of the 276 ordinary rows keep club, programme and squad (the other 6 are MLS NEXT rows, whose names stay exactly as before), and the one failure predates this change (IMP-432); programme check unchanged; Python and TypeScript identical on 6,818 reviewed rows and 80,000 fuzz cases.
 - **Refs**: branch `fix/rankings-name-punctuation`
 
+### Tidy the punctuation the rankings name formatter still leaves after IMP-425
+
+- **ID**: IMP-431
+- **Status**: done
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `tidy`, `tidyPunctuation` and `dropRosterGenderWord` in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
+- **Why**: Left after IMP-425. An underscore is left when the roster-word step removes Boys/Girls after `tidy` has run: "TSC U13 Boys_Johnson (24-25)" shows "Topton SC U13 _Johnson (24-25)", 1 of 96,961 live national rows on 2026-12-04. A "*" left by a removed age stays ("GR SPURS 12U*" shows "GREEN RIVER SPURS *"), and so does a registration's own "•" ("Teton FC U11 Girls • Lund" shows "Teton FC • Lund"; whether a written bullet should go is the owner's call); both were found in the 2026-12-04 blind review of untouched boards. A dash or underscore next to an accented letter is not tidied, because the rules read `[A-Za-z0-9]`: a made-up "Hawks U12 _Águilas" keeps its "_" (no live row has one).
+- **Noted**: 2026-12-04
+- **Update (2026-12-04)**: Fixed in `tidyPunctuation`, `dropRosterGenderWord`, `composeFresh` and the apostrophe-year form in `cohortRules` (`frontend/lib/rankingsDisplayName.ts`), and in the reference formatter first. The roster-word step tidies what it leaves ("Topton SC U13 _Johnson (24-25)" shows "Topton SC U13 Johnson (24-25)"); a dash or underscore beside an accented letter is tidied; a single quote (straight or curly), period or backslash standing alone goes, what a removed year leaves of its spelling ("Pittsgrove SC Spurs '", "Real FC Diablitos Elite N1 .", a curly "‘17’"); a year written with a left curly quote goes like '17 ("Las Vegas Alliance FC ‘17"); a "+" written onto the club's own word goes with it ("90+ Project SC + Carper"); and *, ~ or > standing at the end of a name goes, also when a strip exposes one ("Premier ~ |"), while a "•" or "|" between words, or a "+" or "#" a club typed at the end, stays (owner, 2026-12-04: * ~ > only). Of the 96,961 live national rows, 174 names change for these and the names carrying one of them fall from 174 to 0; no gray line changes.
+- **Refs**: branch `fix/rankings-name-leftovers`
+
+### Keep a programme word that the club's name also ends with
+
+- **ID**: IMP-432
+- **Status**: done
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: the club-run and repeated-word steps of `rankingsName` (`clubAndSquad`, `dedupe`) in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
+- **Why**: The 2026-12-04 blind review of untouched boards found one identity failure in its 276 ordinary rows, and it predates IMP-425. "GSA U11 Academy I Green" stored under the club Global Sports Academy shows "Global Sports Academy I Green", so the Academy squad reads like the club's other team ("GSA U11G Green 2" shows "Global Sports Academy Green 2"). The owner's release criterion treats a lost programme word as a failure.
+- **Noted**: 2026-12-04
+- **Update (2026-12-04)**: Fixed in `dedupe` (`programmeAfterInitials`) and the club-run walk (`walkClubRun`) in `frontend/lib/rankingsDisplayName.ts`, reference formatter first. A programme word the club's name ends with stays when the registration wrote the club's initials, an age or year, then the word, as written or as the cohort step read it ("GSA U11 Academy I Green" and "GSA ‘16 Academy I Green" show "Global Sports Academy Academy I Green"); the match reads ASCII letters and digits only, so the site and the reference agree on look-alike letters (İ, ı, ſ, K); and Academy is skipped as an organisation word only inside a club whose own name has one (Academy, Academia or SA; "Alabama FC U11B Academy South White" under Alabama FC South shows "Alabama FC South Academy South White"). The repeated word is the accepted cost. 3 live names change. Checked the owner's way: rules frozen before 6 untouched boards (321 rows) were fetched and read blind; 311 of the 313 ordinary rows kept club, programme and squad (the other 8 are MLS NEXT rows, whose names stay as they are), and the 2 failures (the Alabama rows) were fixed by the Academy rule above, which changes none of the 6,818 earlier reviewed rows; the programme-word check over the reviewed rows is now clean; Python and TypeScript identical on 7,139 reviewed rows, 80,000 generated names and 63 of 64 hand-made edge cases (the other is an older look-alike gap, IMP-439).
+- **Refs**: branch `fix/rankings-name-leftovers`
+
+### Report card team search flashes "No teams matching" when the second letter is typed
+
+- **ID**: IMP-403
+- **Status**: done
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the scoped-results fetch effect and results panel in `ScopedTeamSelector` (`frontend/components/ScopedTeamSelector.tsx`)
+- **Why**: When the deferred query reaches two characters, `isLoading` is still false and `results` empty, so one render (~15 ms, every run in a 2026-11-16 smoke test) shows the empty state before the fetch effect sets loading. Distinct from the cancelled-request `.finally` race fixed on `fix/site-quick-wins-1116`. Owner chose to log rather than fix it there.
+- **Noted**: 2026-11-16
+- **Update (2026-12-04)**: Fixed in `ScopedTeamSelector`: the box shows "Searching your group..." until a search has answered the query and filters on screen (`answeredKey`, set when a search returns or fails, cleared when a search starts or the query drops below two letters), instead of a loading flag the fetch effect set a render late; the panel opens on the trimmed query, so one letter and a space starts no search. Tests record every node the box adds while typing, and cover retyping a query, retrying a failed one, a search cancelled by the same trimmed query, a padded letter and a failed search; each fails with its own guard removed.
+- **Refs**: branch `fix/report-card-search-flash`
+
+### Remove the board's age written with a space, and the gender letter a removed band leaves
+
+- **ID**: IMP-438
+- **Status**: done
+- **Type**: plan
+- **Category**: reliability
+- **Where**: the age forms `cohortForms` reads whole, and `tidyPunctuation`, in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen reference formatter (`data/backups/display_name_review_2026-12-01/formatter/rankings_display_formatter.py`, local), which changes first
+- **Why**: Seen in the 2026-12-04 blind review of untouched boards and counted on all 96,961 live national rows the same day. The board's own age written with a space stays on 39 names ("Radnor Soccer Club U 10 Girls Premier" shows "Radnor SC U 10 Premier"), and a band written straight after a gender letter leaves the letter on 14 ("Monroe United - G(16/17)" shows "Monroe Township SC United - G"). An age band that holds the board's age ("U9/U10") is a multi-age label the formatter keeps on purpose and is not part of this.
+- **Noted**: 2026-12-04
+- **Update (2026-12-05)**: The board's own age written with a space ("U 10", "GU 12") is now read as U10 and goes, and the board's gender letter before a bracketed band ("G(16/17)", "B (15/16)") goes with the band. 51 of 96,961 live names change, none on the club line.
+- **Refs**: branch `fix/rankings-name-age-leftovers`
+
+### Make the site's and the reference's multi-age checks agree on look-alike letters
+
+- **ID**: IMP-439
+- **Status**: done
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `MULTI_AGE` in `frontend/lib/rankingsDisplayName.ts`, and `MULTI_AGE` in the frozen reference formatter (`data/backups/display_name_review_2026-12-01/formatter/rankings_display_formatter.py`, local), which changes first
+- **Why**: The reference compiles `MULTI_AGE` with `re.I`, so its `(?![A-Za-z0-9])` also refuses İ, ı, ſ and K; the site's pattern is case-sensitive, so after a digit followed by one of those letters the two disagree. A made-up "Hawks U11 / 9ıBlue" (Rush SC, TN U11 boys) shows "Rush SC Hawks U11 / 9ıBlue" on the site and "Rush SC Hawks / 9ıBlue" in the reference (both checked 2026-12-04). It predates IMP-432, and none of the 7,139 reviewed rows has the shape. IMP-432 settled the same class for the programme-word match by making it ASCII-only in the reference and porting that.
+- **Noted**: 2026-12-04
+- **Update (2026-12-05)**: `MULTI_AGE` in the reference now matches ASCII letters only, with no `re.I`, as the site does; the site needed no change. The look-alike probes now agree 64 of 64.
+- **Refs**: branch `fix/rankings-name-age-leftovers`
+
 ### Create teams for unmatched GotSport opponents more often than weekly
 
 - **Status**: done

@@ -257,6 +257,10 @@ const TIER = new Set([
   ...['premier', 'elite', 'select', 'academy', 'classic', 'reserve', 'reserves', 'pre', 'ecnl', 'rl', 'npl', 'ga'],
   ...['dpl', 'team', 'boys', 'girls', 'travel', 'rec', 'a', 'b', 'c', 'i', 'ii', 'iii', 'iv', '1', '2', '3', '4'],
 ]);
+const PROGRAMME_WORDS = new Set([
+  ...['premier', 'elite', 'select', 'academy', 'classic', 'reserve', 'reserves', 'pre', 'ecnl', 'rl', 'npl', 'ga'],
+  ...['dpl', 'travel', 'rec'],
+]);
 const ROSTER_WORDS = new Set(
   [
     ...TIER,
@@ -405,14 +409,21 @@ const TIDY: [RegExp, string][] = [
   [DOUBLE_DASH, ' - '],
   [pattern(String.raw`\(${S}*\)|\[${S}*\]`, 'g'), ' '],
 ];
-// After unmatched closing brackets go: the "'s" of a removed "2015's", and a dash or underscore joined to one word with
-// a space on the other side: left by a removed marker ("BU12-AJ", "Hawks-U12B"; "MCYSA - -Maroon"), or written that way
-// ("Blue- Foxes")
+// letters and digits, Latin-1 and Latin Extended-A letters included
+const WORD_CHAR = 'A-Za-z0-9À-ÖØ-öø-ÿĀ-ſ';
 const TIDY_LEFTOVERS: [RegExp, string][] = [
+  // the "'s" of a removed "2015's"
   [pattern(String.raw`(?:(?<=${S})|^)['’]s(?=${S}|$|[)\]])`, 'g'), ' '],
-  [pattern(`(?:(?<=${S})|^)[-_]+(?=[A-Za-z0-9])`, 'g'), ''],
-  [pattern(String.raw`(?<=[A-Za-z0-9)\]])[-_]+(?=${S}|$)`, 'g'), ''],
+  // a quote, period or backslash standing alone: what a removed year left of its spelling ("16/17'", "'2016", "‘17’",
+  // "2014/2013.", "2012\11")
+  [pattern(String.raw`(?:(?<=${S})|^)['‘’.\\]+(?=${S}|$)`, 'g'), ' '],
+  // a dash or underscore joined to one word with a space on the other side: left by a removed marker ("BU12-AJ",
+  // "Hawks-U12B"; "MCYSA - -Maroon"), or written that way ("Blue- Foxes")
+  [pattern(`(?:(?<=${S})|^)[-_]+(?=[${WORD_CHAR}])`, 'g'), ''],
+  [pattern(String.raw`(?<=[${WORD_CHAR})\]])[-_]+(?=${S}|$)`, 'g'), ''],
 ];
+// a mark standing at the end: decoration ("Monarchy FC >", "Red ~ ~ ~")
+const END_MARK = pattern(String.raw`${S}+[*~>]+${END}`);
 const ROSTER_TOKEN = /[A-Za-z0-9][A-Za-z0-9'’.-]*|&|\+|\//g;
 const ROSTER_FORM = /^(?:[a-e]|\d+(?:st|nd|rd|th)?|[a-z]{0,2}\d+[a-z]{0,2}\d*|[bg]?u-?\d{1,2}[bg]?)$/;
 const PLACE_SPLITS = TWO_WORD_STATES.map((name) => {
@@ -525,13 +536,18 @@ function cohortRules(age: number, gender: Gender, season: number): CohortRules {
     [pattern(`(?<![A-Za-z0-9])([BGbg]?[Uu]-?${age})([A-Z]{2,4})(?![A-Za-z0-9])`, 'g'), '$1 $2'],
     // the board's age written backwards (12U, 12uG, G12U), not inside 11/12UG
     [pattern(`(?<![A-Za-z0-9/-])${gl}?${age}[Uu]${gl}?(?![A-Za-z0-9])`, 'g'), `U${age}`],
+    // the board's age written with a space ("U 10"): read whole, as U10
+    [pattern(`(?<![A-Za-z0-9])(?<lead>${gl}?[Uu]) +${age}(?![0-9])`, 'g'), `$<lead>${age}`],
+    // the board's gender letter before a bracketed band ("G(16/17)", "B (15/16)"): a tagged band, read as G16/17, so the
+    // letter goes with the years
+    [pattern(String.raw`(?<![A-Za-z0-9])(${gl}) *\( *(${twoDigitYears} *[-/] *${twoDigitYears}) *\)`, 'g'), '$1$2'],
     [SAME_TAG_BAND, '$1$2$3$4'],
     [pattern(`(?<![A-Za-z0-9])([BGbg]?[Uu]-?${age}[BGbg]?)['’]?s(?![A-Za-z0-9])`, 'g'), '$1'],
     genderForm,
-    // an apostrophe year or band ('09, '13/'14, '17G), with a gender word or tag right after it
+    // an apostrophe year or band ('09, '13/'14, '17G, ‘17), with a gender word or tag right after it
     [
       pattern(
-        String.raw`(?<![A-Za-z0-9])['’]${twoDigitYears}(?:${S}*[-/]${S}*['’]?${twoDigitYears})*[BGFMbgfm]?(?![A-Za-z0-9])(?:${gtag})?`,
+        String.raw`(?<![A-Za-z0-9])['‘’]${twoDigitYears}(?:${S}*[-/]${S}*['‘’]?${twoDigitYears})*[BGFMbgfm]?(?![A-Za-z0-9])(?:${gtag})?`,
         'g'
       ),
       ' ',
@@ -805,8 +821,10 @@ function composeFresh(club: string, team: string): string {
   const tokens = execAll(ALNUM_RUN, team);
   const n = tokens.map((m) => casefold(m[0]));
   if (!n.length || !c.length) return n.length ? team : club;
-  const after = (k: number) => stripChars(team.slice(tokens[k].index + tokens[k][0].length), ' -–/·');
-  const join = (k: number) => [club, after(k - 1)].filter(Boolean).join(' ');
+  const rest = (k: number) => team.slice(tokens[k].index + tokens[k][0].length);
+  const after = (k: number) => stripChars(rest(k), ' -–/·');
+  // a "+" written onto the last matched word is part of that word ("90+" for 90+ Project SC)
+  const join = (k: number) => [club, stripChars(rest(k - 1).replace(/^\++/, ''), ' -–/·')].filter(Boolean).join(' ');
   if (sameList(n.slice(0, c.length), c)) {
     let count = c.length;
     while (sameList(n.slice(count, count + c.length), c)) count += c.length;
@@ -841,7 +859,8 @@ function composeFresh(club: string, team: string): string {
 /**
  * Longest run at the start of teamT that spells club words in order: [team tokens used, club word indexes, literal
  * words, acronyms], or null. A team token may equal a club word, or spell the initials of 2+ consecutive club words;
- * organisation words and connectors on either side may be skipped.
+ * organisation words and connectors on either side may be skipped (on the team side, Academy only when the club has
+ * one).
  */
 function matchClubRun(clubT: Tok[], teamT: Tok[]): ClubRun | null {
   const C = clubT.map((t) => t[0]);
@@ -870,6 +889,10 @@ function walkClubRun(C: string[], T: string[]): Walk | null {
   const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i);
   // a run only moves forward through the club, so the club words it adds were never used before
   const plus = (used: number[], add: number[]) => [...used, ...add];
+  // Academy is a programme word too: skipped only when the club's own name has one ("Chivas Academy LA" for Chivas SA
+  // LA), never inside a club without one ("Alabama FC Academy South" for Alabama FC South keeps its Academy)
+  const clubHasAcademy = C.some((c) => c === 'academy' || c === 'academia' || c === 'sa');
+  const skippable = (w: string) => isOrg(w) && (clubHasAcademy || (w !== 'academy' && w !== 'academia'));
 
   const walk = (ti: number, ci: number, used: number[], lits: string[], inits: string[], matchedLast: boolean) => {
     if (++steps > CLUB_RUN_STEP_BUDGET) throw new Error('club-run search over budget');
@@ -879,7 +902,7 @@ function walkClubRun(C: string[], T: string[]): Walk | null {
     }
     if (ti >= T.length) return;
     const word = T[ti];
-    if (isOrg(word)) walk(ti + 1, ci, used, lits, inits, false);
+    if (skippable(word)) walk(ti + 1, ci, used, lits, inits, false);
     for (let cj = ci; cj < C.length; cj++) {
       // only organisation words and connectors may be skipped inside a run
       if (cj > ci && used.length && !isOrg(C[cj - 1])) break;
@@ -990,11 +1013,32 @@ function teamCarriesClub(club: string, team: string): boolean {
   return false;
 }
 
+// an age or birth-year marker as a registration writes it: U11, BU11G, 2015, B2015, '15, 2015/16, 2016/U11 (the board's
+// 11U is read as U11 by cohortForms). ASCII letters and digits only
+const COHORT_WORD =
+  String.raw`(?:[BGbg]?[Uu]-?[0-9]{1,2}[BGbg]?|['‘’]?[BGbg]?[0-9]{2,4}` +
+  String.raw`(?:${S}*[-/]${S}*(?:['‘’]?[BGbg]?[0-9]{2,4}|[BGbg]?[Uu]-?[0-9]{1,2}[BGbg]?))*[BGbg]?)`;
+
+/**
+ * The registration writes the club as its initials, then a cohort marker, then word ("GSA U11 Academy I Green" for
+ * Global Sports Academy): the initials already spell the club's own word, so this copy is the squad's programme.
+ */
+function programmeAfterInitials(registration: string, word: string, club: string): boolean {
+  const words = toks(club).map((t) => t[0]);
+  const rx = pattern(
+    String.raw`(?<![A-Za-z0-9])([A-Za-z]{2,})${S}[${WS}\-–_(]*${COHORT_WORD}[${WS}\-–_/)]+${caseless(word)}(?![A-Za-z0-9])`,
+    'g'
+  );
+  return execAll(rx, registration).some((m) => isInitials(casefold(m[1]), words));
+}
+
 /**
  * Adjacent duplicate words (Blue Blue, Blue / Blue) and a repeated run of 2+ words with a distinctive word lose the
- * second copy. A word the stored club itself doubles is the club's name, never a duplicate.
+ * second copy. A word the stored club itself doubles is the club's name, never a duplicate. Nor is a programme word
+ * that the club shown at the start ends with, when the registration wrote it after the club's initials and a cohort
+ * marker (see programmeAfterInitials), as written or as cohortForms left it.
  */
-function dedupe(label0: string, club = ''): [string, string[]] {
+function dedupe(label0: string, club = '', shownClub = '', registrations: string[] = []): [string, string[]] {
   let label = label0;
   const notes: string[] = [];
   const cw = keyWords(club);
@@ -1010,6 +1054,11 @@ function dedupe(label0: string, club = ''): [string, string[]] {
         !isDigits(w) &&
         w.length > 1 &&
         !doubledInClub.has(w) &&
+        !(
+          PROGRAMME_WORDS.has(w) &&
+          label.slice(0, tt[i - 1][2]) === shownClub &&
+          registrations.some((x) => programmeAfterInitials(x, w, shownClub))
+        ) &&
         !stripChars(label.slice(tt[i - 1][2], tt[i][1]), ' /-–')
       ) {
         label = strip(label.slice(0, tt[i - 1][2]) + label.slice(tt[i][2]));
@@ -1134,6 +1183,8 @@ const UMBRELLA_NOTES = {
 
 interface Row {
   today: string;
+  /** The registration as written, before cohortForms read its markers. */
+  registration?: string;
   club: string;
   /** The stored club without a trailing "(ST)". */
   clubNoState: string;
@@ -1217,7 +1268,7 @@ function clubAndSquad(r: Row): [string, string[]] {
   } else {
     out = compose(displayclub, t) || today;
   }
-  const [deduped, dn] = dedupe(out, club);
+  const [deduped, dn] = dedupe(out, club, displayclub, [today, r.registration ?? today]);
   notes.push(...dn);
   const [final, stateDropped] = dropRepeatedState(deduped, r.state);
   if (stateDropped) notes.push(`trailing ${r.state} repeated the state already in the line`);
@@ -1488,14 +1539,18 @@ function mergePunctuation(text: string): string {
 }
 
 /**
- * Punctuation left behind by removals. The merges run again at the end: a leftover that goes can leave a new pair
- * ("Hawks - [ ] - Blue", "( 's)").
+ * Punctuation left behind by removals, and decoration marks at the end. The merges run again at the end: a leftover
+ * that goes can leave a new pair ("Hawks - [ ] - Blue", "( 's)").
  */
 function tidyPunctuation(text: string): string {
   let t = dropUnmatchedClosers(mergePunctuation(text));
   for (const [re, to] of TIDY_LEFTOVERS) t = t.replace(re, to);
-  t = mergePunctuation(t);
-  return stripChars(t.replace(SPACE_RUN, ' '), ' ,-–/|');
+  t = mergePunctuation(t).replace(SPACE_RUN, ' ');
+  // then the ends are stripped, and an end mark goes, one at a time until neither changes anything: a strip can expose
+  // a mark ("Premier ~ |") and a mark's removal an end to strip
+  const endsOff = (s: string) => stripChars(s.replace(END_MARK, ''), ' ,-–/|');
+  for (let end = endsOff(t); end !== t; end = endsOff(t)) t = end;
+  return t;
 }
 
 /** After the club: a capitalised word spelling the club again goes, and punctuation left by removals is tidied. */
@@ -1560,7 +1615,7 @@ function dropRosterGenderWord(label: string, r: Row): [string, string[]] {
     if (near.some((x) => ['&', '+', '/', 'and', 'boys', 'boy', 'girls', 'girl'].includes(x))) continue;
     if (nxt && nxt[0].toLowerCase() === 'academy' && w.toLowerCase().startsWith('girl')) continue;
     if (near.some(rosterWord)) {
-      const out = squash(label.slice(0, s) + ' ' + label.slice(e));
+      const out = tidyPunctuation(label.slice(0, s) + ' ' + label.slice(e));
       return [out, [`'${w}' described the roster (beside '${near.filter(rosterWord).join(' / ')}')`]];
     }
   }
@@ -1587,7 +1642,7 @@ function keepPlacesApart(label: string, r: Row): [string, string[]] {
 function formatLabel(r: Row): [string, boolean, string[]] {
   if (r.isProtected) return withClubLead(r);
   const [reg, n1] = cohortForms(r.today, r);
-  const [label, show, notes] = withClubLead({ ...r, today: reg });
+  const [label, show, notes] = withClubLead({ ...r, today: reg, registration: r.today });
   const [l2, n2] = tidy(label, r);
   const [l3, n3] = dropRosterGenderWord(l2, r);
   const [l4, n4] = keepPlacesApart(l3, r);

@@ -24,7 +24,7 @@ function respondWith(match: string) {
   mockFetch.mockResolvedValue({ ok: true, json: async () => ({ teams: [REBELS, REBELS_BLUE], match }) });
 }
 
-async function renderAndType(query: string) {
+async function mount() {
   await act(async () => {
     root!.render(
       React.createElement(ScopedTeamSelector, {
@@ -36,15 +36,53 @@ async function renderAndType(query: string) {
       })
     );
   });
-  const input = container!.querySelector('input') as HTMLInputElement;
-  const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
-  await act(async () => {
-    setValue.call(input, query);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  return container!.querySelector('input') as HTMLInputElement;
+}
+
+const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+
+/** Types each value in its own act(), as separate keystrokes, without waiting for the searches. */
+async function type(input: HTMLInputElement, ...values: string[]) {
+  for (const value of values) {
+    await act(async () => {
+      setValue.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+}
+
+async function settle() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+/** Records every node the box adds, so a state that lasts one render is seen, not just the last one. */
+function watch() {
+  const added: Element[] = [];
+  const keep = (records: MutationRecord[]) => {
+    for (const r of records) r.addedNodes.forEach((node) => node instanceof Element && added.push(node));
+  };
+  const observer = new MutationObserver(keep);
+  observer.observe(container!, { childList: true, subtree: true });
+  return () => {
+    keep(observer.takeRecords());
+    observer.disconnect();
+    return added;
+  };
+}
+
+const neverAnswers = () => new Promise(() => {});
+const abortable = (_url: string, init: { signal: AbortSignal }) =>
+  new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+  });
+const texts = (nodes: Element[]) => nodes.map((n) => n.textContent ?? '');
+
+async function renderAndType(query: string) {
+  const input = await mount();
+  await type(input, query);
+  await settle();
   return input;
 }
 
@@ -135,6 +173,90 @@ describe('ScopedTeamSelector search', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(container!.textContent).toContain('Searching your group...');
     expect(container!.textContent).not.toContain('No teams matching');
+  });
+
+  // The search starts in an effect, after the render that first sees two letters; that render must not
+  // read the empty results as "no match".
+  it('never shows "No teams matching" before the first search has answered', async () => {
+    mockFetch.mockImplementation(neverAnswers);
+    const input = await mount();
+    const seen = watch();
+    await type(input, 'r', 're');
+    await settle();
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(container!.textContent).toContain('Searching your group...');
+    expect(texts(seen()).filter((t) => t.includes('No teams matching'))).toEqual([]);
+  });
+
+  // Dropping below two letters clears the results; typing the same two letters again searches again.
+  it('shows the loading message, not "No teams matching", when the same query is typed again', async () => {
+    respondWith('exact');
+    const input = await renderAndType('re');
+    expect(container!.textContent).toContain('Rebels SC 2014');
+
+    mockFetch.mockImplementation(neverAnswers);
+    const seen = watch();
+    await type(input, 'r', 're');
+    await settle();
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(container!.textContent).toContain('Searching your group...');
+    expect(texts(seen()).filter((t) => t.includes('No teams matching'))).toEqual([]);
+  });
+
+  // A failed search answers its query; searching that query again must show loading, not the old failure.
+  it('shows the loading message while a failed query is searched again', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockFetch.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+    const input = await renderAndType('re');
+    expect(container!.textContent).toContain('No teams matching "re" in this group.');
+
+    mockFetch.mockImplementation(abortable);
+    await type(input, 'reb');
+    await settle();
+    await type(input, 're');
+    await settle();
+
+    expect(container!.textContent).toContain('Searching your group...');
+    expect(container!.textContent).not.toContain('No teams matching');
+    consoleError.mockRestore();
+  });
+
+  // A cancelled search must not answer the query that replaced it, even when the two read the same once trimmed.
+  it('keeps loading when a search is cancelled by the same query with a trailing space', async () => {
+    mockFetch.mockImplementation(abortable);
+    const input = await mount();
+    await type(input, 're');
+    await settle();
+    await type(input, 're ');
+    await settle();
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(container!.textContent).toContain('Searching your group...');
+    expect(container!.textContent).not.toContain('No teams matching');
+  });
+
+  // One letter padded with a space is still one letter: no search is sent, so none can be shown as running.
+  it('opens no results panel for one letter padded with a space', async () => {
+    mockFetch.mockImplementation(neverAnswers);
+    const input = await mount();
+    await type(input, 'r ');
+    await settle();
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(container!.textContent).not.toContain('Searching your group...');
+  });
+
+  it('stops loading when the search fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockFetch.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+
+    await renderAndType('rebels');
+
+    expect(container!.textContent).not.toContain('Searching your group...');
+    expect(container!.textContent).toContain('No teams matching "rebels" in this group.');
+    consoleError.mockRestore();
   });
 
   // The previous search's rows are still held while the next one loads, but the listbox is not drawn.
