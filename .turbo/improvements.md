@@ -3951,7 +3951,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 
 ### Let the hub team-count lookup report a failure instead of 0
 
-- **ID**: IMP-438
+- **ID**: IMP-441
 - **Status**: open
 - **Type**: direct
 - **Category**: reliability
