@@ -3930,7 +3930,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 
 ### Remove the board's age written with a space, and the gender letter a removed band leaves
 
-- **ID**: IMP-436
+- **ID**: IMP-438
 - **Status**: open
 - **Type**: plan
 - **Category**: reliability
@@ -3940,7 +3940,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 
 ### Make the site's and the reference's multi-age checks agree on look-alike letters
 
-- **ID**: IMP-437
+- **ID**: IMP-439
 - **Status**: open
 - **Type**: plan
 - **Category**: reliability
