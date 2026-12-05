@@ -1226,7 +1226,7 @@ export const blogPosts: BlogPost[] = [
       'Find where your California club ranks among 15,693 teams. LA Galaxy, San Diego Surf, Beach FC, Sacramento Republic and more — rated weekly by PowerScore. Free.',
     author: 'PitchRank Team',
     date: '2026-02-21',
-    modifiedDate: '2026-11-20T00:00:00Z',
+    modifiedDate: '2026-12-04T00:00:00Z',
     readingTime: '9 min read',
     tags: ['California', 'Youth Soccer', 'Rankings', 'Parent Guide'],
     content: (
@@ -1645,28 +1645,26 @@ export const blogPosts: BlogPost[] = [
           <h3 className="text-xl font-display font-semibold mb-3">Understanding the Development Tiers</h3>
           <div className="grid gap-3 mb-6">
             <div className="p-4 rounded-lg border border-green-500/30 bg-green-500/5">
-              <h4 className="font-semibold text-green-700 dark:text-green-400 mb-2">Tier 1: Professional Academies</h4>
+              <h4 className="font-semibold text-green-700 dark:text-green-400 mb-2">Tier 1: National Platforms</h4>
               <p className="text-sm text-muted-foreground">
-                LA Galaxy Academy, LAFC Academy, San Jose Earthquakes Academy, Sacramento Republic FC Academy. Free to
-                play, highest level, direct pathway to professional.
+                MLS NEXT&apos;s Homegrown Division, ECNL and Girls Academy. The MLS club academies (LA Galaxy, LAFC, San
+                Jose Earthquakes, San Diego FC) play in the Homegrown Division, the most direct pathway to professional
+                soccer, and clubs such as San Diego Surf, CDA Slammers, Pateadores, LA Surf and Real So Cal field teams
+                in ECNL or MLS NEXT. Elite competition, national showcases, strong college exposure.
               </p>
             </div>
             <div className="p-4 rounded-lg border border-blue-500/30 bg-blue-500/5">
-              <h4 className="font-semibold text-blue-700 dark:text-blue-400 mb-2">Tier 2: MLS Next & ECNL</h4>
+              <h4 className="font-semibold text-blue-700 dark:text-blue-400 mb-2">
+                Tier 2: Regional & Development Leagues
+              </h4>
               <p className="text-sm text-muted-foreground">
-                San Diego Surf, CDA Slammers, Pateadores, LA Surf, Real So Cal. Elite competition, national showcases,
-                strong college exposure. Typical cost: $3,000-5,000/year.
-              </p>
-            </div>
-            <div className="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/5">
-              <h4 className="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">Tier 3: GA, DPL, NPL</h4>
-              <p className="text-sm text-muted-foreground">
-                Girls Academy, Discovery Premier League, National Premier League. Strong competition, good development.
-                Typical cost: $2,000-4,000/year.
+                MLS NEXT&apos;s Academy Division, ECNL Regional League, GA Aspire, the girls&apos; Development Player
+                League (DPL), and the National 1 League, which replaced the National Premier League (NPL) in 2026-27.
+                Strong competition, good development.
               </p>
             </div>
             <div className="p-4 rounded-lg border border-gray-500/30 bg-gray-500/5">
-              <h4 className="font-semibold text-gray-700 dark:text-gray-400 mb-2">Tier 4: State & Regional Leagues</h4>
+              <h4 className="font-semibold text-gray-700 dark:text-gray-400 mb-2">Tier 3: State Leagues</h4>
               <p className="text-sm text-muted-foreground">
                 Coast Soccer League, Presidio League, SCDSL, NorCal Premier. Competitive soccer without elite-level
                 travel/cost. Great for development focus.
@@ -1919,7 +1917,7 @@ export const blogPosts: BlogPost[] = [
       'Find where your Texas club ranks among 9,457 teams. FC Dallas, Solar SC, and more — rated weekly by PowerScore from real game results. Free.',
     author: 'PitchRank Team',
     date: '2026-03-14',
-    modifiedDate: '2026-11-20T00:00:00Z',
+    modifiedDate: '2026-12-04T00:00:00Z',
     readingTime: '10 min read',
     tags: ['Texas', 'Youth Soccer', 'Rankings', 'Parent Guide'],
     content: (
@@ -2338,28 +2336,26 @@ export const blogPosts: BlogPost[] = [
           <h3 className="text-xl font-display font-semibold mb-3">Understanding the Development Tiers</h3>
           <div className="grid gap-3 mb-6">
             <div className="p-4 rounded-lg border border-green-500/30 bg-green-500/5">
-              <h4 className="font-semibold text-green-700 dark:text-green-400 mb-2">Tier 1: MLS Academy</h4>
+              <h4 className="font-semibold text-green-700 dark:text-green-400 mb-2">Tier 1: National Platforms</h4>
               <p className="text-sm text-muted-foreground">
-                FC Dallas Academy (boys only). Free to play, highest level, direct pathway to professional soccer and
-                Generation Adidas contracts.
+                MLS NEXT&apos;s Homegrown Division, ECNL and Girls Academy. The MLS club academies (FC Dallas, Houston
+                Dynamo, Austin FC) play in the Homegrown Division, the most direct pathway to professional soccer, and
+                clubs such as Solar SC, FC Dallas Girls, Lonestar and Albion Hurricanes field teams in ECNL or MLS NEXT.
+                Elite competition, national showcases, strong college exposure.
               </p>
             </div>
             <div className="p-4 rounded-lg border border-blue-500/30 bg-blue-500/5">
-              <h4 className="font-semibold text-blue-700 dark:text-blue-400 mb-2">Tier 2: MLS Next & ECNL</h4>
+              <h4 className="font-semibold text-blue-700 dark:text-blue-400 mb-2">
+                Tier 2: Regional & Development Leagues
+              </h4>
               <p className="text-sm text-muted-foreground">
-                Solar SC, FC Dallas Girls, Lonestar, Albion Hurricanes. Elite competition, national showcases, strong
-                college exposure. Typical cost: $3,000-6,000/year.
-              </p>
-            </div>
-            <div className="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/5">
-              <h4 className="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">Tier 3: GA, DPL, NPL</h4>
-              <p className="text-sm text-muted-foreground">
-                Girls Academy, Discovery Premier League, National Premier League. Strong competition, good development.
-                Typical cost: $2,000-4,000/year.
+                MLS NEXT&apos;s Academy Division, ECNL Regional League, GA Aspire, the girls&apos; Development Player
+                League (DPL), and the National 1 League, which replaced the National Premier League (NPL) in 2026-27.
+                Strong competition, good development.
               </p>
             </div>
             <div className="p-4 rounded-lg border border-gray-500/30 bg-gray-500/5">
-              <h4 className="font-semibold text-gray-700 dark:text-gray-400 mb-2">Tier 4: State & Regional Leagues</h4>
+              <h4 className="font-semibold text-gray-700 dark:text-gray-400 mb-2">Tier 3: State Leagues</h4>
               <p className="text-sm text-muted-foreground">
                 North Texas Premier, Houston Premier League, state leagues. Competitive soccer without elite-level
                 travel/cost. Great for development focus.

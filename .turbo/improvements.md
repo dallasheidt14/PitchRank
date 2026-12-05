@@ -1164,10 +1164,11 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Status**: open
 - **Type**: plan
 - **Category**: reliability
-- **Where**: `frontend/lib/blog-faqs.ts` (`BLOG_FAQS`), `frontend/lib/blog-faqs.test.ts` (`NEW_SLUGS`), post bodies in `frontend/content/blog/*.mdx`
+- **Where**: `frontend/lib/blog-faqs.ts` (`BLOG_FAQS`), `frontend/lib/blog-faqs.test.ts` (`PARITY_SLUGS`), post bodies in `frontend/content/blog/*.mdx`
 - **Why**: FAQs are dual-source: the visible copy lives in each post body and the JSON-LD copy in `BLOG_FAQS`. Google requires FAQPage answers to be visible on the page, so drift risks rich-result eligibility. The parity test guards only the three slugs hard-coded in `NEW_SLUGS`. With the test's own normalization applied, 22 of the 34 registered slugs that have an MDX post fail question→answer parity. Three questions are registered by several posts ("Should my child be on the highest-ranked team possible?" on 6), so a duplicate allowance must name its owning slugs. Derive the guarded slugs from `STATE_PILLAR_SLUGS` plus the registry keys, so a pillar that never registers FAQs cannot go unguarded, and skip keys with no MDX post. Name known-broken posts in a set that fails once a member is fixed.
 - **Noted**: 2026-07-27
 - **Update (2026-09-17)**: Re-opened from the 2026-09-08 age-out after the Tennessee/Oregon guide review re-measured the drift.
+- **Update (2026-12-04)**: `youth-soccer-levels-explained` now passes parity, because its three drifted FAQ entries were brought into line. It is guarded through `PARITY_SLUGS` rather than `NEW_SLUGS`. `NEW_SLUGS` also feeds the question-ownership and paraphrase tests, and this post would fail those because it owns the questions they protect. Measured the same day, 21 of the 39 registered slugs that have an MDX post still fail parity, so the registry-wide derivation above is still open. Refs: branch `seo/levels-post-answer-first`.
 
 ### Correct three shared template claims in the older state guides
 
@@ -1175,9 +1176,10 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Status**: open
 - **Type**: plan
 - **Category**: docs
-- **Where**: `frontend/content/blog/*-youth-soccer-rankings-guide.mdx` (the 23 guides other than Tennessee and Oregon): "How … Rankings Actually Work", "State Cup and Rankings" and "What Coaches Actually Look At" sections
+- **Where**: `frontend/content/blog/*-youth-soccer-rankings-guide.mdx` (the 23 guides other than Tennessee and Oregon): "How … Rankings Actually Work" and "State Cup and Rankings" sections
 - **Why**: Three template lines carry claims the Tennessee/Oregon review found wrong or unverified, each under several spellings, so grep every variant. A claim that ranking systems count tournament games only appears in all 23 ("count tournament games only" or "only count tournament games"); 19 attribute it to GotSoccer, and Arizona, Colorado, Michigan and Pennsylvania say "most ranking systems". GotSport awards placement points for leagues too. "GPA and test scores filter players" appears in all 23; NCAA Division I dropped the standardized-test requirement for students enrolling from 2023-08-01. "Higher-ranked teams generally earn better draws" appears in 20 as "better draws" or "better tournament draws". Check it against each state's own State Cup rules rather than removing it: Oregon uses a blind draw and Tennessee qualifies from State League (both verified against the associations' State Cup pages), while Idaho and Oklahoma reportedly seed by prior results (unverified: check their State Cup rules).
 - **Noted**: 2026-09-17
+- **Update (2026-12-04)**: The test-score claim is fixed. The 23 guides and the Utah guide now read "NCAA Division I and II eligibility is based on core-course GPA, not test scores, and each college also sets its own admission standards". The youth-soccer-levels-explained post made the same claim outside the guides and now uses the same wording. The tournament-games and "better draws" claims remain open. Refs: branch `seo/levels-post-answer-first`.
 
 ### Remove the Utah state from English club teams on the Utah rankings
 
@@ -3901,6 +3903,26 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: readability
 - **Where**: the row `Link` className in `RankingsRow` in `frontend/components/RankingsTable.tsx` (`active:scale-[0.997]` with `transition-[background-color,box-shadow,opacity,transform]`)
 - **Why**: Tailwind v4's `scale-*` utilities set the CSS `scale` property, not `transform` (checked in the installed tailwindcss 4.2.2 dist, 2026-12-04), so the arbitrary transition list never animates the press shrink and it snaps. Name `scale` in the list instead of `transform`.
+
+### Correct the stated purpose of the FAQ markup now that Google dropped FAQ rich results
+
+- **ID**: IMP-440
+- **Status**: open
+- **Type**: direct
+- **Category**: docs
+- **Where**: `frontend/components/BlogFAQSchema.tsx` (`BlogFAQSchema` doc comment); `frontend/lib/blog-faqs.ts` (header comment above `BLOG_FAQS`, "rich snippet eligibility"); IMP-070's **Why**
+- **Why**: The doc comment says the FAQPage markup "Helps Google display FAQ rich results in search". Google's Search Central updates page says the feature "will no longer appear in Google Search starting May 7, 2026" (May 8, 2026) and "is no longer shown in Google Search results" (June 15, 2026). The markup is still valid schema.org, and Google's AI-features guide says its AI search needs no special markup, so state the component's purpose without either claim rather than removing it. IMP-070's rich-result-eligibility rationale needs the same correction.
+- **Noted**: 2026-12-04
+
+### Let the hub team-count lookup report a failure instead of 0
+
+- **ID**: IMP-441
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `getRankingsCount` in `frontend/lib/api.ts`; its callers `AgeGroupPage` (`frontend/app/rankings/age/[ageGroup]/page.tsx`) and `StateOverviewPage` (`frontend/app/rankings/[region]/page.tsx`)
+- **Why**: It returns 0 on every failure path (state RPC, national RPC, `rankings_view` fallback), while its sibling `getActiveRankingsCount` returns null so callers can tell a failed lookup from a real zero. Both callers hide a zero with their own `> 0` guard, so a new caller that forgets it prints "0 Boys teams" whenever the lookup times out (the national count failed 451 of 864 calls on 2026-12-04, in bursts during page rebuilds). Return `number | null` and hide on `null`. IMP-402 would move `StateOverviewPage` to `getActiveRankingsCount`, leaving `AgeGroupPage` as the only caller. Owner chose to note it rather than widen the fast-boards count PR (2026-12-04).
+- **Noted**: 2026-12-04
 
 ### Follow a merge before the unknown-opponent cleanup writes a link
 

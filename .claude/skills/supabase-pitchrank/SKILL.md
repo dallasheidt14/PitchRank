@@ -614,11 +614,22 @@ Confirm with `EXPLAIN (ANALYZE, BUFFERS)` run twice; a plain `EXPLAIN` shows est
 blame the wrong node. A first run that times out or shows a large `read=`, followed by a much
 faster one, is a whole-candidate sort meeting a cold cache; two slow runs are the same shape with
 nothing cached to hide it. A SQL function with `SECURITY DEFINER` or a `SET` clause is never
-inlined, and PG17 plans its body generically, so test the body as a `PREPARE`d statement under
+inlined, nor is a scalar one whose body is anything beyond a single `SELECT <expression>` (a
+`FROM`, a CTE, a subquery, an aggregate), and PG17 plans such a
+body generically, so test the body as a `PREPARE`d statement under
 `SET plan_cache_mode = force_generic_plan`, as was done for `find_topup_teams`
-(`20260915120000`). Time that form or the function call itself, never a copy with literal values: a
-literal query, even a bare count, estimates every range filter from the real value, which the
-function's generic plan never sees.
+(`20260915120000`). Time that form or the function call itself, never a copy with literal values,
+before quoting a speed-up: a literal query, even a bare count, estimates every range filter from the
+real value, which the function's generic plan never sees. That overstated the
+`get_national_rankings_count` rewrite about threefold (2026-12-04).
+
+To pin in a PostgreSQL integration test which plan a SQL function really runs, `LOAD 'auto_explain'`
+(superuser; CI connects as `postgres`), then `SET LOCAL` `auto_explain.log_nested_statements = on`,
+`auto_explain.log_min_duration = 0`, `client_min_messages = log` and `enable_seqscan = off` (a
+small fixture is otherwise scanned whole), call the function, and assert on the plan text in
+psycopg2's `connection.notices`, such as an `Index Cond:` on the expected column. A text check on
+the function body passes for every other spelling of the shape it forbids.
+`tests/integration/test_national_count_sql.py` is the worked example.
 
 When the check must run on every candidate because it decides eligibility before the sort, so the
 early stop above cannot help, a check against a recent window of a large log (`team_scrape_log` rows
