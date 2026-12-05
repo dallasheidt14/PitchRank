@@ -6,6 +6,10 @@ import { BLOG_FAQS } from './blog-faqs';
 
 const NEW_SLUGS = ['ecnl-vs-mls-next', 'ecnl-vs-npl', 'what-is-ecnl'] as const;
 
+// youth-soccer-levels-explained gets the parity check only: it owns questions that
+// FORBIDDEN_QUESTION_VARIANTS guards, and it sits outside the NEW_SLUGS link ring.
+const PARITY_SLUGS = [...NEW_SLUGS, 'youth-soccer-levels-explained'] as const;
+
 const BLOG_DIR = path.join(__dirname, '..', 'content', 'blog');
 
 /**
@@ -90,7 +94,7 @@ describe('BLOG_FAQS registration for the league comparison posts', () => {
     expect(matter(readPost(slug)).data.slug).toBe(slug);
   });
 
-  it.each(NEW_SLUGS)('%s renders every registered question with its own answer', (slug) => {
+  it.each(PARITY_SLUGS)('%s renders every registered question with its own answer', (slug) => {
     const rendered = parseRenderedFaqs(readPost(slug));
 
     for (const { question, answer } of BLOG_FAQS[slug]) {

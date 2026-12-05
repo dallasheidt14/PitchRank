@@ -420,7 +420,7 @@ August gap with the owner before shipping.
 ### Division Tiers — NEVER merge across tiers
 
 - **ECNL** (Elite) ≠ **ECNL-RL** (Regional League)
-- **HD** (High Division) ≠ **AD** (Academy Division)
+- **HD** (MLS NEXT Homegrown Division) ≠ **AD** (MLS NEXT Academy Division)
 - Other leagues: DPL, NPL, GA, Premier, Elite, Select, Classic
 
 ### Data Providers

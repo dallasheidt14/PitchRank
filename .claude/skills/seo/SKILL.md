@@ -4,9 +4,10 @@ description: >
   PitchRank-specific SEO surfaces and rules — state pillar pages and state guide
   posts, llms.txt regeneration, the blog frontmatter contract, the topic backlog,
   and analytics access. Use for any SEO, blog, state guide, llms.txt,
-  state-pillar, or search-visibility task on pitchrank.io. Generic SEO methodology (audits, schema, E-E-A-T, Core
-  Web Vitals) lives in the toprank and marketing-skills plugins (user-level,
-  not tracked in this repo), not here.
+  state-pillar, or search-visibility task on pitchrank.io, including pages
+  quoted in Google's AI Overviews or AI Mode (AEO). Generic SEO methodology
+  (audits, schema, E-E-A-T, Core Web Vitals) lives in the toprank and
+  marketing-skills plugins (user-level, not tracked in this repo), not here.
 allowed-tools:
   - Read
   - Grep
@@ -24,7 +25,7 @@ allowed-tools:
 |---------|-------|-------|
 | State pillar pages | `frontend/lib/cohort-seo.ts` — `STATE_PILLAR_SLUGS` | Canonical slug + title per state; feeds llms.txt (pillar posts reach the sitemap via their blog slugs) |
 | llms.txt | `frontend/scripts/generate-llms-txt.ts` → `frontend/public/llms.txt` | Generated file — never hand-edit the output |
-| Blog posts | MDX frontmatter + TSX `BlogPost` objects | Field shape: `BlogPost` in `frontend/lib/blog.tsx`; date rules: `frontend/CLAUDE.md` → Content Authoring |
+| Blog posts | MDX frontmatter + TSX `BlogPost` objects | Field shape: `BlogPost` in `frontend/lib/blog.tsx`; date rules: `frontend/CLAUDE.md` → Content Authoring. A running dev server caches Markdown and MDX posts for its lifetime (`_mdCache`), so restart it before previewing an edited post |
 | Topic backlog | `brand/blog-topics.json` | Pre-vetted topics with target keyword, tags, and FAQ pairs |
 | Structured data | `RankingsSchema`, `TeamSchema`, `BlogPostSchema`, `BlogFAQSchema`, `BreadcrumbSchema` components | JSON-LD, rendered per page; the visible `Breadcrumbs` emits its own BreadcrumbList, so don't pair it with `BreadcrumbSchema` |
 | Sitemap | `frontend/app/sitemap.ts` | Dynamic; no manual sitemap files |
@@ -158,3 +159,24 @@ Mirror the most recent guide's structure.
   (HTTP 400, whether sent through `seo gsc-query` or the google-search-console skill).
   Use one filter with `operator: "includingRegex"` and an anchored alternation such as
   `^(query one|query two)$`.
+- **Check the query-attributed share before blaming a title for low CTR.** Compare a
+  page's page-dimension impressions with the impressions its query rows carry; with a
+  page filter, a device breakdown returns only that same query-attributed subset, so it
+  cannot fill the gap. When most impressions carry no query and the attributed queries
+  include chat follow-ups ("yes", "are you sure", "both"), Google's AI answers are citing
+  the page, and a title change will not move its clicks. Work the page as below instead.
+
+## Pages Google's AI Answers Quote
+
+- **Lead with the answer.** Open with a short answer paragraph and a one-glance table,
+  ahead of any story intro, then move the page's `/rankings` link into one line naming
+  PitchRank.
+- **Fix every wrong fact first.** The AI repeats the page to everyone it answers. Verify
+  each claim against the league's or governing body's own current page (State Guide
+  Posts step 4), and apply Hard Rule 4 to every sibling page that states it.
+- **Answer the searched questions.** Cover the questions the page's GSC query rows show,
+  under headings and in the FAQ.
+- **Keep the FAQ markup matched.** Google no longer shows FAQ rich results and says its
+  AI features need no special markup. `BlogFAQSchema` still renders `BLOG_FAQS` as
+  FAQPage JSON-LD, so match every entry verbatim to the rendered FAQ and check it as in
+  State Guide Posts step 7.
