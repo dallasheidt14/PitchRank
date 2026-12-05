@@ -3213,7 +3213,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the `boysTeamCount` / `girlsTeamCount` headline in `StateOverviewPage` (`frontend/app/rankings/[region]/page.tsx`), which calls `api.getRankingsCount(regionParam, 'u12', …)`; `api.getActiveRankingsCount` in `frontend/lib/api.ts`
 - **Why**: The hub headline counts U12 only ("(U12 division)"), and `get_*_rankings_count` also counts 'Not Enough Ranked Games' teams. Owner, 2026-11-16: show ranked teams only, to match the home page (Arizona ranks 841 boys across all ages). `api.getActiveRankingsCount` already counts ranked teams: one all-ages call per gender nationally, one call per age for a state. Eighteen per-age national counts at once timed out under the anon role and blanked the hub's previews (smoke test 2026-11-16).
 - **Noted**: 2026-11-16
-- **Update (2026-12-04)**: `getRankingsCount` now throws and the hub throws with it, so a timed-out count fails the render (a refresh keeps the last good page) rather than blanking the previews. `getActiveRankingsCount` returns null on failure, so a swap to it must throw on null to keep that.
 
 ### Report card team search flashes "No teams matching" when the second letter is typed
 
@@ -3937,7 +3936,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Type**: direct
 - **Category**: reliability
 - **Where**: the movers `try`/`catch` around `api.getRankings` in `Home` in `frontend/app/page.tsx`
-- **Why**: `movers7d`/`movers30d` stay empty when `api.getRankings` throws, the page is ISR (`revalidate = 3600`) and `RecentMovers` only renders the lists it is handed, so a refresh whose lookup times out caches "No significant rank changes in the past 7 days" for an hour. The age and state hubs throw on a failed fetch so Next keeps the last good page, but `/` is prerendered at build, where the movers RPC can time out and there is no earlier page to keep: log, then rethrow unless `NEXT_PHASE` is `phase-production-build`. The stats catch can stay, since `HomeStats` falls back to fixed numbers. Not seen recently: Vercel's runtime-error log, which records this catch's `console.error` line, showed nothing for `/` in the 7 days to 2026-12-04.
+- **Why**: `movers7d`/`movers30d` stay empty when `api.getRankings` throws, the page is ISR (`revalidate = 3600`) and `RecentMovers` only renders the lists it is handed, so a refresh whose lookup times out caches "No significant rank changes in the past 7 days" for an hour. `/` is prerendered at build, where the movers RPC can time out and there is no earlier page to keep, so the fix is to log, then rethrow unless `NEXT_PHASE` is `phase-production-build` (the board page's rule). The stats catch can stay, since `HomeStats` falls back to fixed numbers. Not seen recently: Vercel's runtime-error log, which records this catch's `console.error` line, showed nothing for `/` in the 7 days to 2026-12-04.
 - **Noted**: 2026-12-04
 
 ### Animate the board row's tap shrink, which Tailwind v4 snaps

@@ -189,8 +189,7 @@ export const api = {
   },
 
   /**
-   * Count a cohort's teams (state or national count RPC; national falls back to a rankings_view head count). Throws
-   * when the lookup fails, so a failed count is never read as zero teams.
+   * Fast count query — uses Supabase head:true/count to avoid transferring rows.
    */
   async getRankingsCount(
     region?: string | null,
@@ -212,7 +211,7 @@ export const api = {
 
       if (error) {
         console.error('Error fetching state rankings count via RPC:', error);
-        throw error;
+        return 0;
       }
       return (data as number) ?? 0;
     }
@@ -225,7 +224,7 @@ export const api = {
 
     if (rpcResult.error && !isMissingNationalRankingsRpc(rpcResult.error)) {
       console.error('Error fetching national rankings count via RPC:', rpcResult.error);
-      throw rpcResult.error;
+      return 0;
     }
 
     if (rpcResult.error && isMissingNationalRankingsRpc(rpcResult.error)) {
@@ -245,7 +244,7 @@ export const api = {
 
       if (fallbackResult.error) {
         console.error('Error fetching national rankings count fallback from rankings_view:', fallbackResult.error);
-        throw fallbackResult.error;
+        return 0;
       }
 
       return fallbackResult.count ?? 0;
