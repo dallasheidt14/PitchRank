@@ -121,6 +121,21 @@ class _Table:
         self._filters.append(("gt", column, value))
         return self
 
+    def gte(self, column, value):
+        self._check(column)
+        self._filters.append(("gte", column, value))
+        return self
+
+    def lt(self, column, value):
+        self._check(column)
+        self._filters.append(("lt", column, value))
+        return self
+
+    def lte(self, column, value):
+        self._check(column)
+        self._filters.append(("lte", column, value))
+        return self
+
     def limit(self, count):
         self._limit = count
         return self
@@ -153,6 +168,12 @@ class _Table:
                 elif kind == "is_null" and row[column] is not None:
                     keep = False
                 elif kind == "gt" and not row[column] > value:
+                    keep = False
+                elif kind == "gte" and not row[column] >= value:
+                    keep = False
+                elif kind == "lt" and not row[column] < value:
+                    keep = False
+                elif kind == "lte" and not row[column] <= value:
                     keep = False
             if keep:
                 rows.append(row)
@@ -397,23 +418,33 @@ def test_a_stale_count_is_rechecked_before_a_unit_is_taken():
 # --------------------------------------------------------------------------- #
 
 
-def test_only_yesterdays_unscored_gotsport_games_are_read():
+def test_only_unscored_gotsport_games_from_the_last_three_days_are_read():
+    """The window ends yesterday (11-01) and starts two days before it (10-30)."""
     supabase = build_supabase(
         games=[
-            game("m-keep", "z-keep"),
+            game("a-1029", "z-1029", game_date="2026-10-29"),
+            game("b-1030", "z-1030", game_date="2026-10-30"),
+            game("c-1031", "z-1031", game_date="2026-10-31"),
+            game("d-1101", "z-1101"),
+            game("e-1102", "z-1102", game_date="2026-11-02"),
             game("a-scored", "z-scored", home_score=2),
-            game("a-other-day", "z-other-day", game_date="2026-10-31"),
             game("a-other-provider", "z-other-provider", provider_id=OTHER_PROVIDER_ID),
         ],
         teams=[
             team(t)
             for t in (
-                "m-keep",
-                "z-keep",
+                "a-1029",
+                "z-1029",
+                "b-1030",
+                "z-1030",
+                "c-1031",
+                "z-1031",
+                "d-1101",
+                "z-1101",
+                "e-1102",
+                "z-1102",
                 "a-scored",
                 "z-scored",
-                "a-other-day",
-                "z-other-day",
                 "a-other-provider",
                 "z-other-provider",
             )
@@ -422,8 +453,64 @@ def test_only_yesterdays_unscored_gotsport_games_are_read():
 
     picks, stats = select(supabase)
 
-    assert picked_ids(picks) == ["m-keep"]
-    assert stats["games"] == 1
+    assert picked_ids(picks) == ["b-1030", "c-1031", "d-1101"]
+    assert stats["games"] == 3
+    assert stats["first_date"] == "2026-10-30"
+
+
+def test_a_team_with_a_pending_row_from_earlier_in_the_window_is_reused_and_queued_for_yesterday(monkeypatch):
+    supabase = build_supabase(
+        games=[game("a-g", "z-o", game_date="2026-10-30")],
+        teams=[team("a-g"), team("z-o")],
+        scrape_requests=[request("a-g", game_date="2026-10-30")],
+    )
+    unit = ("a-g", "gs-a-g")
+
+    assert eyg.active_request_verdict(supabase._tables["scrape_requests"], unit, GOTSPORT_ID, YESTERDAY) == "reuse"
+
+    _run_main(monkeypatch, supabase, [])
+
+    assert supabase.rpc_calls == [
+        (
+            "enqueue_scrape_request",
+            {
+                "p_team_id_master": "a-g",
+                "p_team_name": "Team a-g",
+                "p_provider_id": GOTSPORT_ID,
+                "p_provider_team_id": "gs-a-g",
+                "p_game_date": "2026-11-01",
+                "p_request_type": "yesterday_game",
+                "p_priority": 2,
+            },
+        )
+    ]
+
+
+def test_a_team_with_a_pending_row_dated_after_yesterday_is_already_queued_for_an_older_game(monkeypatch):
+    supabase = build_supabase(
+        games=[game("a-g", "z-o", game_date="2026-10-30")],
+        teams=[team("a-g"), team("z-o")],
+        scrape_requests=[request("a-g", game_date="2026-11-02")],
+    )
+
+    picks, stats = select(supabase)
+    _run_main(monkeypatch, supabase, [])
+
+    assert [(p["team_id_master"], p["enqueue"]) for p in picks] == [("a-g", False)]
+    assert stats["already_queued"] == 1
+    assert supabase.rpc_calls == []
+
+
+def test_a_side_scraped_today_leaves_an_older_game_to_the_opponent():
+    supabase = build_supabase(
+        games=[game("a-g", "z-o", game_date="2026-10-31")],
+        teams=[team("a-g", last_scraped_at="2026-11-02T03:00:00+00:00"), team("z-o")],
+    )
+
+    picks, stats = select(supabase)
+
+    assert picked_ids(picks) == ["z-o"]
+    assert stats["scraped_today"] == 1
 
 
 def test_only_the_home_score_decides_whether_a_game_is_unscored():
@@ -854,7 +941,7 @@ def test_dry_run_enqueues_nothing_and_reports_both_counts(monkeypatch, caplog):
 
     assert supabase.rpc_calls == []
     assert (
-        "2 unscored games on 2026-11-01; old rule would queue 4 teams; queueing 2 (1 already queued); "
+        "2 unscored games from 2026-10-30 to 2026-11-01; old rule would queue 4 teams; queueing 2 (1 already queued); "
         "0 games had no scrapeable side, 0 blocked by a sibling registration"
     ) in log
     assert (

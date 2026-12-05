@@ -61,6 +61,15 @@ gh run view <run-id> --repo dallasheidt14/PitchRank --log-failed
   ```
   Such a job loses every skipped window, and the window of a run late enough to reach the next
   boundary; have it work from a per-row marker (a `reported_at`-style column) rather than its start time.
+  The five daily queue jobs in `CATCH_UP_TARGETS` (`scripts/check_scheduled_jobs.py`) are also started
+  by `scripts/catch_up_daily_jobs.py`, from the drainer, when no run of theirs exists 30 minutes after
+  a slot. Count those bot dispatches alongside the scheduled runs, as the daily job check does.
+  Dropping `--event schedule` instead would also count manual runs (dry runs included) and other
+  branches:
+  ```bash
+  gh run list --repo dallasheidt14/PitchRank --workflow <file> --branch main --event workflow_dispatch \
+    --user 'github-actions[bot]' --created <from>..<to> --limit 1000 --json createdAt -q '.[].createdAt'
+  ```
 - A `concurrency:` group without `cancel-in-progress: true` holds one pending run, and each newly
   queued run cancels the one waiting, so a burst of `gh workflow run` dispatches runs only the first
   and the last; the rest end `cancelled`. Dispatch one at a time, or set `queue: max` on the group

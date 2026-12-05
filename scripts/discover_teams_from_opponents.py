@@ -9,7 +9,7 @@ When an unknown opponent cannot be fuzzy-matched to any existing team
 1) Reads the match report CSV from auto_match_unknown_opponents.py
 2) Filters for "no_match" rows
 3) Resolves team metadata from the GotSport API, reusing the export's lookups
-4) Skips a team whose lookup failed (next week retries it)
+4) Skips a team whose lookup failed (the next run retries it)
 5) Validates sufficient metadata (age_group and gender required; a team with no name is
    stored as "Unknown team")
 6) Checks the team doesn't already exist (alias check)
@@ -151,7 +151,7 @@ class GotSportResolver:
                 payload = {}
         except Exception:
             # A WAF block, timeout or 429 says nothing about this team, so it is
-            # not cached, and main leaves the team for next week.
+            # not cached, and main leaves the team for the next run.
             self.failed.add(key)
             return {}
 
@@ -673,7 +673,7 @@ def main() -> None:
                     "state_code": "",
                     "team_id_master": "",
                     "games_backfilled": 0,
-                    "reason": "GotSport lookup failed; left for next week's run",
+                    "reason": "GotSport lookup failed; left for the next run",
                 }
             )
             continue
@@ -815,7 +815,7 @@ def main() -> None:
         print(f"Already existed (team): {stats['exists_team']:,}")
         print(f"Skipped (no API data): {stats['skipped_api_empty']:,}")
         print(f"Skipped (insufficient metadata): {stats['skipped_metadata']:,}")
-        print(f"Skipped (GotSport lookup failed, left for next week): {stats['skipped_lookup_failed']:,}")
+        print(f"Skipped (GotSport lookup failed, left for the next run): {stats['skipped_lookup_failed']:,}")
         print(f"Coed teams created excluded from rankings: {stats['created_coed_excluded']:,}")
         print(f"Errors: {stats['error']:,}")
         print(f"Games backfilled (home): {stats['games_backfilled_home']:,}")
@@ -825,7 +825,7 @@ def main() -> None:
         print(f"Would skip (already exists): {stats['exists_alias'] + stats['exists_team']:,}")
         print(f"Skipped (no API data): {stats['skipped_api_empty']:,}")
         print(f"Skipped (insufficient metadata): {stats['skipped_metadata']:,}")
-        print(f"Skipped (GotSport lookup failed, left for next week): {stats['skipped_lookup_failed']:,}")
+        print(f"Skipped (GotSport lookup failed, left for the next run): {stats['skipped_lookup_failed']:,}")
         print(f"Would create excluded from rankings (coed): {stats['created_coed_excluded']:,}")
     print(f"Report CSV: {output_path}")
 

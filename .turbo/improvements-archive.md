@@ -2142,3 +2142,25 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-12-04
 - **Update (2026-12-05)**: `MULTI_AGE` in the reference now matches ASCII letters only, with no `re.I`, as the site does; the site needed no change. The look-alike probes now agree 64 of 64.
 - **Refs**: branch `fix/rankings-name-age-leftovers`
+
+### Create teams for unmatched GotSport opponents more often than weekly
+
+- **Status**: done
+- **Type**: plan
+- **Category**: feature
+- **Where**: `scripts/discover_teams_from_opponents.py`, run only by `.github/workflows/unknown-opponent-hygiene-weekly.yml` (Tuesdays)
+- **Why**: In the 2026-11-24..30 scrape review, `new_team` requests (almost all created by this stage; the admin create-team route adds a few) were the best producer: 858 scrapes, 87% found new games, 2.82 games per scrape. The daily opponent-frontier runs on 11-29 and 11-30 each saw 1,000-2,200 saved game rows whose opponent has no team (`opponent_master_null`), and those wait up to a week. Discovery looks GotSport team details up through `TeamDetailsPacer`, so measure its lookup volume and block rate before raising the cadence.
+- **Noted**: 2026-11-30
+- **Update (2026-12-04)**: `unknown-opponent-hygiene-weekly.yml` now runs daily at 18:17 UTC (owner, 2026-12-04). The lookup volume and block rate were measured first: the 2026-12-02 run made 4,071 GotSport lookups with no failures, and the 2026-11-10 block predated `TeamDetailsPacer` (#1425). It came off the team-cleanup autopilot's wait list, since a daily cron fires inside every apply window.
+- **Refs**: branch `feat/queue-catchup`
+
+### Let the drainers' top-up take a freshly sighted team without the 14-day wait
+
+- **Status**: done
+- **Type**: plan
+- **Category**: performance
+- **Where**: `find_topup_teams` (the `last_scraped_at < p_cutoff` gate) in `supabase/migrations/20261201120100_scrape_selectors_read_own_scrapes_and_sightings.sql`; `_update_team_scrape_dates` in `src/etl/enhanced_pipeline.py`
+- **Why**: The importer stamps `last_scraped_at` on both teams of every game it saves, so the game that sights a team also holds it out of the top-up for 14 days. Gating on our own scrapes (`own_scraped_at`) would admit a team we last scraped ourselves more than 14 days ago the day after it is sighted; a team with no own scrape on record needs its own rule, since falling back to `last_scraped_at` keeps it waiting. The owner kept the wait on 2026-11-30 because the sighted teams' 66% hit rate and 1.49 games per scrape were measured with it. The faster version is unmeasured, overlaps the opponent-frontier job's rescrape list, and needs the top-up query re-timed.
+- **Noted**: 2026-11-30
+- **Update (2026-12-04)**: `find_topup_teams` (`20261205120000`) now also admits a team we last scraped ourselves before the cutoff once a sighting is more than a day newer than that scrape, and never while any own `team_scrape_log` attempt since the cutoff is logged (owner, 2026-12-04). Teams with no own scrape keep the old rule. The drainers log which picks only this rule admitted, for the re-measure about 2026-12-12.
+- **Refs**: branch `feat/queue-catchup`

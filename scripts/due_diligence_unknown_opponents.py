@@ -445,7 +445,7 @@ def main() -> None:
         # age groups is common in youth soccer tournaments, causing false negatives.
         # The direct age_check (GotSport API vs DB) is the reliable signal.
         # A record whose gender nothing reads is held rather than linked (owner, 2026-11-09):
-        # its games stay unmatched, so next week's export proposes it again.
+        # its games stay unmatched, so the next run's export proposes it again.
         core_ok = all(
             [
                 not alias_conflict,

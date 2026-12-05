@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """
-Daily enqueue: queue one GotSport team per game from yesterday that still has
-no score, at priority 2, via the enqueue_scrape_request RPC.
+Daily enqueue: queue one GotSport team per game from the last three days that
+still has no score, at priority 2, via the enqueue_scrape_request RPC.
+
+Reading three days means a late or skipped run catches up, and each game gets
+up to three tries at its score.
 
 Either team's scrape fills the shared game row, so queueing both sides of every
-game doubles the work. This reads yesterday's NULL-score games and picks a small
+game doubles the work. This reads the window's NULL-score games and picks a small
 set of teams that covers all of them (a greedy cover). A merged-away side is
 queued as its survivor. A side that cannot be scraped -- no team row, deprecated
 with no survivor, already scraped today, a placeholder provider id, or an active
@@ -65,6 +68,7 @@ TEAM_COLUMNS = "team_id_master,team_name,is_deprecated,last_scraped_at"
 ACTIVE_REQUEST_COLUMNS = "id,team_id_master,status,provider_id,provider_team_id,game_date,requested_at"
 ACTIVE_STATUSES = ["pending", "processing"]
 REQUEST_WINDOW_DAYS = 90
+LOOKBACK_DAYS = 3
 
 SKIP_REASONS = (
     "no_master",
@@ -83,8 +87,8 @@ def get_gotsport_provider_id(supabase):
     return r.data["id"]
 
 
-def fetch_unscored_games(supabase, provider_id, game_date):
-    """The provider's games on game_date with no home score -- find_yesterday_null_score_teams' filters.
+def fetch_unscored_games(supabase, provider_id, first_date, last_date):
+    """The provider's games from first_date through last_date with no home score.
 
     Pages by id rather than by offset: scores land while the read runs, and each
     one shrinks the filtered set, which would shift an offset past an unread game.
@@ -94,7 +98,8 @@ def fetch_unscored_games(supabase, provider_id, game_date):
         query = (
             supabase.table("games")
             .select(GAME_COLUMNS)
-            .eq("game_date", game_date)
+            .gte("game_date", first_date)
+            .lte("game_date", last_date)
             .eq("provider_id", provider_id)
             .is_("home_score", "null")
         )
@@ -227,9 +232,10 @@ def pick_cover(game_candidates):
 
 
 def find_teams_to_enqueue(supabase, gotsport_provider_id, yesterday, today):
-    """Pick the teams to queue for yesterday's unscored games. Returns (picks, stats)."""
-    games = fetch_unscored_games(supabase, gotsport_provider_id, yesterday.isoformat())
-    stats = {"games": len(games), **{reason: 0 for reason in SKIP_REASONS}}
+    """Pick the teams to queue for the window's unscored games, which ends yesterday. Returns (picks, stats)."""
+    first = yesterday - timedelta(days=LOOKBACK_DAYS - 1)
+    games = fetch_unscored_games(supabase, gotsport_provider_id, first.isoformat(), yesterday.isoformat())
+    stats = {"games": len(games), "first_date": first.isoformat(), **{reason: 0 for reason in SKIP_REASONS}}
 
     raw_ids = {g[f"{side}_team_master_id"] for g in games for side in ("home", "away")} - {None}
     canonical = resolve_merges(supabase, raw_ids)
@@ -323,7 +329,7 @@ def main():
 
     picks, stats = find_teams_to_enqueue(supabase, provider_id, yesterday, today)
     logger.info(
-        f"{stats['games']} unscored games on {yesterday}; "
+        f"{stats['games']} unscored games from {stats['first_date']} to {yesterday}; "
         f"old rule would queue {stats['old_rule_teams']} teams; "
         f"queueing {stats['picked']} ({stats['already_queued']} already queued); "
         f"{stats['uncovered_no_side']} games had no scrapeable side, "

@@ -1899,7 +1899,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: Both read one vote per distinct opponent from its name and require a strict majority, written out twice. A change to the tie or majority rule in one leaves the two tools judging the same team differently. Skipped in the 2026-10-09 review to keep the skill PR off the tracked script.
 - **Noted**: 2026-10-09
 
-### Stop Tuesday's opponent discovery creating thousands of teams with no identity
+### Stop opponent discovery creating thousands of teams with no identity
 
 - **ID**: IMP-307
 - **Status**: open
@@ -2396,7 +2396,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Type**: investigate
 - **Category**: reliability
 - **Where**: `scripts/auto_match_unknown_opponents.py` `fetch_candidates`
-- **Why**: The "fallback broader query" re-runs the club-filtered query. postgrest-py filter builders mutate in place: `club_q = query.ilike("club_name", ...)` returns the same object, so `query` carries the club filter too (checked 2026-10-17: `club_q is query` is True, and the base query's params end `club_name=ilike...`). `unknown-opponent-hygiene-weekly.yml` runs without `--strict-club`, so the job behaves as strict-club while appearing to have a fallback. Both reads also take `.limit(max_candidates)` with no `.order()`. A fix widens the weekly job's candidate pool and so its auto-links; measure the change on the saved Tuesday aggregates first.
+- **Why**: The "fallback broader query" re-runs the club-filtered query. postgrest-py filter builders mutate in place: `club_q = query.ilike("club_name", ...)` returns the same object, so `query` carries the club filter too (checked 2026-10-17: `club_q is query` is True, and the base query's params end `club_name=ilike...`). `unknown-opponent-hygiene-weekly.yml` runs without `--strict-club`, so the job behaves as strict-club while appearing to have a fallback. Both reads also take `.limit(max_candidates)` with no `.order()`. A fix widens the job's candidate pool and so its auto-links; measure the change on the saved Tuesday aggregates first.
 - **Noted**: 2026-10-17
 
 ### Read the squad label after a U-age in the unknown-opponent squad check
@@ -2406,7 +2406,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Type**: investigate
 - **Category**: reliability
 - **Where**: `src/utils/team_name_utils.py` `squad_labels_differ` / `_squad_reading`
-- **Why**: The squad check from IMP-368 (#1324) reads a label only after a birth year, so names carrying only a U-age are left to `score_team_pair`: `squad_labels_differ("Cincy SC U12 Elite", "Cincy SC U12 Premier", ...)` returns False where the B2014 spelling returns True (checked 2026-10-17). The scorer can rate such a pair 1.0, so the weekly unknown-opponent job can still auto-link two squads of one U-age. Count such pairs in the saved Tuesday aggregates and the approved merges before extending it.
+- **Why**: The squad check from IMP-368 (#1324) reads a label only after a birth year, so names carrying only a U-age are left to `score_team_pair`: `squad_labels_differ("Cincy SC U12 Elite", "Cincy SC U12 Premier", ...)` returns False where the B2014 spelling returns True (checked 2026-10-17). The scorer can rate such a pair 1.0, so the unknown-opponent job can still auto-link two squads of one U-age. Count such pairs in the saved Tuesday aggregates and the approved merges before extending it.
 - **Noted**: 2026-10-17
 
 ### Stop the age review counting tournament flights as league division reads
@@ -2829,12 +2829,12 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: Rewriting `17G`/`18B` to `2017`/`2018` deletes the only gender marker many names carry, so every name-based gender check (`src/utils/team_gender.name_gender`, the weekly gate) goes blind to the row. On 2026-11-10, 33 Texas rows stored the wrong gender while `team_name_original` still held the letter (`FC Dallas Garcia 17G` -> `FC Dallas Garcia 2017`, stored Male, all 15 opponents girls).
 - **Noted**: 2026-11-10
 
-### Stop the weekly unknown-opponent job attaching one rec league's teams to one row
+### Stop the unknown-opponent job attaching one rec league's teams to one row
 
 - **Type**: investigate
 - **Category**: reliability
 - **Where**: the matching in `scripts/auto_match_unknown_opponents.py` (and the export it reads, `scripts/export_unknown_opponents.py`), run by `unknown-opponent-hygiene-weekly.yml`
-- **Why**: On 2026-11-10, 93 Texas rows held other teams' GotSport records and played themselves (197 games); 196 of the 251 aliases involved were created on Tuesdays, the job's day. Small rec leagues reuse generic names, so one row ended up holding `Aces`, `Mustangs`, `Diablos`, `Mambas` and `MP Cowboys`. A check that refuses a link when the candidate record has played the row's own record (or another record on it) would have stopped each one. 84 rows were split by hand; the cause is inferred from link timestamps, not traced in code.
+- **Why**: On 2026-11-10, 93 Texas rows held other teams' GotSport records and played themselves (197 games); 196 of the 251 aliases involved were created on Tuesdays, the job's only day then. Small rec leagues reuse generic names, so one row ended up holding `Aces`, `Mustangs`, `Diablos`, `Mambas` and `MP Cowboys`. A check that refuses a link when the candidate record has played the row's own record (or another record on it) would have stopped each one. 84 rows were split by hand; the cause is inferred from link timestamps, not traced in code.
 - **Noted**: 2026-11-10
 
 ### Ship a batch runner for fused-row splits with the splitting skill
@@ -2859,7 +2859,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Type**: plan
 - **Category**: reliability
 - **Where**: `create_team_and_alias` and the `args.execute` branch of `main` in `scripts/discover_teams_from_opponents.py` (`backfill_games` runs only for `created`)
-- **Why**: An `exists_alias` / `exists_team` row returns without linking the games that made it an unknown opponent, so they reappear in every weekly export and never count in the rankings. Run 42919277448 (2026-11-10) reported 100 `exists_alias` rows. Linking needs the same gender/age caution the importer applies, since the existing alias may point at another squad. Owner approved a follow-up PR on 2026-11-10.
+- **Why**: An `exists_alias` / `exists_team` row returns without linking the games that made it an unknown opponent, so they reappear in every export and never count in the rankings. Run 42919277448 (2026-11-10) reported 100 `exists_alias` rows. Linking needs the same gender/age caution the importer applies, since the existing alias may point at another squad. Owner approved a follow-up PR on 2026-11-10.
 - **Noted**: 2026-11-10
 
 ### Keep excluded teams out of the scheduled scrape queue
@@ -3677,22 +3677,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `process_all` calls `process_topup_teams` only when `get_pending_requests` returns no rows, so a run that finds 1-39 queued teams scrapes just those and leaves the rest of its 40 slots unused. On 2026-11-26/27, 4 of 48 hours averaged about 11 queued teams and 51 scrapes, against about 85 scrapes in hours with no queue. Top-ups found about 0.6 new games per scrape in the week of 2026-11-24. Fill the shortfall with `_fetch_topup_teams`, excluding the queued team ids, as `drain_queue` already does for Clear Queue.
 - **Noted**: 2026-11-30
 
-### Create teams for unmatched GotSport opponents more often than weekly
-
-- **Type**: plan
-- **Category**: feature
-- **Where**: `scripts/discover_teams_from_opponents.py`, run only by `.github/workflows/unknown-opponent-hygiene-weekly.yml` (Tuesdays)
-- **Why**: In the 2026-11-24..30 scrape review, `new_team` requests (almost all created by this stage; the admin create-team route adds a few) were the best producer: 858 scrapes, 87% found new games, 2.82 games per scrape. The daily opponent-frontier runs on 11-29 and 11-30 each saw 1,000-2,200 saved game rows whose opponent has no team (`opponent_master_null`), and those wait up to a week. Discovery looks GotSport team details up through `TeamDetailsPacer`, so measure its lookup volume and block rate before raising the cadence.
-- **Noted**: 2026-11-30
-
-### Let the drainers' top-up take a freshly sighted team without the 14-day wait
-
-- **Type**: plan
-- **Category**: performance
-- **Where**: `find_topup_teams` (the `last_scraped_at < p_cutoff` gate) in `supabase/migrations/20261201120100_scrape_selectors_read_own_scrapes_and_sightings.sql`; `_update_team_scrape_dates` in `src/etl/enhanced_pipeline.py`
-- **Why**: The importer stamps `last_scraped_at` on both teams of every game it saves, so the game that sights a team also holds it out of the top-up for 14 days. Gating on our own scrapes (`own_scraped_at`) would admit a team we last scraped ourselves more than 14 days ago the day after it is sighted; a team with no own scrape on record needs its own rule, since falling back to `last_scraped_at` keeps it waiting. The owner kept the wait on 2026-11-30 because the sighted teams' 66% hit rate and 1.49 games per scrape were measured with it. The faster version is unmeasured, overlaps the opponent-frontier job's rescrape list, and needs the top-up query re-timed.
-- **Noted**: 2026-11-30
-
 ### Count only our own scrapes in the viewed-team and yesterday-game cooldowns
 
 - **Type**: direct
@@ -3938,4 +3922,28 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: reliability
 - **Where**: `getRankingsCount` in `frontend/lib/api.ts`; its callers `AgeGroupPage` (`frontend/app/rankings/age/[ageGroup]/page.tsx`) and `StateOverviewPage` (`frontend/app/rankings/[region]/page.tsx`)
 - **Why**: It returns 0 on every failure path (state RPC, national RPC, `rankings_view` fallback), while its sibling `getActiveRankingsCount` returns null so callers can tell a failed lookup from a real zero. Both callers hide a zero with their own `> 0` guard, so a new caller that forgets it prints "0 Boys teams" whenever the lookup times out (the national count failed 451 of 864 calls on 2026-12-04, in bursts during page rebuilds). Return `number | null` and hide on `null`. IMP-402 would move `StateOverviewPage` to `getActiveRankingsCount`, leaving `AgeGroupPage` as the only caller. Owner chose to note it rather than widen the fast-boards count PR (2026-12-04).
+- **Noted**: 2026-12-04
+
+### Follow a merge before the unknown-opponent cleanup writes a link
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scripts/apply_unknown_opponent_matches.py`, and the alias writes in `scripts/auto_match_unknown_opponents.py` and `scripts/discover_teams_from_opponents.py`
+- **Why**: The cleanup runs daily, so it also runs while the team-cleanup autopilot applies merges (Wednesday to Sunday). Between due diligence reading a match and the apply step writing it (about 1-20 minutes in run 46908591918), a merge can retire the target team. The link then stays on the retired id, and later imports through it put games there, because none of these writers reads `team_merge_map`. Rankings resolve merges, so the effect is small. Resolve the target through `team_merge_map` before writing.
+- **Noted**: 2026-12-04
+
+### Stop an older import moving a team's last_scraped_at backward
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `bulk_update_last_scraped_at` (`supabase/migrations/20260422000000_add_bulk_update_last_scraped_at.sql`) and `_update_team_scrape_dates` (`src/etl/enhanced_pipeline.py`)
+- **Why**: The RPC assigns the batch's newest `scraped_at`, which comes straight from the CSV rows, and never takes the `GREATEST` with the stored value, so re-importing an earlier scrape moves a team's `last_scraped_at` backward. The team then looks stale and is re-selected sooner by every selector that gates on it; the top-up's own-scrape arm deliberately does not read it. Use `GREATEST(t.last_scraped_at, u.last_scraped_at)`.
+- **Noted**: 2026-12-04
+
+### Count the drainer's dispatched runs in the job-check email's "fired" line
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `frequent_counts` and `read_and_evaluate` in `scripts/check_scheduled_jobs.py` (the frequent-workflow line, e.g. "Process Missing Games: fired 15 of 672 scheduled times in the last 7 days (15 succeeded)")
+- **Why**: The line reads only `schedule` runs, while `process-missing-games.yml` runs about every 30 minutes on an outside `workflow_dispatch` whose actor is the owner's account. From 2026-11-28 to 12-04, 15 runs on main were scheduled and 341 were dispatched (gh API counts, 2026-12-04). The weekly all-clear therefore shows a healthy drainer at 2% of its schedule, and a failed dispatched drain never reaches the failure line. Decide which dispatches count (the owner's account also starts manual dry runs) before widening the read.
 - **Noted**: 2026-12-04

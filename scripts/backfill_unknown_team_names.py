@@ -2,7 +2,7 @@
 """
 Backfill real team names for placeholder-named teams from GotSport.
 
-These rows are created by the weekly unknown-opponent hygiene pipeline
+These rows are created by the daily unknown-opponent hygiene pipeline
 (discover_teams_from_opponents.py) when its GotSport name lookup comes back empty.
 They are named "Unknown team"; older ones still carry `unknown_<provider_team_id>`.
 

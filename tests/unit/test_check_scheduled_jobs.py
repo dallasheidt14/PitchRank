@@ -228,6 +228,10 @@ def jobs_path(run_id, page=1):
     return f"runs/{run_id}/jobs?per_page=100&page={page}"
 
 
+def attempt_jobs_path(run_id, attempt, page=1):
+    return f"runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}"
+
+
 def jobs_payload(*steps, conclusion="success", name="run", job_id=1):
     steps = [{"name": s, "conclusion": c} for s, c in steps]
     return {"total_count": 1, "jobs": [{"id": job_id, "name": name, "conclusion": conclusion, "steps": steps}]}
@@ -661,6 +665,11 @@ def fixture(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
+def cached(jobs_by_run_id):
+    """A jobs cache for runs that carry no run_attempt, keyed as `run_jobs` keys it."""
+    return {(run_id, None): jobs for run_id, jobs in jobs_by_run_id.items()}
+
+
 def test_the_inactive_daylight_saving_run_is_not_counted(real, monkeypatch):
     run = fixture("run_inactive_guard.json")
     gh = FakeGh({jobs_path(run["id"]): fixture("jobs_inactive_guard.json")})
@@ -675,7 +684,7 @@ def test_the_same_run_with_its_import_done_is_counted(real):
     jobs["jobs"][0]["steps"][7]["conclusion"] = "success"
 
     assert jobs["jobs"][0]["steps"][7]["name"] == "Import scraped UT games"
-    assert job.is_counted(run, real["ut-scraper.yml"], {run["id"]: jobs["jobs"]}) is True
+    assert job.is_counted(run, real["ut-scraper.yml"], cached({run["id"]: jobs["jobs"]})) is True
 
 
 def test_a_green_ranking_run_whose_real_steps_were_skipped_is_not_counted(real):
@@ -696,13 +705,13 @@ def test_a_green_ranking_run_whose_real_steps_were_skipped_is_not_counted(real):
     ]
     run = gh_run(7, "2026-11-24T00:08:00Z")
 
-    assert job.is_counted(run, real["calculate-rankings.yml"], {7: jobs_payload(*names)["jobs"]}) is False
+    assert job.is_counted(run, real["calculate-rankings.yml"], cached({7: jobs_payload(*names)["jobs"]})) is False
 
 
 def test_a_failed_job_is_not_counted(real):
     jobs = jobs_payload(("Calculate Rankings", "success"), conclusion="failure")["jobs"]
 
-    assert job.is_counted(gh_run(8, "2026-11-24T00:08:00Z"), real["calculate-rankings.yml"], {8: jobs}) is False
+    assert job.is_counted(gh_run(8, "2026-11-24T00:08:00Z"), real["calculate-rankings.yml"], cached({8: jobs})) is False
 
 
 def test_a_matrix_run_with_one_productive_job_is_counted(real):
@@ -711,7 +720,9 @@ def test_a_matrix_run_with_one_productive_job_is_counted(real):
         jobs_payload(("Import EA games", "success"), name="scrape-ea (u12)")["jobs"][0],
     ]
 
-    assert job.is_counted(gh_run(9, "2026-11-23T12:00:00Z", "failure"), real["ea-scraper.yml"], {9: jobs}) is True
+    run = gh_run(9, "2026-11-23T12:00:00Z", "failure")
+
+    assert job.is_counted(run, real["ea-scraper.yml"], cached({9: jobs})) is True
 
 
 def test_a_partly_failed_matrix_run_stays_flagged_although_it_counts(real):
@@ -721,7 +732,7 @@ def test_a_partly_failed_matrix_run_stays_flagged_although_it_counts(real):
     ]
     run = gh_run(9, "2026-11-23T12:00:00Z", "failure")
 
-    (line,) = problems(job.evaluate_workflow(real["ea-scraper.yml"], CREATED, [run], [], NOW, {9: jobs}))
+    (line,) = problems(job.evaluate_workflow(real["ea-scraper.yml"], CREATED, [run], [], NOW, cached({9: jobs})))
 
     assert line.text == "EA Scraper: the scheduled run started 2026-11-23 ended failure"
 
@@ -732,8 +743,8 @@ def test_an_unfinished_chain_link_does_not_count_once_its_first_job_succeeds(rea
 
     chain = real["tgs-event-scrape-import.yml"]
 
-    assert job.is_counted(run, chain, {10: prepare}) is False
-    assert job.is_counted({**run, "status": "completed", "conclusion": "success"}, chain, {10: prepare}) is True
+    assert job.is_counted(run, chain, cached({10: prepare})) is False
+    assert job.is_counted({**run, "status": "completed", "conclusion": "success"}, chain, cached({10: prepare})) is True
 
 
 @pytest.mark.parametrize(
@@ -749,7 +760,7 @@ def test_an_unfinished_chain_link_does_not_count_once_its_first_job_succeeds(rea
 )
 def test_a_malformed_job_record_is_unreadable_rather_than_productive(real, jobs):
     with pytest.raises(job.CHECK_ERRORS):
-        job.is_counted(gh_run(11, "2026-11-24T00:08:00Z"), real["calculate-rankings.yml"], {11: jobs})
+        job.is_counted(gh_run(11, "2026-11-24T00:08:00Z"), real["calculate-rankings.yml"], cached({11: jobs}))
 
 
 def test_a_provider_count_that_is_not_a_count_is_unreadable():
@@ -779,7 +790,7 @@ def jobs_ending(conclusion):
 def evaluate(wf, runs, now, *, created=CREATED, cache=None, links=()):
     if cache is None:
         cache = {r["id"]: jobs_ending(r["conclusion"]) for r in [*runs, *links]}
-    return job.evaluate_workflow(wf, created, runs, list(links), now, cache)
+    return job.evaluate_workflow(wf, created, runs, list(links), now, cached(cache))
 
 
 def problems(findings):
@@ -1064,7 +1075,7 @@ def test_a_failed_active_run_stays_flagged_past_the_inactive_green_run(real):
     done[0]["steps"][7]["conclusion"] = "success"
     failed = gh_run(1, "2026-11-23T12:30:00Z", "failure")
     inactive = gh_run(2, "2026-11-23T16:21:00Z")
-    cache = {1: jobs_ending("failure"), 2: inactive_jobs, 3: done}
+    cache = cached({1: jobs_ending("failure"), 2: inactive_jobs, 3: done})
     wf = real["ut-scraper.yml"]
 
     (line,) = problems(job.evaluate_workflow(wf, CREATED, [failed, inactive], [], NOW, cache))
@@ -1427,7 +1438,7 @@ def test_a_stale_unfinished_copy_cannot_reopen_a_failed_chain_link(world):
     failed = {**gh_run(502, "2026-11-23T15:00:00Z", "failure", event="workflow_dispatch"), "run_attempt": 1}
     stale = {**failed, "status": "in_progress", "conclusion": None}
     world.gh.then(links, runs_page(failed), runs_page(stale))
-    world.gh.routes[jobs_path(502)] = jobs_payload(("Do the work", "failure"), conclusion="failure")
+    world.gh.routes[attempt_jobs_path(502, 1)] = jobs_payload(("Do the work", "failure"), conclusion="failure")
 
     texts = [f.text for f in job.collect(NOW) if f.kind == "problem"]
 
@@ -1443,6 +1454,255 @@ def test_a_rerun_copy_replaces_the_finished_attempt():
     job._merge(seen, [rerun])
 
     assert seen == {1: rerun}
+
+
+def test_a_stale_copy_of_an_earlier_attempt_cannot_replace_a_rerun():
+    rerun = {**gh_run(1, "2026-11-23T15:00:00Z", "failure"), "run_attempt": 2}
+    stale = {**rerun, "conclusion": "success", "run_attempt": 1}
+    seen = {}
+
+    job._merge(seen, [rerun])
+    job._merge(seen, [stale])
+
+    assert seen == {1: rerun}
+
+
+# --------------------------------------------------------------------------- #
+# Catch-up runs, and the drainer judged by its drain job
+# --------------------------------------------------------------------------- #
+
+CATCH_UP_TARGET = "enqueue-yesterday-games.yml"
+DRAINER = "process-missing-games.yml"
+DRAIN_SINCE = "2026-11-18"
+
+
+def caught_up_target(world):
+    write_workflow(world.root, CATCH_UP_TARGET, ["13 7 * * *"], WORK_STEPS, name="Yesterday games")
+    world.gh.routes[runs_path(CATCH_UP_TARGET, "schedule", SINCE_DATE)] = runs_page(gh_run(601, "2026-11-20T15:00:00Z"))
+    world.gh.routes[jobs_path(601)] = DID_WORK
+    return job._load_workflow(world.root / ".github" / "workflows" / CATCH_UP_TARGET, world.root)
+
+
+def test_a_bot_started_catch_up_run_satisfies_a_slot_github_skipped(world):
+    wf = caught_up_target(world)
+    world.gh.routes[runs_path(CATCH_UP_TARGET, "workflow_dispatch", SINCE_DATE, bot=True)] = runs_page(
+        gh_run(602, "2026-11-23T07:45:00Z", event="workflow_dispatch")
+    )
+    world.gh.routes[jobs_path(602)] = DID_WORK
+
+    _, findings, on_time = job.read_and_evaluate(wf, CREATED, NOW, {})
+
+    assert wf.caught_up is True
+    assert [f for f in findings if f.kind == "problem"] == []
+    assert on_time == 1
+
+
+def test_a_catch_up_target_with_no_run_since_its_slot_is_still_missed(world):
+    wf = caught_up_target(world)
+    world.gh.routes[runs_path(CATCH_UP_TARGET, "workflow_dispatch", SINCE_DATE, bot=True)] = runs_page()
+
+    _, findings, _ = job.read_and_evaluate(wf, CREATED, NOW, {})
+
+    (line,) = [f for f in findings if f.kind == "problem"]
+    assert line.text.startswith("Yesterday games: no counted run since the one due 2026-11-23")
+
+
+def test_a_bot_dispatched_run_of_another_workflow_is_not_read(world):
+    write_workflow(world.root, "daily.yml", ["13 7 * * *"], WORK_STEPS, name="Daily job")
+    wf = job._load_workflow(world.root / ".github" / "workflows" / "daily.yml", world.root)
+    world.gh.routes[runs_path("daily.yml", "schedule", SINCE_DATE)] = runs_page(gh_run(603, "2026-11-20T15:00:00Z"))
+    world.gh.routes[jobs_path(603)] = DID_WORK
+
+    _, findings, _ = job.read_and_evaluate(wf, CREATED, NOW, {})
+
+    assert wf.caught_up is False
+    assert runs_path("daily.yml", "workflow_dispatch", SINCE_DATE, bot=True) not in world.gh.calls
+    assert [f.text for f in findings if f.kind == "problem"] == [
+        "Daily job: no counted run since the one due 2026-11-23; last counted run 2026-11-20"
+    ]
+
+
+def drainer(world):
+    folder = world.root / ".github" / "workflows"
+    folder.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "name": "Process Missing Games",
+        "on": {"schedule": [{"cron": "7,22,37,52 * * * *"}], "workflow_dispatch": None},
+        "jobs": {
+            "process": {"runs-on": "ubuntu-latest", "steps": [{"name": "Process missing games", "run": "echo drain"}]},
+            job.CATCH_UP_JOB: {
+                "runs-on": "ubuntu-latest",
+                "steps": [{"name": "Start late daily queue jobs", "run": "python -u -m scripts.catch_up_daily_jobs"}],
+            },
+        },
+    }
+    (folder / DRAINER).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    return job._load_workflow(folder / DRAINER, world.root)
+
+
+def drain_jobs(process, catch_up):
+    return {
+        "total_count": 2,
+        "jobs": [
+            {
+                "id": 1,
+                "name": "process",
+                "conclusion": process,
+                "steps": [{"name": "Process missing games", "conclusion": process}],
+            },
+            {
+                "id": 2,
+                "name": job.CATCH_UP_JOB,
+                "conclusion": catch_up,
+                "steps": [{"name": "Start late daily queue jobs", "conclusion": catch_up}],
+            },
+        ],
+    }
+
+
+def drain_findings(world, wf, *runs):
+    world.gh.routes[runs_path(DRAINER, "schedule", DRAIN_SINCE)] = runs_page(*runs)
+    _, findings, _ = job.read_and_evaluate(wf, CREATED, NOW, {})
+    problems_found = [f.text for f in findings if f.kind == "problem"]
+    (fired,) = [f.text for f in findings if f.kind == "ok"]
+    return problems_found, fired
+
+
+def test_only_the_drainer_has_a_catch_up_job(real, world):
+    assert sorted(file for file, wf in real.items() if wf.has_catch_up_job) == [DRAINER]
+    assert drainer(world).has_catch_up_job is True
+
+
+def test_a_drain_that_worked_beside_a_failed_catch_up_is_a_drain_that_succeeded(world):
+    wf = drainer(world)
+    world.gh.routes[jobs_path(701)] = drain_jobs("success", "failure")
+
+    problems_found, fired = drain_findings(world, wf, gh_run(701, "2026-11-25T14:07:00Z", "failure"))
+
+    assert problems_found == []
+    assert fired.endswith("(1 succeeded)")
+
+
+def test_a_failed_drain_beside_a_catch_up_that_worked_is_reported(world):
+    wf = drainer(world)
+    world.gh.routes[jobs_path(702)] = drain_jobs("failure", "success")
+
+    problems_found, fired = drain_findings(world, wf, gh_run(702, "2026-11-25T14:07:00Z", "failure"))
+
+    assert problems_found == ["Process Missing Games: the scheduled run started 2026-11-25 ended failure"]
+    assert fired.endswith("(0 succeeded)")
+
+
+def test_a_later_drain_that_worked_clears_a_failed_one(world):
+    wf = drainer(world)
+    world.gh.routes[jobs_path(703)] = drain_jobs("failure", "success")
+    world.gh.routes[jobs_path(704)] = drain_jobs("success", "success")
+
+    problems_found, fired = drain_findings(
+        world, wf, gh_run(703, "2026-11-25T14:07:00Z", "failure"), gh_run(704, "2026-11-25T14:37:00Z")
+    )
+
+    assert problems_found == []
+    assert fired.endswith("(1 succeeded)")
+
+
+def test_a_later_run_whose_drain_was_skipped_does_not_clear_a_failed_drain(world):
+    """Only the catch-up job did work in the later run, and that does not count as a drain."""
+    wf = drainer(world)
+    world.gh.routes[jobs_path(706)] = drain_jobs("failure", "success")
+    world.gh.routes[jobs_path(707)] = drain_jobs("skipped", "success")
+
+    problems_found, _ = drain_findings(
+        world, wf, gh_run(706, "2026-11-25T14:07:00Z", "failure"), gh_run(707, "2026-11-25T14:37:00Z", "failure")
+    )
+
+    assert problems_found == ["Process Missing Games: the scheduled run started 2026-11-25 ended failure"]
+
+def test_a_workflow_whose_only_job_is_named_like_the_catch_up_is_judged_whole(real, world):
+    """compare-forecast-catchup.yml's only job is `catch-up`; a lone job carrying the catch-up's own
+    id is not skipped either, so a failure in it is still a failure."""
+    write_workflow(world.root, "lone.yml", ["0 */6 * * *"], WORK_STEPS, name="Lone")
+    path = world.root / ".github" / "workflows" / "lone.yml"
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    doc["jobs"] = {job.CATCH_UP_JOB: doc["jobs"]["run"]}
+    path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    lone = job._load_workflow(path, world.root)
+    failed = gh_run(801, "2026-11-25T12:10:00Z", "failure")
+    world.gh.routes[jobs_path(801)] = jobs_payload(
+        ("Do the work", "failure"), conclusion="failure", name=job.CATCH_UP_JOB
+    )
+
+    assert real["compare-forecast-catchup.yml"].has_catch_up_job is False
+    assert lone.has_catch_up_job is False
+    (line,) = problems(evaluate(real["compare-forecast-catchup.yml"], [failed], NOW))
+    assert "ended failure" in line.text
+    (line,) = problems(evaluate(lone, [failed], NOW))
+    assert "ended failure" in line.text
+
+
+def test_a_rerun_is_judged_by_its_latest_attempt_jobs(world):
+    """The first read sees attempt 1, whose drain failed; the second sees attempt 2, whose drain
+    worked and whose catch-up failed. Each attempt is judged by its own jobs."""
+    wf = drainer(world)
+    attempt_1 = {**gh_run(705, "2026-11-25T14:07:00Z", "failure"), "run_attempt": 1}
+    attempt_2 = {**attempt_1, "run_attempt": 2}
+    world.gh.then(runs_path(DRAINER, "schedule", DRAIN_SINCE), runs_page(attempt_1), runs_page(attempt_2))
+    world.gh.routes[attempt_jobs_path(705, 1)] = drain_jobs("failure", "success")
+    world.gh.routes[attempt_jobs_path(705, 2)] = drain_jobs("success", "failure")
+
+    _, findings, _ = job.read_and_evaluate(wf, CREATED, NOW, {})
+
+    assert [f for f in findings if f.kind == "problem"] == []
+    assert world.gh.calls.count(attempt_jobs_path(705, 2)) == 1
+
+
+def test_a_failed_attempt_is_not_judged_by_a_rerun_still_in_progress(world):
+    """The run list still shows attempt 1, which failed, while attempt 2 has started: the run's
+    latest jobs are attempt 2's, unfinished. Attempt 1 must be judged by its own jobs."""
+    wf = drainer(world)
+    attempt_1 = {**gh_run(708, "2026-11-25T14:07:00Z", "failure"), "run_attempt": 1}
+    world.gh.routes[attempt_jobs_path(708, 1)] = drain_jobs("failure", "success")
+    world.gh.routes[jobs_path(708)] = drain_jobs(None, None)
+
+    problems_found, _ = drain_findings(world, wf, attempt_1)
+
+    assert problems_found == ["Process Missing Games: the scheduled run started 2026-11-25 ended failure"]
+
+
+def test_a_failed_drainer_run_whose_only_job_is_the_catch_up_keeps_its_own_conclusion(world):
+    wf = drainer(world)
+    catch_up_only = drain_jobs("failure", "failure")
+    catch_up_only["jobs"] = catch_up_only["jobs"][1:]
+    catch_up_only["total_count"] = 1
+    world.gh.routes[jobs_path(711)] = catch_up_only
+
+    problems_found, fired = drain_findings(world, wf, gh_run(711, "2026-11-25T14:07:00Z", "failure"))
+
+    assert problems_found == ["Process Missing Games: the scheduled run started 2026-11-25 ended failure"]
+    assert fired.endswith("(0 succeeded)")
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "startup_failure"])
+def test_a_drainer_run_with_no_jobs_keeps_its_own_conclusion(world, conclusion):
+    wf = drainer(world)
+    world.gh.routes[jobs_path(709)] = {"total_count": 0, "jobs": []}
+
+    problems_found, fired = drain_findings(world, wf, gh_run(709, "2026-11-25T14:07:00Z", conclusion))
+
+    assert fired.endswith("(0 succeeded)")
+    expected = ["Process Missing Games: the scheduled run started 2026-11-25 ended failure"]
+    assert problems_found == (expected if conclusion == "failure" else [])
+
+
+def test_an_unfinished_drainer_run_keeps_its_own_conclusion(world):
+    """Its drain has succeeded and its catch-up is still running; it has not succeeded yet."""
+    wf = drainer(world)
+    world.gh.routes[jobs_path(710)] = drain_jobs("success", None)
+    unfinished = gh_run(710, "2026-11-25T14:07:00Z", None, status="in_progress")
+
+    _, fired = drain_findings(world, wf, unfinished)
+
+    assert fired.endswith("(0 succeeded)")
 
 
 def test_a_second_read_that_fails_leaves_its_workflow_incomplete(world, caplog):
@@ -1528,7 +1788,7 @@ def test_a_jobs_list_that_ends_before_its_total_is_unreadable(monkeypatch):
     monkeypatch.setattr(job.subprocess, "run", gh)
 
     with pytest.raises(job.SourceUnreadable):
-        job.run_jobs(5, {})
+        job.run_jobs({"id": 5}, {})
 
 
 @pytest.mark.parametrize("state, incomplete", [("disabled_manually", 0), ("active", 1)])
@@ -1610,7 +1870,7 @@ YSSL_STATES = {"yssl-scraper.yml": job.WorkflowState("active", CREATED)}
 def heartbeat(logged, runs, cache):
     expected = {"yssl": [YSSL]}
     beats = {"yssl": at(logged)} if logged else {}
-    return job.heartbeat_findings(expected, beats, YSSL_STATES, {"yssl-scraper.yml": runs}, cache, NOW)
+    return job.heartbeat_findings(expected, beats, YSSL_STATES, {"yssl-scraper.yml": runs}, cached(cache), NOW)
 
 
 def test_an_import_logged_since_it_was_due_clears():
