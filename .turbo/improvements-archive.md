@@ -2106,3 +2106,15 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-12-04
 - **Update (2026-12-04)**: Fixed in `dedupe` (`programmeAfterInitials`) and the club-run walk (`walkClubRun`) in `frontend/lib/rankingsDisplayName.ts`, reference formatter first. A programme word the club's name ends with stays when the registration wrote the club's initials, an age or year, then the word, as written or as the cohort step read it ("GSA U11 Academy I Green" and "GSA ‘16 Academy I Green" show "Global Sports Academy Academy I Green"); the match reads ASCII letters and digits only, so the site and the reference agree on look-alike letters (İ, ı, ſ, K); and Academy is skipped as an organisation word only inside a club whose own name has one (Academy, Academia or SA; "Alabama FC U11B Academy South White" under Alabama FC South shows "Alabama FC South Academy South White"). The repeated word is the accepted cost. 3 live names change. Checked the owner's way: rules frozen before 6 untouched boards (321 rows) were fetched and read blind; 311 of the 313 ordinary rows kept club, programme and squad (the other 8 are MLS NEXT rows, whose names stay as they are), and the 2 failures (the Alabama rows) were fixed by the Academy rule above, which changes none of the 6,818 earlier reviewed rows; the programme-word check over the reviewed rows is now clean; Python and TypeScript identical on 7,139 reviewed rows, 80,000 generated names and 63 of 64 hand-made edge cases (the other is an older look-alike gap, IMP-439).
 - **Refs**: branch `fix/rankings-name-leftovers`
+
+### Report card team search flashes "No teams matching" when the second letter is typed
+
+- **ID**: IMP-403
+- **Status**: done
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the scoped-results fetch effect and results panel in `ScopedTeamSelector` (`frontend/components/ScopedTeamSelector.tsx`)
+- **Why**: When the deferred query reaches two characters, `isLoading` is still false and `results` empty, so one render (~15 ms, every run in a 2026-11-16 smoke test) shows the empty state before the fetch effect sets loading. Distinct from the cancelled-request `.finally` race fixed on `fix/site-quick-wins-1116`. Owner chose to log rather than fix it there.
+- **Noted**: 2026-11-16
+- **Update (2026-12-04)**: Fixed in `ScopedTeamSelector`: the box shows "Searching your group..." until a search has answered the query and filters on screen (`answeredKey`, set when a search returns or fails, cleared when a search starts or the query drops below two letters), instead of a loading flag the fetch effect set a render late; the panel opens on the trimmed query, so one letter and a space starts no search. Tests record every node the box adds while typing, and cover retyping a query, retrying a failed one, a search cancelled by the same trimmed query, a padded letter and a failed search; each fails with its own guard removed.
+- **Refs**: branch `fix/report-card-search-flash`

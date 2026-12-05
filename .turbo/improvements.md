@@ -3214,16 +3214,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: The hub headline counts U12 only ("(U12 division)"), and `get_*_rankings_count` also counts 'Not Enough Ranked Games' teams. Owner, 2026-11-16: show ranked teams only, to match the home page (Arizona ranks 841 boys across all ages). `api.getActiveRankingsCount` already counts ranked teams: one all-ages call per gender nationally, one call per age for a state. Eighteen per-age national counts at once timed out under the anon role and blanked the hub's previews (smoke test 2026-11-16).
 - **Noted**: 2026-11-16
 
-### Report card team search flashes "No teams matching" when the second letter is typed
-
-- **ID**: IMP-403
-- **Status**: open
-- **Type**: direct
-- **Category**: reliability
-- **Where**: the scoped-results fetch effect and results panel in `ScopedTeamSelector` (`frontend/components/ScopedTeamSelector.tsx`)
-- **Why**: When the deferred query reaches two characters, `isLoading` is still false and `results` empty, so one render (~15 ms, every run in a 2026-11-16 smoke test) shows the empty state before the fetch effect sets loading. Distinct from the cancelled-request `.finally` race fixed on `fix/site-quick-wins-1116`. Owner chose to log rather than fix it there.
-- **Noted**: 2026-11-16
-
 ### Relabel duplicate check misses a copy named like GotSport's current name
 
 - **ID**: IMP-404
