@@ -426,6 +426,24 @@ const ROUND6_RULES_LEAVE_ALONE: Case[] = [
   ],
 ];
 
+// ---- the board's age written with a space, and the board's gender letter before a bracketed band
+const ROUND7_LEFTOVERS_GO: Case[] = [
+  ['Radnor Soccer Club U 10 Girls Premier', 'Radnor Soccer Club', ['PA', 10, 'Female'], 'Radnor SC Premier'],
+  ['Whatcom FC Rangers GU 12 Gold', 'Whatcom FC Rangers', ['WA', 12, 'Female'], 'Whatcom FC Rangers Gold'],
+  ['Hawks U  12 Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Blue'],
+  ['Monroe United - G(16/17)', 'Monroe Township SC', ['NJ', 10, 'Female'], 'Monroe Township SC United'],
+  ['Monroe United - B (15/16)', 'Monroe Township SC', ['NJ', 11, 'Male'], 'Monroe Township SC United'],
+];
+
+const ROUND7_RULES_LEAVE_ALONE: Case[] = [
+  ['Hawks U 11 Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks U 11 Blue'], // another board's age
+  ['Hawks Under 12 Blue', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Under 12 Blue'],
+  ['Hawks - G(16/17)', 'Rush SC', ['TN', 10, 'Male'], 'Rush SC Hawks - G'], // the other gender's letter
+  // the multi-age check reads ASCII letters only: a look-alike after a digit is no letter
+  ['Hawks U11 / 9ıBlue', 'Rush SC', ['TN', 11, 'Male'], 'Rush SC Hawks U11 / 9ıBlue'],
+  ['Hawks U11 / 9ſBlue', 'Rush SC', ['TN', 11, 'Male'], 'Rush SC Hawks U11 / 9ſBlue'],
+];
+
 // ---- years: birth years and class years off; club numbers, seasons and other boards' class years stay
 const YEARS: [name: string, club: string, board: Board, season: number, want: string][] = [
   ['Chesapeake United SC 2016B Black', 'Chesapeake United SC', ['VA', 12, 'Male'], 2026, 'Chesapeake United SC Black'],
@@ -477,6 +495,8 @@ const LABEL_CASES: [string, Case[]][] = [
   ['round 5 rules leave these alone', ROUND5_RULES_LEAVE_ALONE],
   ['round 6 leftovers go', ROUND6_LEFTOVERS_GO],
   ['round 6 rules leave these alone', ROUND6_RULES_LEAVE_ALONE],
+  ['round 7 leftovers go', ROUND7_LEFTOVERS_GO],
+  ['round 7 rules leave these alone', ROUND7_RULES_LEAVE_ALONE],
 ];
 
 for (const [title, cases] of LABEL_CASES) {
@@ -712,8 +732,8 @@ describe('programme words survive formatting', () => {
   const withProgramme = ALL_ORDINARY.filter(([name]) => hasProgramme(name));
 
   it('covers every ordinary case, and every one with a programme word', () => {
-    expect(ALL_ORDINARY.length).toBe(202);
-    expect(withProgramme.length).toBe(71);
+    expect(ALL_ORDINARY.length).toBe(212);
+    expect(withProgramme.length).toBe(73);
   });
 
   it.each(withProgramme)('%s', (name, club, board) => {
