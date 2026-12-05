@@ -106,6 +106,13 @@ last changed as the later of `scraped_at` and the newest `game_corrections.appro
 Scrapers write a naive local `datetime.now()` that the database reads as UTC, so allow a day's
 margin when comparing `scraped_at` with a UTC time.
 
+To measure when scores arrive, limit the cohort to rows created before the cutoff (day 4 after
+`game_date`, say). A row first saved late was usually scraped late too, so both its `scraped_at` and
+its `created_at` fall after the cutoff, and "scored after day 4" is then mostly "saved after day 4":
+in the 2026-11-20..26 GotSport cohort,
+7,988 of the 8,171 scored games with `scraped_at` after day 4 were created after day 4 (measured
+2026-12-04).
+
 `source_url` on a GotSport row saved by a team scrape is the game-history page of the team whose scrape
 saved it (`rankings.gotsport.com/teams/<GotSport id>/game-history`); event scrapes write the event's
 schedule page. Credit a newly saved game to a team scrape by that id and the game's `scraped_at`, and
@@ -250,7 +257,7 @@ missing any of the three is skipped without a message. It creates each squad's t
 alias, fills the cleared sides and queues a scrape. Its dry run reports every row "already exists"
 until the transaction has committed. Check that every row of the execute report reads `created`:
 `exists_team` and `skipped_api_empty` fill nothing, so those sides stay NULL. Fix whatever made the
-link before the next Tuesday run, which otherwise makes it again.
+link before the next daily run, which otherwise makes it again.
 
 ### `team_merge_map`
 ```sql
@@ -609,7 +616,20 @@ faster one, is a whole-candidate sort meeting a cold cache; two slow runs are th
 nothing cached to hide it. A SQL function with `SECURITY DEFINER` or a `SET` clause is never
 inlined, and PG17 plans its body generically, so test the body as a `PREPARE`d statement under
 `SET plan_cache_mode = force_generic_plan`, as was done for `find_topup_teams`
-(`20260915120000`).
+(`20260915120000`). Time that form or the function call itself, never a copy with literal values: a
+literal query, even a bare count, estimates every range filter from the real value, which the
+function's generic plan never sees.
+
+When the check must run on every candidate because it decides eligibility before the sort, so the
+early stop above cannot help, a check against a recent window of a large log (`team_scrape_log` rows
+since a cutoff, say) costs
+a heap read per candidate when it is a correlated probe, since each probe reads that team's whole
+history. That ran near the 8 s limit cold on 2026-12-04. Read the window once instead, as a
+`SELECT DISTINCT` subquery LEFT JOINed to the candidates, and test the joined column for NULL.
+Avoid `NOT IN` (subquery) for this. Under a generic plan the window's bound is unknown, so the
+planner sizes it as a third of the whole table, and a hashed `NOT IN` turns into a re-scan per
+candidate once that estimate outgrows `work_mem`. A hash join spills to disk instead.
+`find_topup_teams` (`20261205120000`) is the worked example.
 
 To plan a query under a browser role's privileges and policies, run it through the `supabase-write`
 server's `execute_sql` after `SET LOCAL ROLE anon;` (the call is one transaction, so `SET LOCAL`

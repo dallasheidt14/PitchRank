@@ -262,9 +262,11 @@ def _fetch_topup_teams(
 ) -> List[Dict]:
     """Pull eligible teams with the most to find, to fill out a short queue batch.
 
-    ``find_topup_teams`` skips teams marked scraped in the last 14 days, merged-away
-    rows, and teams with no scored game since this season's Aug 1 or the last
-    75 days, whichever reaches further back; the 75-day bridge keeps August from
+    ``find_topup_teams`` takes teams not marked scraped in the last 14 days. A sighted
+    (tier-0) team is admitted on our own scrapes instead: once our last own scrape, and
+    every own attempt with any result, is older than 14 days. It skips merged-away
+    rows, and teams with no scored game since this season's Aug 1 or the last 75
+    days, whichever reaches further back; the 75-day bridge keeps August from
     running dry. It returns three tiers, in order:
 
     0. sighted: a game naming the row's own GotSport registration was saved from
@@ -277,9 +279,10 @@ def _fetch_topup_teams(
     ``own_scraped_at`` and ``last_played_at``, which the daily
     refresh-team-scrape-activity run maintains.
 
-    A sighted team usually waits the full 14 days: the importer stamps
-    ``last_scraped_at`` on both teams of every game it saves, so the game that
-    sights a team also puts it inside the gate.
+    The own-scrape exception exists because the importer stamps ``last_scraped_at``
+    on both teams of every game it saves, so the game that sights a team would
+    otherwise hold it out for 14 days. Only that exception can return a row whose
+    ``last_scraped_at`` is not before ``cutoff``, so those rows are logged as its picks.
 
     Goes through ``find_topup_teams`` rather than querying ``teams`` directly so
     that scrape eligibility has one definition. The recent-play floor is what keeps
@@ -303,14 +306,15 @@ def _fetch_topup_teams(
     birth-year and placeholder rules server-side, so most pages now survive
     intact and the loop rarely needs a second one.
 
-    Never-scraped teams are excluded, since ``last_scraped_at < cutoff`` is NULL
-    for them; they carry no activity signal, and enqueue_safety_net already
+    Never-scraped teams are excluded, since both arms are NULL for them (no
+    ``last_scraped_at``, no ``own_scraped_at``); they carry no activity signal, and enqueue_safety_net already
     routes them through the queue.
     """
     if shortfall <= 0:
         return []
 
-    cutoff = (datetime.now() - timedelta(days=_TOPUP_STALE_DAYS)).isoformat()
+    cutoff_at = datetime.now() - timedelta(days=_TOPUP_STALE_DAYS)
+    cutoff = cutoff_at.isoformat()
 
     topup: List[Dict] = []
     seen: Set[str] = set()
@@ -348,7 +352,30 @@ def _fetch_topup_teams(
             break
         offset += _TOPUP_PAGE_SIZE
 
+    _log_own_scrape_picks(topup, cutoff_at)
     return topup
+
+
+def _log_own_scrape_picks(topup: List[Dict], cutoff_at: datetime) -> None:
+    """Name the picks only the own-scrape exception admitted: those not stamped before the cutoff.
+
+    The database reads the naive cutoff as UTC, so it is compared as UTC here too, and so is a
+    stamp that carries no offset.
+    """
+
+    def as_utc(stamp: str) -> datetime:
+        parsed = datetime.fromisoformat(stamp)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+    cutoff_utc = cutoff_at.replace(tzinfo=timezone.utc)
+    admitted = [
+        team["team_id_master"]
+        for team in topup
+        if not team.get("last_scraped_at") or as_utc(team["last_scraped_at"]) >= cutoff_utc
+    ]
+    logger.info(
+        "Top-up picks admitted by the own-scrape rule: %d of %d: %s", len(admitted), len(topup), ", ".join(admitted)
+    )
 
 
 def _release_queue_items(supabase, request_ids: List[str]) -> None:
@@ -690,7 +717,9 @@ async def drain_queue(
                 console.print(
                     f"[cyan]Topping up with {len(topup):,} teams from the teams table "
                     f"(sighted teams first, then teams that played in the last 30 days, "
-                    f"skipping teams marked scraped in the last 14 days)[/cyan]"
+                    f"skipping teams marked scraped in the last 14 days, except a team sighted "
+                    f"since our own last scrape, which gets in once we have not tried to "
+                    f"scrape it ourselves in the last 14 days)[/cyan]"
                 )
                 teams.extend(topup)
             else:

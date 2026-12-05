@@ -714,13 +714,13 @@ two-line edit in `.github/workflows/claude-code-review.yml`.
 | `ci.yml` | Every PR + push to `main` | **The merge gate** — Python Lint; Python Tests aggregate (full Linux suite + MatchBalance Windows Export Tests); Frontend Lint, Format, Typecheck, Tests, and llms.txt Drift Check |
 | `scrape-games.yml` | Manual dispatch | Bulk GotSport scrape (bootstrap, recovery) |
 | `enqueue-viewed-teams.yml` | Daily 05:47 UTC | Queue teams a signed-in subscriber opened in the last 36h (priority 2) |
-| `enqueue-yesterday-games.yml` | Daily 07:13 UTC | Queue one team per yesterday game with a null score (priority 2) |
+| `enqueue-yesterday-games.yml` | Daily 07:13 UTC | Queue one team per unscored game from the last 3 days (priority 2) |
 | `enqueue-opponent-frontier.yml` | Daily 08:43 UTC | Queue teams that just appeared as an opponent and that we have never scraped this season; on a day with none, the same window's opponents we last scraped 14+ days ago (priority 2) |
 | `enqueue-active-teams.yml` | Daily 10:28 UTC | Queue teams active in the last 3 days (priority 2) |
 | `enqueue-discovery.yml` | Sun 14:41 UTC | Queue teams with no future games (priority 3) |
 | `enqueue-safety-net.yml` | Sun 16:56 UTC | Queue never-scraped / 90d+ teams (priority 4) |
-| `refresh-team-scrape-activity.yml` | Daily 12:19 UTC | Recompute the six `teams` activity columns the scrape selectors read: four for the eligibility rules, plus our own last GotSport scrape (`own_scraped_at`) and the newest sighting of the team's registration on any page but its own, event schedules included (`sighted_at`), which order the drainers' top-up |
-| `process-missing-games.yml` | Every 15 min | Drain the queue, 40 teams per run |
+| `refresh-team-scrape-activity.yml` | Daily 12:19 UTC | Recompute the six `teams` activity columns the scrape selectors read: four for the eligibility rules, plus our own last GotSport scrape (`own_scraped_at`) and the newest sighting of the team's registration on any page but its own, event schedules included (`sighted_at`), which order the drainers' top-up and let a sighted team into it |
+| `process-missing-games.yml` | Every 15 min | Drain the queue, 40 teams per run, and start any of the five daily queue jobs GitHub's scheduler has not started 30 min after its slot (`catch_up_daily_jobs.py`) |
 | `investigate-missing-game-requests.yml` | Every 3 hours at :50 UTC | Email the owner a report on each team users clicked "find missing game" on that no earlier email covered (so a run GitHub skips leaves its clicks for the next one), from the 3-hour windows closed at least 50 minutes ago: what its scrape added that was not on record before (games first saved while it ran, scores filled onto stored fixtures), and why a GotSport scrape may not be the fix (a duplicate row, a wrong age board, a provider the scrape never reads). Reads clicks from `missing_game_clicks`, which `/api/scrape-missing-game` writes once per queued click, because the queue reuses a waiting request without marking it; writes only `missing_game_clicks.reported_at`, on the clicks it emailed |
 | `clear-queue.yml` | Manual dispatch | "Help Clear Queue" — bulk drain + teams-table top-up |
 | `calculate-rankings.yml` | Mon 12:30 PM UTC, and after any successful Modular11 league or events run | Recalculate rankings (Glicko-2 + ML). The `workflow_run` trigger does not distinguish a Modular11 dry run, so a test scrape on Actions starts a full ranking run; scrape locally to test |
@@ -728,7 +728,7 @@ two-line edit in `.github/workflows/claude-code-review.yml`.
 | `tgs-event-scrape-import.yml` | Mon 6:30 AM UTC | TGS event scraping, run as a chain of event-id links that each dispatch the next; red when the final link finds games, the signal to add a link |
 | `tgs-score-reconcile.yml` | Tue + Fri 5:23 AM UTC | Correct stored TGS scores TGS has since changed, or hide a stale row beside its corrected twin (`is_excluded`); see 'TGS edits scores after posting them' |
 | `data-hygiene-weekly.yml` | Mon 11:00 AM UTC — **switched off in GitHub since 2026-08-23** | Data cleanup — name normalization, distinction backfill, dupe and queue-match steps (the age step is disabled; see `AGE_DERIVATION_ENABLED`). `gh workflow list --all` shows it `disabled_manually`; the file keeps its cron, so nothing here runs until someone re-enables it, and IMP-258 must be fixed first |
-| `unknown-opponent-hygiene-weekly.yml` | Tue 6:00 PM UTC | Resolve "Unknown" opponents |
+| `unknown-opponent-hygiene-weekly.yml` | Daily 6:17 PM UTC | Resolve "Unknown" opponents |
 | `auto-merge-queue.yml` | Dispatch / `workflow_call` | Auto-approve low-risk merges |
 | `modular11-weekly-scrape.yml` | Manual dispatch | MLS NEXT league scraping through 2025-26 (2026-27 onward: `mlsnext-kitman-scraper.yml`) |
 | `backfill-unknown-team-names.yml` | Every 15 min | Resolve placeholder team names ("Unknown team", or the legacy `unknown_<provider_team_id>`) |
@@ -947,11 +947,11 @@ workflow is now a manual escape hatch for bootstrap and recovery only.
 | `frontend/app/api/create-team` | Admin creates a team | 1 | The new team, GotSport only |
 | `frontend/app/api/watchlist/add` | User watchlists a team | 1 | That team — skipped when it has no `provider_id`, and capped at 100 distinct teams per user per hour so a scripted sweep cannot starve the shared priority-1 lane. Fires on the localStorage-watchlist migration too, which is the only signal for a team a user starred before subscribing |
 | `enqueue_viewed_teams.py` | Daily | 2 | Teams a signed-in subscriber opened in the last 36h, GotSport-servable only — admin views excluded, and skips any team already holding a pending user click |
-| `enqueue_yesterday_games.py` | Daily | 2 | One team per yesterday game with a null score — a greedy cover, not both sides — excluding any already scraped today or holding a conflicting queue row |
+| `enqueue_yesterday_games.py` | Daily | 2 | One team per unscored game from the last 3 days — a greedy cover, not both sides — excluding any already scraped today or holding a conflicting queue row |
 | `enqueue_opponent_frontier.py` | Daily | 2 | GotSport-servable teams (an own GotSport id or an approved GotSport alias) that appeared as an opponent in a game saved in the last 7 days and have no scrape of their own this season (a success or partial `team_scrape_log` row since Aug 1); ranking-excluded teams are skipped and teams that failed in the last 7 days wait a week. On a day with none, up to the 1,000 cap of the same window's opponents that we did scrape this season, last 14+ days ago, and that have been sighted again since, as `opponent_frontier_rescrape` |
 | `enqueue_active_teams.py` | Daily | 2 | Teams that played in the last 3 days and that we have not scraped ourselves in 6 days (a GotSport success or partial `team_scrape_log` row, merges resolved) |
 | `enqueue_discovery_teams.py` | Weekly | 3 | Teams with no future games on record |
-| `discover_teams_from_opponents.py` | Weekly | 3 | Teams it newly creates while resolving "Unknown" opponents (run by `unknown-opponent-hygiene-weekly.yml`) |
+| `discover_teams_from_opponents.py` | Daily | 3 | Teams it newly creates while resolving "Unknown" opponents (run by `unknown-opponent-hygiene-weekly.yml`) |
 | `enqueue_safety_net.py` | Weekly | 4 | Never scraped, or not in 90+ days |
 | `enqueue_stranded_merge_fixtures.py` | Operator-run | 2 | Surviving teams whose unplayed fixtures a merge stranded — dry run unless `--execute`, and no workflow runs it |
 | `enqueue_user_interest_teams.py` | Weekly | 1 | Teams a user watchlisted, captured a report card for, or clicked "find missing game" on — skips any team already holding a pending priority-1 row. No workflow runs it; a cloud routine fires the `user-activity-retention-hygiene` skill |
@@ -978,12 +978,13 @@ approved GotSport alias", not on the provider column alone.
 - `drain_queue.py` — **this is the "Help Clear Queue" action** (`clear-queue.yml`).
   Manual only. `--limit` is a total scrape target: it claims queue rows via
   `claim_queue_items` (`FOR UPDATE SKIP LOCKED`), then tops the batch up from the
-  `teams` table through `find_topup_teams`. The top-up skips teams whose
-  `last_scraped_at` falls in the last 14 days, merged-away rows, and teams with no scored game since this season's
-  Aug 1 or the last 75 days, whichever reaches further back. It takes sighted teams
-  first, then teams that played in the last 30 days, then the rest. A sighted team
-  usually waits the full 14 days, because the importer stamps `last_scraped_at` on
-  both teams of every game it saves. Queue claims are parallel-safe; the top-up is
+  `teams` table through `find_topup_teams`. The top-up takes teams not marked scraped
+  in the last 14 days. Because the importer stamps `last_scraped_at` on both teams of
+  every game it saves, it also takes a team sighted since our own last scrape once we
+  have not tried to scrape it ourselves in the last 14 days. It skips merged-away rows,
+  and teams with no scored game since this season's Aug 1 or the last 75 days,
+  whichever reaches further back. It takes sighted teams first, then teams that played
+  in the last 30 days, then the rest. Queue claims are parallel-safe; the top-up is
   not, so run one at a time.
 
 A claimed row is set to `processing` and **nothing ever reclaims it** — there is no
@@ -1059,7 +1060,10 @@ provider and found nothing logs `partial` **and advances `last_scraped_at`**, wh
 block or an unexpected failure logs `error` and **must not** advance it. `scrape_attempts`
 excludes `error` rows, so mapping a transient failure to `partial` would let ten WAF blocks
 retire a live team as never-productive; and stamping the timestamp after a scrape that
-never reached the provider restarts the six-month re-probe clock for free.
+never reached the provider restarts the six-month re-probe clock for free. The exception is a
+GotSport 404 (`TeamNotFoundError`), which logs `error` **and** stamps `last_scraped_at` in both
+drainers. A selector that ignores `error` rows will therefore re-pick a dead page on every run; the
+top-up's own-scrape guard counts every status for this reason.
 
 ---
 

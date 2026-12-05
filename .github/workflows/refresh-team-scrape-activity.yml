@@ -19,6 +19,12 @@ on:
           - 'true'
           - 'false'
 
+# The catch-up in process-missing-games.yml can start this beside a late scheduled
+# run; one runs at a time.
+concurrency:
+  group: refresh-team-scrape-activity
+  cancel-in-progress: false
+
 # No AGE_ROLLOVER_FREEZE gate: this writes activity columns, never an age group.
 env:
   SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

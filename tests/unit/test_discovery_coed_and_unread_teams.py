@@ -281,7 +281,7 @@ def test_a_team_with_its_own_record_is_created_queued_and_linked(run_discovery):
 
 
 def test_a_coed_team_is_created_excluded_and_never_queued(run_discovery):
-    """Linking its games is what keeps it out of next week's export, and the exclusion keeps those
+    """Linking its games is what keeps it out of the next run's export, and the exclusion keeps those
     games out of every ranking. Queued, its scrape would bring in its coed opponents."""
     db, actions = run_discovery(
         report_rows=[_no_match("500002", name_used="Rangers 2015 Red")],
@@ -304,7 +304,7 @@ def test_a_coed_team_is_created_excluded_and_never_queued(run_discovery):
 
 def test_a_coed_team_whose_exclusion_fails_is_not_created_at_all(run_discovery):
     """An approved alias left behind would let every later import link the team's games, and they
-    would count in the next ranking run; next week's run tries again instead."""
+    would count in the next ranking run; the next run tries again instead."""
     db, actions = run_discovery(
         report_rows=[_no_match("500009", name_used="Rangers 2015 Red")],
         gotsport=_GotSport({"500009": _record("Rangers 2015 Red", "Coed")}),

@@ -1,4 +1,4 @@
-"""The weekly unknown-opponent gate holds a record whose gender contradicts the team it would join,
+"""The daily unknown-opponent gate holds a record whose gender contradicts the team it would join,
 whose gender nothing reads, or that GotSport files as Coed.
 
 This drives ``main`` itself: a team stored under the wrong gender is caught only by its names, which
@@ -162,7 +162,7 @@ def test_the_registered_name_is_read_when_the_current_one_states_nothing(run_gat
 
 
 def test_a_record_whose_gender_nothing_reads_is_held(run_gate):
-    """GotSport did not answer and the name states no gender: held a week, not linked. The matcher
+    """GotSport did not answer and the name states no gender: held until the next run, not linked. The matcher
     filled unknown_gender_used from the opponent, as it does in production, and that is not a reading."""
     approved, review = run_gate(
         teams=[_team("blue-boys", "Lou Fusz 2018 Boys Blue", "Male")],
