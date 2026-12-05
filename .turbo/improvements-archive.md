@@ -2118,3 +2118,27 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-11-16
 - **Update (2026-12-04)**: Fixed in `ScopedTeamSelector`: the box shows "Searching your group..." until a search has answered the query and filters on screen (`answeredKey`, set when a search returns or fails, cleared when a search starts or the query drops below two letters), instead of a loading flag the fetch effect set a render late; the panel opens on the trimmed query, so one letter and a space starts no search. Tests record every node the box adds while typing, and cover retyping a query, retrying a failed one, a search cancelled by the same trimmed query, a padded letter and a failed search; each fails with its own guard removed.
 - **Refs**: branch `fix/report-card-search-flash`
+
+### Remove the board's age written with a space, and the gender letter a removed band leaves
+
+- **ID**: IMP-438
+- **Status**: done
+- **Type**: plan
+- **Category**: reliability
+- **Where**: the age forms `cohortForms` reads whole, and `tidyPunctuation`, in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen reference formatter (`data/backups/display_name_review_2026-12-01/formatter/rankings_display_formatter.py`, local), which changes first
+- **Why**: Seen in the 2026-12-04 blind review of untouched boards and counted on all 96,961 live national rows the same day. The board's own age written with a space stays on 39 names ("Radnor Soccer Club U 10 Girls Premier" shows "Radnor SC U 10 Premier"), and a band written straight after a gender letter leaves the letter on 14 ("Monroe United - G(16/17)" shows "Monroe Township SC United - G"). An age band that holds the board's age ("U9/U10") is a multi-age label the formatter keeps on purpose and is not part of this.
+- **Noted**: 2026-12-04
+- **Update (2026-12-05)**: The board's own age written with a space ("U 10", "GU 12") is now read as U10 and goes, and the board's gender letter before a bracketed band ("G(16/17)", "B (15/16)") goes with the band. 51 of 96,961 live names change, none on the club line.
+- **Refs**: branch `fix/rankings-name-age-leftovers`
+
+### Make the site's and the reference's multi-age checks agree on look-alike letters
+
+- **ID**: IMP-439
+- **Status**: done
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `MULTI_AGE` in `frontend/lib/rankingsDisplayName.ts`, and `MULTI_AGE` in the frozen reference formatter (`data/backups/display_name_review_2026-12-01/formatter/rankings_display_formatter.py`, local), which changes first
+- **Why**: The reference compiles `MULTI_AGE` with `re.I`, so its `(?![A-Za-z0-9])` also refuses İ, ı, ſ and K; the site's pattern is case-sensitive, so after a digit followed by one of those letters the two disagree. A made-up "Hawks U11 / 9ıBlue" (Rush SC, TN U11 boys) shows "Rush SC Hawks U11 / 9ıBlue" on the site and "Rush SC Hawks / 9ıBlue" in the reference (both checked 2026-12-04). It predates IMP-432, and none of the 7,139 reviewed rows has the shape. IMP-432 settled the same class for the programme-word match by making it ASCII-only in the reference and porting that.
+- **Noted**: 2026-12-04
+- **Update (2026-12-05)**: `MULTI_AGE` in the reference now matches ASCII letters only, with no `re.I`, as the site does; the site needed no change. The look-alike probes now agree 64 of 64.
+- **Refs**: branch `fix/rankings-name-age-leftovers`

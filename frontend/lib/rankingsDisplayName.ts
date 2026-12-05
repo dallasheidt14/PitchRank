@@ -536,6 +536,11 @@ function cohortRules(age: number, gender: Gender, season: number): CohortRules {
     [pattern(`(?<![A-Za-z0-9])([BGbg]?[Uu]-?${age})([A-Z]{2,4})(?![A-Za-z0-9])`, 'g'), '$1 $2'],
     // the board's age written backwards (12U, 12uG, G12U), not inside 11/12UG
     [pattern(`(?<![A-Za-z0-9/-])${gl}?${age}[Uu]${gl}?(?![A-Za-z0-9])`, 'g'), `U${age}`],
+    // the board's age written with a space ("U 10"): read whole, as U10
+    [pattern(`(?<![A-Za-z0-9])(?<lead>${gl}?[Uu]) +${age}(?![0-9])`, 'g'), `$<lead>${age}`],
+    // the board's gender letter before a bracketed band ("G(16/17)", "B (15/16)"): a tagged band, read as G16/17, so the
+    // letter goes with the years
+    [pattern(String.raw`(?<![A-Za-z0-9])(${gl}) *\( *(${twoDigitYears} *[-/] *${twoDigitYears}) *\)`, 'g'), '$1$2'],
     [SAME_TAG_BAND, '$1$2$3$4'],
     [pattern(`(?<![A-Za-z0-9])([BGbg]?[Uu]-?${age}[BGbg]?)['’]?s(?![A-Za-z0-9])`, 'g'), '$1'],
     genderForm,
