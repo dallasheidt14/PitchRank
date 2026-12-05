@@ -100,7 +100,7 @@ const FRESH_FORMS: Case[] = [
   ['NSC - BU10A - Isaman', 'Northshore Select Club', ['WA', 10, 'Male'], 'Northshore Select Club A - Isaman'],
   ['Surrey FC SELECTS 17M', 'Surrey FC Pegasus', ['WA', 10, 'Male'], 'Surrey FC Pegasus SELECTS'],
   ["Juventus '09", 'New Paltz Travel Soccer', ['NY', 19, 'Male'], 'New Paltz Travel Soccer Juventus'],
-  ["Black Conshy '13/'14 (G) *", 'FC Delco', ['PA', 13, 'Female'], 'FC Delco Black Conshy *'],
+  ["Black Conshy '13/'14 (G) *", 'FC Delco', ['PA', 13, 'Female'], 'FC Delco Black Conshy'],
   ['WSC Crush 15 Boys Black', 'Woodside SC', ['CA', 12, 'Male'], 'Woodside SC Crush Black'],
   ['Mount Rainier FC - B16/17 Red', 'Mt. Rainier Futbol Club', ['WA', 10, 'Male'], 'Mt. Rainier FC Red'],
   ['NFA 5280 Red Team', 'NFA FK 5280', ['CO', 16, 'Female'], 'NFA FK 5280 Red Team'],
@@ -305,6 +305,127 @@ const ROUND5_RULES_LEAVE_ALONE: Case[] = [
   ['Blue- Boys Club Hawks', 'Blue- Boys Club', ['TX', 12, 'Male'], 'Blue Boys Club Hawks'], // the club, dash tidied
 ];
 
+// ---- leftover year punctuation, end marks, and a programme word after the club's initials
+const ROUND6_LEFTOVERS_GO: Case[] = [
+  ['TSC U13 Boys_Johnson (24-25)', 'Topton Soccer Club', ['PA', 15, 'Male'], 'Topton SC U13 Johnson (24-25)'],
+  ['Hawks U12 _Águilas', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Águilas'],
+  ['Café- Hawks U12', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Café Hawks'],
+  // an apostrophe, period or backslash a removed year leaves standing alone
+  ["PSC Spurs 11/12'", 'Pittsgrove Soccer Club', ['NJ', 15, 'Male'], 'Pittsgrove SC Spurs'],
+  ['Real FC Diablitos Elite N1 B2014/2013.', 'Real Futbol Club', ['PA', 13, 'Male'], 'Real FC Diablitos Elite N1'],
+  ['Wolfpack FC 2012\\11 Boys', 'Alliance FC', ['PA', 15, 'Male'], 'Alliance FC Wolfpack FC'],
+  // a year written with a left curly quote, alone or in a band
+  ['Las Vegas Alliance FC ‘17', 'Las Vegas Alliance FC', ['NV', 10, 'Male'], 'Las Vegas Alliance FC'],
+  ['Hawks ‘15/‘16 Blue', 'Rush SC', ['TN', 11, 'Male'], 'Rush SC Hawks Blue'],
+  // a "+" written onto the club's own word ("90+" for 90+ Project SC)
+  ['90+ G16-17 Carper', '90+ Project SC', ['WA', 10, 'Female'], '90+ Project SC Carper'],
+  // marks standing at the end of the name: decoration
+  ["Black Conshy '16/'17 (G) *", 'FC Delco', ['PA', 10, 'Female'], 'FC Delco Black Conshy'],
+  ['MONARCHY FC 2016-2017B >', 'Monarchy FC', ['TX', 10, 'Male'], 'Monarchy FC'],
+  ['Torpedoes GU10 Red 1 ~ ~ ~', 'Torpedoes SC', ['NJ', 10, 'Female'], 'Torpedoes SC Red 1'],
+  ['GR SPURS 12U*', 'GREEN RIVER SPURS', ['WY', 12, 'Male'], 'GREEN RIVER SPURS'],
+  // the club written as its initials, then the age, then the squad's programme: the programme word stays
+  ['GSA U11 Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  // ways a registration writes the cohort marker between the initials and the programme, as written (‘16, 2016/U11)
+  // or as cohortForms reads it
+  ['GSA ‘16 Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  [
+    'GSA 2016/U11 Academy I Green',
+    'Global Sports Academy',
+    ['ID', 11, 'Female'],
+    'Global Sports Academy Academy I Green',
+  ],
+  ['GSA G2015 Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  [
+    'GSA 2015/16 Academy I Green',
+    'Global Sports Academy',
+    ['ID', 11, 'Female'],
+    'Global Sports Academy Academy I Green',
+  ],
+  ['GSA U11G Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  ['GSA U-11 Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  ['GSA (U11) Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  [
+    'GSA - U11 - Academy I Green',
+    'Global Sports Academy',
+    ['ID', 11, 'Female'],
+    'Global Sports Academy Academy I Green',
+  ],
+  ['GSA U11_Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  ['GSA GU11 Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  ['GSA 11U Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy Academy I Green'],
+  ['PSP U12 Premier Blue', 'Pacific Soccer Premier', ['WA', 12, 'Male'], 'Pacific Soccer Premier Premier Blue'],
+  ['NSS U12 Select Blue', 'North Sound Select', ['WA', 12, 'Male'], 'North Sound Select Select Blue'],
+  // Academy is not skipped as an organisation word inside a club that has no Academy
+  [
+    'Alabama FC U11B Academy South White',
+    'Alabama FC South',
+    ['AL', 11, 'Male'],
+    'Alabama FC South Academy South White',
+  ],
+  [
+    'Alabama FC U11B Academia South White',
+    'Alabama FC South',
+    ['AL', 11, 'Male'],
+    'Alabama FC South Academia South White',
+  ],
+  // accented letters across the range; a curly quote standing alone; an end mark the final strip exposes
+  ['Hawks U12 _Łódź', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Łódź'],
+  ['Müllerø- Hawks U12', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Müllerø Hawks'],
+  ['PSC Spurs ‘2011', 'Pittsgrove Soccer Club', ['NJ', 15, 'Male'], 'Pittsgrove SC Spurs'],
+  ['Hawks 16/17’ Blue', 'Rush SC', ['TN', 10, 'Male'], 'Rush SC Hawks Blue'],
+  ['Hawks ~ U11.', 'Rush SC', ['ID', 11, 'Female'], 'Rush SC Hawks'],
+  ['Hawks Premier ~ |', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks Premier'],
+  ['Hawks ~ , ~', 'Rush SC', ['TN', 12, 'Male'], 'Rush SC Hawks'],
+];
+
+const ROUND6_RULES_LEAVE_ALONE: Case[] = [
+  ['Spirit FC + Bowling', 'Broken Arrow Soccer Club', ['OK', 11, 'Male'], 'Broken Arrow SC Spirit FC + Bowling'],
+  ['Claremore SC - Raptors +', 'Claremore SC', ['OK', 11, 'Male'], 'Claremore SC Raptors +'], // only * ~ > end marks go
+  ['Cupertino FC Flames Blue**', 'Cupertino FC', ['CA', 12, 'Male'], 'Cupertino FC Flames Blue**'], // glued to the word: part of the name
+  ['JUSA Select ~ Oftellie B-2014', 'JUSA', ['TX', 13, 'Male'], 'JUSA Select ~ Oftellie B'], // mid-name
+  ['Teton FC U11 Girls • Lund', 'Teton FC', ['ID', 11, 'Female'], 'Teton FC • Lund'], // separators stay
+  [
+    'Sting CC Academy GU10 | Houliston',
+    'Sting Corpus Christi',
+    ['TX', 10, 'Female'],
+    'Sting Corpus Christi Academy | Houliston',
+  ],
+  ["Hawks 'N' Roll", 'Rush SC', ['TN', 12, 'Male'], "Rush SC Hawks 'N' Roll"],
+  // the second Academy only spells the club again
+  ['UFA Academy B2016/17 Premier', 'United Futbol Academy', ['GA', 10, 'Male'], 'United Futbol Academy Premier'],
+  ['G2016/2017 Academy', 'Brooklyn United Academy', ['NY', 10, 'Female'], 'Brooklyn United Academy'],
+  ['Boys U13 Academy', 'FC-1 Academy', ['NJ', 13, 'Male'], 'FC-1 Academy'], // Boys: not initials
+  ['TBU U11 United Blue', 'Tampa Bay United', ['FL', 11, 'Male'], 'Tampa Bay United Blue'], // not a programme
+  [
+    'GSA U11 Academy Academy Blue',
+    'Global Sports Academy',
+    ['ID', 11, 'Female'],
+    'Global Sports Academy Academy Blue', // only the copy right after the club
+  ],
+  // Academy is skipped where it is the club's own word (whole, or inside SA)
+  ['Chivas Academy LA B2016', 'Chivas Soccer Academy LA', ['CA', 11, 'Male'], 'Chivas SA LA'],
+  ['Academy Hawks U12 Blue', 'Hawks Academy', ['TN', 12, 'Male'], 'Hawks Academy Blue'],
+  ['Academia Hawks U12 Blue', 'Hawks Academia', ['TN', 12, 'Male'], 'Hawks Academia Blue'],
+  // the initials, the marker and the programme word are ASCII letters and digits; the initials are followed by a space
+  ['GSA-U11 Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy I Green'],
+  ['GſA U11 Academy I Green', 'Global Sports Academy', ['ID', 11, 'Female'], 'Global Sports Academy I Green'],
+  ['Elite GSE U11 Elİte Green', 'Global Sports Elite', ['ID', 11, 'Female'], 'Global Sports Elite Elİte Green'],
+  ['Elite GSE ١١ Elite Green', 'Global Sports Elite', ['ID', 11, 'Female'], 'Global Sports Elite ١١ Elite Green'],
+  [
+    'GSA Academy I Green 9İGSA U11 Academy',
+    'Global Sports Academy',
+    ['ID', 11, 'Female'],
+    'Global Sports Academy Academy I Green 9İ Academy',
+  ],
+  [
+    'GSA Academy I Green 1GSA U11 Academy',
+    'Global Sports Academy',
+    ['ID', 11, 'Female'],
+    'Global Sports Academy I Green 1GSA Academy', // initials glued to a digit
+  ],
+];
+
 // ---- years: birth years and class years off; club numbers, seasons and other boards' class years stay
 const YEARS: [name: string, club: string, board: Board, season: number, want: string][] = [
   ['Chesapeake United SC 2016B Black', 'Chesapeake United SC', ['VA', 12, 'Male'], 2026, 'Chesapeake United SC Black'],
@@ -354,6 +475,8 @@ const LABEL_CASES: [string, Case[]][] = [
   ['second pass rules leave these alone', SECOND_PASS_LEAVE_ALONE],
   ['removals leave no punctuation', REMOVALS_LEAVE_NO_PUNCTUATION],
   ['round 5 rules leave these alone', ROUND5_RULES_LEAVE_ALONE],
+  ['round 6 leftovers go', ROUND6_LEFTOVERS_GO],
+  ['round 6 rules leave these alone', ROUND6_RULES_LEAVE_ALONE],
 ];
 
 for (const [title, cases] of LABEL_CASES) {
@@ -589,8 +712,8 @@ describe('programme words survive formatting', () => {
   const withProgramme = ALL_ORDINARY.filter(([name]) => hasProgramme(name));
 
   it('covers every ordinary case, and every one with a programme word', () => {
-    expect(ALL_ORDINARY.length).toBe(145);
-    expect(withProgramme.length).toBe(40);
+    expect(ALL_ORDINARY.length).toBe(202);
+    expect(withProgramme.length).toBe(71);
   });
 
   it.each(withProgramme)('%s', (name, club, board) => {
