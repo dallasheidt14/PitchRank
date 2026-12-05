@@ -3216,16 +3216,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: The hub headline counts U12 only ("(U12 division)"), and `get_*_rankings_count` also counts 'Not Enough Ranked Games' teams. Owner, 2026-11-16: show ranked teams only, to match the home page (Arizona ranks 841 boys across all ages). `api.getActiveRankingsCount` already counts ranked teams: one all-ages call per gender nationally, one call per age for a state. Eighteen per-age national counts at once timed out under the anon role and blanked the hub's previews (smoke test 2026-11-16).
 - **Noted**: 2026-11-16
 
-### Report card team search flashes "No teams matching" when the second letter is typed
-
-- **ID**: IMP-403
-- **Status**: open
-- **Type**: direct
-- **Category**: reliability
-- **Where**: the scoped-results fetch effect and results panel in `ScopedTeamSelector` (`frontend/components/ScopedTeamSelector.tsx`)
-- **Why**: When the deferred query reaches two characters, `isLoading` is still false and `results` empty, so one render (~15 ms, every run in a 2026-11-16 smoke test) shows the empty state before the fetch effect sets loading. Distinct from the cancelled-request `.finally` race fixed on `fix/site-quick-wins-1116`. Owner chose to log rather than fix it there.
-- **Noted**: 2026-11-16
-
 ### Relabel duplicate check misses a copy named like GotSport's current name
 
 - **ID**: IMP-404
@@ -3881,26 +3871,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: In a workflow with several crons (today Compare Live Monitoring and the job check itself), a failed run is cleared only when a later counted run succeeded every step name that failed. A fix that renames the failed step, edits an unnamed `run:` step's first line or bumps an action's version (GitHub names unnamed steps `Run <first line>` / `Run <action>@<ref>`) leaves the old name in no later run, so the failure stays on every email until it leaves the 15-day history. Treating an absent name as cleared would instead let a daily capture clear a renamed Monday-review failure, so the rule needs a decision.
 - **Noted**: 2026-12-03
 
-### Tidy the punctuation the rankings name formatter still leaves after IMP-425
-
-- **ID**: IMP-431
-- **Status**: open
-- **Type**: plan
-- **Category**: reliability
-- **Where**: `tidy`, `tidyPunctuation` and `dropRosterGenderWord` in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
-- **Why**: Left after IMP-425. An underscore is left when the roster-word step removes Boys/Girls after `tidy` has run: "TSC U13 Boys_Johnson (24-25)" shows "Topton SC U13 _Johnson (24-25)", 1 of 96,961 live national rows on 2026-12-04. A "*" left by a removed age stays ("GR SPURS 12U*" shows "GREEN RIVER SPURS *"), and so does a registration's own "•" ("Teton FC U11 Girls • Lund" shows "Teton FC • Lund"; whether a written bullet should go is the owner's call); both were found in the 2026-12-04 blind review of untouched boards. A dash or underscore next to an accented letter is not tidied, because the rules read `[A-Za-z0-9]`: a made-up "Hawks U12 _Águilas" keeps its "_" (no live row has one).
-- **Noted**: 2026-12-04
-
-### Keep a programme word that the club's name also ends with
-
-- **ID**: IMP-432
-- **Status**: open
-- **Type**: investigate
-- **Category**: reliability
-- **Where**: the club-run and repeated-word steps of `rankingsName` (`clubAndSquad`, `dedupe`) in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen Python reference formatter, which changes first
-- **Why**: The 2026-12-04 blind review of untouched boards found one identity failure in its 276 ordinary rows, and it predates IMP-425. "GSA U11 Academy I Green" stored under the club Global Sports Academy shows "Global Sports Academy I Green", so the Academy squad reads like the club's other team ("GSA U11G Green 2" shows "Global Sports Academy Green 2"). The owner's release criterion treats a lost programme word as a failure.
-- **Noted**: 2026-12-04
-
 ### Let the vetted club-name applier fill a blank club
 
 - **ID**: IMP-433
@@ -3929,6 +3899,45 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: performance
 - **Where**: `GameHistoryMatcher._validate_team_age_group` in `src/models/game_matcher.py`, reached from `_match_by_provider_id` (and so from `MlsNextKitmanGameMatcher._match_team`)
 - **Why**: It runs one `teams` `age_group, gender` query per call with no cache. The 2026-12-04 MLS NEXT import (21,498 rows) made 21,537 of them at about 0.1 s each, and its import step took 54.5 of the job's 60 minutes (8 the week before), so the job timeout went to 120 as a stopgap. The check only reads, so a per-run dict keyed by `team_id_master` would make it one query per team.
+- **Noted**: 2026-12-04
+
+### Keep the home page's Recent Movers through a failed refresh instead of caching an empty box
+
+- **ID**: IMP-436
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the movers `try`/`catch` around `api.getRankings` in `Home` in `frontend/app/page.tsx`
+- **Why**: `movers7d`/`movers30d` stay empty when `api.getRankings` throws, the page is ISR (`revalidate = 3600`) and `RecentMovers` only renders the lists it is handed, so a refresh whose lookup times out caches "No significant rank changes in the past 7 days" for an hour. `/` is prerendered at build, where the movers RPC can time out and there is no earlier page to keep, so the fix is to log, then rethrow unless `NEXT_PHASE` is `phase-production-build` (the board page's rule). The stats catch can stay, since `HomeStats` falls back to fixed numbers. Not seen recently: Vercel's runtime-error log, which records this catch's `console.error` line, showed nothing for `/` in the 7 days to 2026-12-04.
+- **Noted**: 2026-12-04
+
+### Animate the board row's tap shrink, which Tailwind v4 snaps
+
+- **ID**: IMP-437
+- **Status**: open
+- **Type**: direct
+- **Category**: readability
+- **Where**: the row `Link` className in `RankingsRow` in `frontend/components/RankingsTable.tsx` (`active:scale-[0.997]` with `transition-[background-color,box-shadow,opacity,transform]`)
+- **Why**: Tailwind v4's `scale-*` utilities set the CSS `scale` property, not `transform` (checked in the installed tailwindcss 4.2.2 dist, 2026-12-04), so the arbitrary transition list never animates the press shrink and it snaps. Name `scale` in the list instead of `transform`.
+
+### Remove the board's age written with a space, and the gender letter a removed band leaves
+
+- **ID**: IMP-438
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: the age forms `cohortForms` reads whole, and `tidyPunctuation`, in `frontend/lib/rankingsDisplayName.ts`, mirrored in the frozen reference formatter (`data/backups/display_name_review_2026-12-01/formatter/rankings_display_formatter.py`, local), which changes first
+- **Why**: Seen in the 2026-12-04 blind review of untouched boards and counted on all 96,961 live national rows the same day. The board's own age written with a space stays on 39 names ("Radnor Soccer Club U 10 Girls Premier" shows "Radnor SC U 10 Premier"), and a band written straight after a gender letter leaves the letter on 14 ("Monroe United - G(16/17)" shows "Monroe Township SC United - G"). An age band that holds the board's age ("U9/U10") is a multi-age label the formatter keeps on purpose and is not part of this.
+- **Noted**: 2026-12-04
+
+### Make the site's and the reference's multi-age checks agree on look-alike letters
+
+- **ID**: IMP-439
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `MULTI_AGE` in `frontend/lib/rankingsDisplayName.ts`, and `MULTI_AGE` in the frozen reference formatter (`data/backups/display_name_review_2026-12-01/formatter/rankings_display_formatter.py`, local), which changes first
+- **Why**: The reference compiles `MULTI_AGE` with `re.I`, so its `(?![A-Za-z0-9])` also refuses İ, ı, ſ and K; the site's pattern is case-sensitive, so after a digit followed by one of those letters the two disagree. A made-up "Hawks U11 / 9ıBlue" (Rush SC, TN U11 boys) shows "Rush SC Hawks U11 / 9ıBlue" on the site and "Rush SC Hawks / 9ıBlue" in the reference (both checked 2026-12-04). It predates IMP-432, and none of the 7,139 reviewed rows has the shape. IMP-432 settled the same class for the programme-word match by making it ASCII-only in the reference and porting that.
 - **Noted**: 2026-12-04
 
 ### Correct the stated purpose of the FAQ markup now that Google dropped FAQ rich results
