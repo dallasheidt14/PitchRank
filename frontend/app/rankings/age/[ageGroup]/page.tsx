@@ -181,9 +181,14 @@ export default async function AgeGroupPage({ params }: AgeGroupPageProps) {
             {ageDisplay} Soccer Rankings
           </h1>
           <p className="text-muted-foreground text-base sm:text-lg">National {ageDisplay} youth soccer rankings</p>
-          <p className="text-sm text-muted-foreground mt-2">
-            {totalBoys.toLocaleString()} Boys teams • {totalGirls.toLocaleString()} Girls teams
-          </p>
+          {/* getRankingsCount returns 0 when the lookup fails, so a zero is hidden rather than shown. */}
+          {(totalBoys > 0 || totalGirls > 0) && (
+            <p className="text-sm text-muted-foreground mt-2">
+              {totalBoys > 0 && `${totalBoys.toLocaleString()} Boys teams`}
+              {totalBoys > 0 && totalGirls > 0 && ' • '}
+              {totalGirls > 0 && `${totalGirls.toLocaleString()} Girls teams`}
+            </p>
+          )}
         </div>
 
         {/* Age Navigation */}

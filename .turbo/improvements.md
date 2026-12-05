@@ -3948,3 +3948,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the row `Link` className in `RankingsRow` in `frontend/components/RankingsTable.tsx` (`active:scale-[0.997]` with `transition-[background-color,box-shadow,opacity,transform]`)
 - **Why**: Tailwind v4's `scale-*` utilities set the CSS `scale` property, not `transform` (checked in the installed tailwindcss 4.2.2 dist, 2026-12-04), so the arbitrary transition list never animates the press shrink and it snaps. Name `scale` in the list instead of `transform`.
 - **Noted**: 2026-12-04
+
+### Let the hub team-count lookup report a failure instead of 0
+
+- **ID**: IMP-438
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `getRankingsCount` in `frontend/lib/api.ts`; its callers `AgeGroupPage` (`frontend/app/rankings/age/[ageGroup]/page.tsx`) and `StateOverviewPage` (`frontend/app/rankings/[region]/page.tsx`)
+- **Why**: It returns 0 on every failure path (state RPC, national RPC, `rankings_view` fallback), while its sibling `getActiveRankingsCount` returns null so callers can tell a failed lookup from a real zero. Both callers hide a zero with their own `> 0` guard, so a new caller that forgets it prints "0 Boys teams" whenever the lookup times out (the national count failed 451 of 864 calls on 2026-12-04, in bursts during page rebuilds). Return `number | null` and hide on `null`. IMP-402 would move `StateOverviewPage` to `getActiveRankingsCount`, leaving `AgeGroupPage` as the only caller. Owner chose to note it rather than widen the fast-boards count PR (2026-12-04).
+- **Noted**: 2026-12-04

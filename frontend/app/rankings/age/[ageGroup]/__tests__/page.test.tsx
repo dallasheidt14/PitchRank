@@ -112,6 +112,31 @@ describe('AgeGroupPage', () => {
     expect(teamLinks.every((el) => (el.props as { prefetch?: unknown }).prefetch === false)).toBe(true);
   });
 
+  it.each([
+    [6170, 3021, '6,170 Boys teams • 3,021 Girls teams'],
+    [6170, 0, '6,170 Boys teams'],
+    [0, 3021, '3,021 Girls teams'],
+    [0, 0, null],
+  ])('shows %i boys and %i girls as %j, leaving out a count that came back zero', async (boys, girls, line) => {
+    const countFor = async (_region?: string | null, _age?: string, gender?: string | null) =>
+      gender === 'M' ? boys : gender === 'F' ? girls : NaN;
+    vi.mocked(api.getRankingsCount).mockImplementationOnce(countFor).mockImplementationOnce(countFor);
+
+    const countLines = flatten(await render('u12'))
+      .filter(
+        (el) =>
+          el.type === 'p' && (el.props as { className?: unknown }).className === 'text-sm text-muted-foreground mt-2'
+      )
+      .map((el) =>
+        [(el.props as { children?: unknown }).children]
+          .flat()
+          .filter((c) => typeof c === 'string' || typeof c === 'number')
+          .join('')
+      );
+
+    expect(countLines).toEqual(line === null ? [] : [line]);
+  });
+
   it('links U17 straight on to U19 and never to the U18 page', async () => {
     const links = ageLinks(flatten(await render('u17')));
 
