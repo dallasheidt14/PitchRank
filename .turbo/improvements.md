@@ -3889,6 +3889,45 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `load_vetted` raises when an entry's `from_club` is empty or null, so one blank-club team stops the whole file, and the write guard cannot match NULL anyway. The `--revert` branch skips `load_vetted`, so a log row with an empty `from_club` would be written back as an empty string, not NULL. On 2026-12-04 one of 40 owner-typed club fixes had a blank club and needed a hand-guarded SQL update and a hand-written log, the workaround the `normalizing-club-names` skill now documents. Accept a null `from_club`, guard that write with `.is_("club_name", "null")`, and have `--revert` write NULL back under a guard on the written value.
 - **Noted**: 2026-12-04
 
+### Key the MLS NEXT Kitman club tables by Kitman club id, not club name
+
+- **ID**: IMP-434
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `club_state_or_blank` and `plays_up` in `src/models/mlsnext_kitman_keys.py`, reading `config/mlsnext_kitman_club_states.json` and `config/mlsnext_kitman_play_up_clubs.json`
+- **Why**: Both look a club up by its exact Kitman name, and Kitman renames clubs: on 2026-12-04 "Columbus Crew" became "Columbus Crew SC", which held the club's new U15 HD squad for a missing state. A rename of a play-up club (San Jose Earthquakes is the only one) would turn `plays_up` false, so `team_ages_for_squad` stops accepting its one-board-younger teams and its games stop matching, with no hold to show it. `squads.csv` already carries `club_id`.
+- **Noted**: 2026-12-04
+
+### Cache the importer's team age check for the run
+
+- **ID**: IMP-435
+- **Status**: open
+- **Type**: direct
+- **Category**: performance
+- **Where**: `GameHistoryMatcher._validate_team_age_group` in `src/models/game_matcher.py`, reached from `_match_by_provider_id` (and so from `MlsNextKitmanGameMatcher._match_team`)
+- **Why**: It runs one `teams` `age_group, gender` query per call with no cache. The 2026-12-04 MLS NEXT import (21,498 rows) made 21,537 of them at about 0.1 s each, and its import step took 54.5 of the job's 60 minutes (8 the week before), so the job timeout went to 120 as a stopgap. The check only reads, so a per-run dict keyed by `team_id_master` would make it one query per team.
+- **Noted**: 2026-12-04
+
+### Keep the home page's Recent Movers through a failed refresh instead of caching an empty box
+
+- **ID**: IMP-436
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the movers `try`/`catch` around `api.getRankings` in `Home` in `frontend/app/page.tsx`
+- **Why**: `movers7d`/`movers30d` stay empty when `api.getRankings` throws, the page is ISR (`revalidate = 3600`) and `RecentMovers` only renders the lists it is handed, so a refresh whose lookup times out caches "No significant rank changes in the past 7 days" for an hour. `/` is prerendered at build, where the movers RPC can time out and there is no earlier page to keep, so the fix is to log, then rethrow unless `NEXT_PHASE` is `phase-production-build` (the board page's rule). The stats catch can stay, since `HomeStats` falls back to fixed numbers. Not seen recently: Vercel's runtime-error log, which records this catch's `console.error` line, showed nothing for `/` in the 7 days to 2026-12-04.
+- **Noted**: 2026-12-04
+
+### Animate the board row's tap shrink, which Tailwind v4 snaps
+
+- **ID**: IMP-437
+- **Status**: open
+- **Type**: direct
+- **Category**: readability
+- **Where**: the row `Link` className in `RankingsRow` in `frontend/components/RankingsTable.tsx` (`active:scale-[0.997]` with `transition-[background-color,box-shadow,opacity,transform]`)
+- **Why**: Tailwind v4's `scale-*` utilities set the CSS `scale` property, not `transform` (checked in the installed tailwindcss 4.2.2 dist, 2026-12-04), so the arbitrary transition list never animates the press shrink and it snaps. Name `scale` in the list instead of `transform`.
+
 ### Remove the board's age written with a space, and the gender letter a removed band leaves
 
 - **ID**: IMP-436

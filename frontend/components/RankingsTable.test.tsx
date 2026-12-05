@@ -5,10 +5,24 @@ import { renderToString } from 'react-dom/server';
 import { makeRankingRow } from '@/test/fixtures';
 import type { RankingRow } from '@/types/RankingRow';
 
-const { mockUseRankings, mockTrackSortUsed } = vi.hoisted(() => ({
+const { mockUseRankings, mockTrackSortUsed, linkProps } = vi.hoisted(() => ({
   mockUseRankings: vi.fn(),
   mockTrackSortUsed: vi.fn(),
+  linkProps: [] as Array<Record<string, unknown>>,
 }));
+
+// Next prefetches only in production builds, so the prop Link receives is all a test can check.
+vi.mock('next/link', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('next/link')>();
+  const { createElement } = await import('react');
+  return {
+    ...actual,
+    default: (props: Record<string, unknown>) => {
+      linkProps.push(props);
+      return createElement(actual.default, props as unknown as React.ComponentProps<typeof actual.default>);
+    },
+  };
+});
 
 vi.mock('@/hooks/useRankings', () => ({
   useRankings: mockUseRankings,
@@ -188,6 +202,7 @@ afterEach(async () => {
   container = null;
   mockUseRankings.mockReset();
   mockTrackSortUsed.mockReset();
+  linkProps.length = 0;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -230,6 +245,14 @@ describe('RankingsTable', () => {
 
     expect(rows()).toHaveLength(100);
     expect(caption()).toBe('Showing 100 of 250 matches');
+  });
+
+  it("does not prefetch the rows' team pages, which a signed-out visitor is only redirected from", async () => {
+    await renderTable(cohort(3));
+
+    const rowLinks = linkProps.filter((props) => String(props['data-testid']).startsWith('rankings-row-'));
+    expect(rowLinks.length).toBeGreaterThanOrEqual(3);
+    expect(rowLinks.every((props) => props.prefetch === false)).toBe(true);
   });
 
   it('links a girls row to the girls board', async () => {

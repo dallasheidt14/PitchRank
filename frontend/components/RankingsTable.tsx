@@ -146,6 +146,9 @@ const RankingsRow = memo(
     return (
       <Link
         href={href}
+        // Next's route prefetch would request every visible row's team page, which without premium is only the redirect
+        // to /upgrade.
+        prefetch={false}
         draggable={false}
         data-index={index}
         data-testid={`rankings-row-${index}`}

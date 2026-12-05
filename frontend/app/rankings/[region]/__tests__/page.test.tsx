@@ -43,3 +43,28 @@ describe('StateOverviewPage', () => {
     expect(new Set(names)).toEqual(new Set(['Next Level Soccer Southeast Black']));
   });
 });
+
+describe('StateOverviewPage team links', () => {
+  it("does not prefetch the previewed teams' pages, which a signed-out visitor is only redirected from", async () => {
+    vi.mocked(api.getRankings).mockResolvedValue([
+      {
+        team_id_master: 'team-1',
+        team_name: 'Futboltech U12 Liverpool',
+        club_name: 'Futboltech',
+        state: 'NJ',
+        age: 12,
+        gender: 'M',
+        last_calculated: '2026-11-30T12:00:00Z',
+        power_score_final: 0.5,
+        rank_in_cohort_final: 1,
+      },
+    ] as Awaited<ReturnType<typeof api.getRankings>>);
+
+    const teamLinks = flatten(await StateOverviewPage({ params: Promise.resolve({ region: 'az' }) })).filter((el) =>
+      String((el.props as { href?: unknown }).href).startsWith('/teams/')
+    );
+
+    expect(teamLinks).toHaveLength(6);
+    expect(teamLinks.every((el) => (el.props as { prefetch?: unknown }).prefetch === false)).toBe(true);
+  });
+});
