@@ -2082,3 +2082,15 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-12-02
 - **Update (2026-12-04)**: Fixed in `tidyPunctuation`, the `classYears` patterns in `cohortRules` and `dropRosterGenderWord` (`frontend/lib/rankingsDisplayName.ts`), and in the reference formatter: empty or unmatched brackets, a lone `'s`, a dash or underscore with a word on one side and a space on the other (also one a registration wrote, e.g. "Blue- Foxes"), and the "Class of" before a removed class year now go. Of the 96,961 live national rows, the names with these defects fell from 687 to 1 (IMP-431), and 686 names changed: 665 punctuation only, 14 a lone "'s", 7 a Boys/Girls that a glued dash had hidden from the roster-word rule; no club line changed. "VISTA" stays dropped: it is the stored umbrella's initials, and the line keeps the team's own club (owner, 2026-12-04). Checked the owner's way: rules frozen before fetching 17 untouched boards (282 rows), all read blind; 275 of the 276 ordinary rows keep club, programme and squad (the other 6 are MLS NEXT rows, whose names stay exactly as before), and the one failure predates this change (IMP-432); programme check unchanged; Python and TypeScript identical on 6,818 reviewed rows and 80,000 fuzz cases.
 - **Refs**: branch `fix/rankings-name-punctuation`
+
+### Report card team search flashes "No teams matching" when the second letter is typed
+
+- **ID**: IMP-403
+- **Status**: done
+- **Type**: direct
+- **Category**: reliability
+- **Where**: the scoped-results fetch effect and results panel in `ScopedTeamSelector` (`frontend/components/ScopedTeamSelector.tsx`)
+- **Why**: When the deferred query reaches two characters, `isLoading` is still false and `results` empty, so one render (~15 ms, every run in a 2026-11-16 smoke test) shows the empty state before the fetch effect sets loading. Distinct from the cancelled-request `.finally` race fixed on `fix/site-quick-wins-1116`. Owner chose to log rather than fix it there.
+- **Noted**: 2026-11-16
+- **Update (2026-12-04)**: Fixed in `ScopedTeamSelector`: the box shows "Searching your group..." until a search has answered the query and filters on screen (`answeredKey`, set when a search returns or fails, cleared when a search starts or the query drops below two letters), instead of a loading flag the fetch effect set a render late; the panel opens on the trimmed query, so one letter and a space starts no search. Tests record every node the box adds while typing, and cover retyping a query, retrying a failed one, a search cancelled by the same trimmed query, a padded letter and a failed search; each fails with its own guard removed.
+- **Refs**: branch `fix/report-card-search-flash`
