@@ -68,7 +68,7 @@ export async function generateMetadata({ params }: RankingsPageProps): Promise<M
     const locationText = isNational ? 'National' : getStateName(region);
 
     const title = `${locationText} ${formattedAgeGroup} ${formattedGender} Soccer Rankings | PitchRank`;
-    const description = `${locationText} ${formattedAgeGroup} ${formattedGender} youth soccer rankings — see where your team stands. Browse top-ranked clubs, compare PowerScores, and track weekly changes. Free, updated every Monday.`;
+    const description = `${locationText} ${formattedAgeGroup} ${formattedGender} youth soccer rankings — see where your team stands. Browse top-ranked teams, compare PowerScores, and track weekly changes. Free, updated every Monday.`;
 
     return {
       title,
@@ -160,6 +160,24 @@ export default async function RankingsPage({ params }: RankingsPageProps) {
   const isNational = region.toLowerCase() === 'national';
   const locationText = isNational ? 'National' : getStateName(region);
 
+  const leader = topTeams[0];
+  const calculatedAt = leader?.last_calculated ? new Date(leader.last_calculated) : null;
+  const division = `${formattedAgeGroup} ${formattedGender.toLowerCase()}`;
+  let intro = `Browse ${isNational ? 'national' : locationText} ${division} soccer rankings. PitchRank updates these rankings weekly using game results and strength of schedule.`;
+  if (
+    leader &&
+    rankOf(leader) === 1 &&
+    calculatedAt &&
+    Number.isFinite(calculatedAt.getTime()) &&
+    Number.isFinite(leader.power_score_final)
+  ) {
+    const date = calculatedAt.toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+    const club = clubBesideName(leader);
+    const name = boardTeamName(leader).label + (club ? ` (${club})` : '');
+    const regionLabel = isNational ? 'nationally' : `in ${locationText}`;
+    intro = `As of ${date} (UTC), PitchRank ranks ${name} No. 1 ${regionLabel} for ${division} soccer, with a PowerScore of ${formatPowerScore(leader.power_score_final)} out of 100.`;
+  }
+
   // Sanitize route params to prevent XSS via </script> injection in JSON-LD
   const safeRegion = region.replace(/[<>"'&]/g, '');
   const safeAgeGroup = ageGroup.replace(/[<>"'&]/g, '');
@@ -200,11 +218,7 @@ export default async function RankingsPage({ params }: RankingsPageProps) {
         <h1 className="font-display text-2xl sm:text-3xl font-bold uppercase tracking-wide mb-2">
           {locationText} {formattedAgeGroup} {formattedGender} Soccer Rankings
         </h1>
-        <p className="text-muted-foreground text-sm mb-4 max-sm:line-clamp-2">
-          {isNational
-            ? `National ${formattedAgeGroup} ${formattedGender} youth soccer rankings, updated weekly from real game results. Browse PowerScores for top clubs across all 50 states. Rankings are calculated using PitchRank's 13-layer algorithm that weighs strength of schedule, margin of victory, and opponent quality.`
-            : `${locationText} ${formattedAgeGroup} ${formattedGender} youth soccer rankings, updated weekly from real game results. See where ${locationText} clubs stand by PowerScore — a 0–100 rating built from strength of schedule, game outcomes, and opponent quality. Rankings update every Monday.`}
-        </p>
+        <p className="text-muted-foreground text-sm mb-4">{intro}</p>
       </section>
 
       {/* Top teams in DOM for Googlebot but visually hidden — the interactive table shows the same data */}

@@ -78,6 +78,39 @@ function topListText(tree: ReactElement[]): string[] {
 }
 
 describe('RankingsPage layout', () => {
+  function intro(tree: ReactElement[]) {
+    return (tree.find((el) => el.type === 'p')?.props as { children?: string })?.children;
+  }
+
+  it('states the published state leader, its club, calculation date and displayed score', async () => {
+    const rows = [
+      { ...STATE_BOARD[2], power_score_final: 0.9 },
+      { ...STATE_BOARD[0], team_name: 'U13 MLSN', club_name: 'Mesa SC', last_calculated: '2026-12-02T00:30:00Z' },
+    ];
+    expect(intro(await renderBoard('az', rows))).toBe(
+      'As of December 2, 2026 (UTC), PitchRank ranks U13 MLSN (Mesa SC) No. 1 in Arizona for U13 boys soccer, with a PowerScore of 60.00 out of 100.'
+    );
+  });
+
+  it('uses the national rank and treats zero as a valid score', async () => {
+    const leader = { ...NATIONAL_BOARD[1], power_score_final: 0, last_calculated: '2026-12-02T00:30:00Z' };
+    expect(intro(await renderBoard('national', [NATIONAL_BOARD[0], leader]))).toContain(
+      'Echo No. 1 nationally for U13 boys soccer, with a PowerScore of 0.00 out of 100.'
+    );
+  });
+
+  it.each(
+    [
+      [],
+      [{ ...STATE_BOARD[2], last_calculated: '2026-12-02' }],
+      [STATE_BOARD[0]],
+      [{ ...STATE_BOARD[0], last_calculated: 'invalid' }],
+      [{ ...STATE_BOARD[0], last_calculated: '2026-12-02', power_score_final: null }],
+    ].map((rows) => ({ rows }))
+  )('uses a neutral introduction when leader evidence is incomplete', async ({ rows }) => {
+    expect(intro(await renderBoard('az', rows))).toMatch(/^Browse Arizona U13 boys soccer rankings/);
+  });
+
   it('puts the table straight after the intro, then At a Glance, the guide and the FAQ, in that order', async () => {
     const tree = await renderBoard('az', STATE_BOARD);
     const at = (match: (el: ReactElement) => boolean) => tree.findIndex(match);
