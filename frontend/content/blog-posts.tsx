@@ -1226,7 +1226,7 @@ export const blogPosts: BlogPost[] = [
       'Find where your California club ranks among 15,693 teams. LA Galaxy, San Diego Surf, Beach FC, Sacramento Republic and more — rated weekly by PowerScore. Free.',
     author: 'PitchRank Team',
     date: '2026-02-21',
-    modifiedDate: '2026-12-04T00:00:00Z',
+    modifiedDate: '2026-12-05T00:00:00Z',
     readingTime: '9 min read',
     tags: ['California', 'Youth Soccer', 'Rankings', 'Parent Guide'],
     content: (
@@ -1559,24 +1559,11 @@ export const blogPosts: BlogPost[] = [
           </div>
 
           <div className="p-4 rounded-lg bg-muted/50 border">
-            <h4 className="font-semibold mb-2">PowerScore Scale (0.0 to 1.0)</h4>
-            <div className="grid gap-1 text-sm">
-              <p>
-                <strong className="text-green-600">0.85+</strong> = Elite national-level team (top ECNL/MLS Next)
-              </p>
-              <p>
-                <strong className="text-blue-600">0.70-0.84</strong> = Top competitive tier (strong ECNL/GA)
-              </p>
-              <p>
-                <strong className="text-yellow-600">0.50-0.69</strong> = Solid competitive team (DPL/NPL)
-              </p>
-              <p>
-                <strong className="text-orange-600">0.30-0.49</strong> = Developing/mid-level (league play)
-              </p>
-              <p>
-                <strong className="text-muted-foreground">Below 0.30</strong> = Recreational or limited data
-              </p>
-            </div>
+            <h4 className="font-semibold mb-2">Reading the 0–100 PowerScore</h4>
+            <p className="text-sm">
+              Compare the score with teams in the same age group and division. The published rank shows where the team
+              stands in that field.
+            </p>
           </div>
 
           <div className="my-6 p-4 rounded-lg bg-primary/10 border border-primary/20">
@@ -1917,7 +1904,7 @@ export const blogPosts: BlogPost[] = [
       'Find where your Texas club ranks among 9,457 teams. FC Dallas, Solar SC, and more — rated weekly by PowerScore from real game results. Free.',
     author: 'PitchRank Team',
     date: '2026-03-14',
-    modifiedDate: '2026-12-04T00:00:00Z',
+    modifiedDate: '2026-12-05T00:00:00Z',
     readingTime: '10 min read',
     tags: ['Texas', 'Youth Soccer', 'Rankings', 'Parent Guide'],
     content: (
@@ -2253,24 +2240,11 @@ export const blogPosts: BlogPost[] = [
           </div>
 
           <div className="p-4 rounded-lg bg-muted/50 border">
-            <h4 className="font-semibold mb-2">PowerScore Scale (0.0 to 1.0)</h4>
-            <div className="grid gap-1 text-sm">
-              <p>
-                <strong className="text-green-600">0.85+</strong> = Elite national-level team (top MLS Next/ECNL)
-              </p>
-              <p>
-                <strong className="text-blue-600">0.70-0.84</strong> = Top competitive tier (strong ECNL/GA)
-              </p>
-              <p>
-                <strong className="text-yellow-600">0.50-0.69</strong> = Solid competitive team (DPL/NPL)
-              </p>
-              <p>
-                <strong className="text-orange-600">0.30-0.49</strong> = Developing/mid-level (league play)
-              </p>
-              <p>
-                <strong className="text-muted-foreground">Below 0.30</strong> = Recreational or limited data
-              </p>
-            </div>
+            <h4 className="font-semibold mb-2">Reading the 0–100 PowerScore</h4>
+            <p className="text-sm">
+              Compare the score with teams in the same age group and division. The published rank shows where the team
+              stands in that field.
+            </p>
           </div>
 
           <div className="my-6 p-4 rounded-lg bg-primary/10 border border-primary/20">
@@ -2860,7 +2834,7 @@ export const blogPosts: BlogPost[] = [
       'Find youth soccer team rankings in every state. The only platform with comprehensive 50-state rankings powered by a 13-layer algorithm. California, Texas, Florida, and more.',
     author: 'PitchRank Team',
     date: '2026-03-12',
-    modifiedDate: '2026-04-30T00:00:00Z',
+    modifiedDate: '2026-12-05T00:00:00Z',
     readingTime: '12 min read',
     tags: ['Youth Soccer', 'Rankings', 'State Rankings', 'Parent Guide', '50 States'],
     content: (
@@ -2982,9 +2956,9 @@ export const blogPosts: BlogPost[] = [
             </div>
           </div>
           <p className="text-muted-foreground leading-relaxed">
-            The result: a PowerScore from 0.0 to 1.0. We rank teams within each state, then connect states through
-            cross-regional competition. A California U14 team that beats a Texas U14 team creates a bridge. Over time,
-            we build a national map — state by state.
+            The result: a PowerScore displayed from 0 to 100. We rank teams within each state, then connect states
+            through cross-regional competition. A California U14 team that beats a Texas U14 team creates a bridge. Over
+            time, we build a national map — state by state.
           </p>
         </section>
 
@@ -3173,20 +3147,21 @@ export const blogPosts: BlogPost[] = [
     slug: 'what-is-powerscore-youth-soccer',
     title: 'What is PowerScore in Youth Soccer? The Complete Guide',
     excerpt:
-      "PowerScore is PitchRank's 0–1 team strength rating: 13 layers, 50% strength of schedule, updated weekly. Here's how it works and how to read your team's number.",
+      'PitchRank displays PowerScore on a 0–100 scale. Learn how game results and opponent strength affect the score and how to compare teams in your division.',
     author: 'PitchRank Team',
     date: '2026-03-18',
-    modifiedDate: '2026-04-30T00:00:00Z',
+    modifiedDate: '2026-12-05T00:00:00Z',
     readingTime: '11 min read',
     tags: ['PowerScore', 'Rankings', 'Educational', 'Methodology'],
     content: (
       <div className="space-y-8">
         <section>
           <p className="text-muted-foreground leading-relaxed mb-4">
-            PowerScore is a single number from 0 to 1 that tells you how strong a youth soccer team is—according to real
-            game results, not opinions or politics. PitchRank calculates it using a 13-layer algorithm and updates it
-            every week. If you&apos;re a parent or coach asking &quot;how good is our team?&quot; or &quot;what does our
-            ranking mean?&quot;, this guide explains exactly what PowerScore is, how it&apos;s built, and how to use it.
+            PowerScore is a single number from 0 to 100 that tells you how strong a youth soccer team is—according to
+            real game results, not opinions or politics. PitchRank calculates it using a 13-layer algorithm and updates
+            it every week. If you&apos;re a parent or coach asking &quot;how good is our team?&quot; or &quot;what does
+            our ranking mean?&quot;, this guide explains exactly what PowerScore is, how it&apos;s built, and how to use
+            it.
           </p>
           <div className="my-6 p-4 rounded-lg bg-primary/10 border border-primary/20">
             <p className="font-semibold">
@@ -3201,8 +3176,8 @@ export const blogPosts: BlogPost[] = [
         <section>
           <h2 className="text-2xl font-display font-bold mb-4">PowerScore: The Short Explanation</h2>
           <p className="text-muted-foreground leading-relaxed mb-4">
-            <strong>PowerScore</strong> is PitchRank&apos;s core rating for youth soccer teams. It&apos;s a 0.0–1.0
-            score that blends:
+            <strong>PowerScore</strong> is PitchRank&apos;s core rating for youth soccer teams. It&apos;s a 0–100 score
+            that blends:
           </p>
           <ul className="list-disc pl-6 text-muted-foreground space-y-2 mb-4">
             <li>
@@ -3245,13 +3220,13 @@ export const blogPosts: BlogPost[] = [
             </li>
             <li>
               <strong>We blend into one number</strong> — PowerScore is a mix of offensive strength (25%), defensive
-              strength (25%), and strength of schedule (50%). That blend is then scaled so it always sits between 0.0
-              and 1.0.
+              strength (25%), and strength of schedule (50%). PitchRank stores the rating on a 0–1 scale and multiplies
+              it by 100 for display. For example, a stored score of 0.4854 appears as 48.54 on the rankings page.
             </li>
           </ol>
           <p className="text-muted-foreground leading-relaxed">
             So when you see a PowerScore, you&apos;re seeing:{' '}
-            <em>given who you played and how those games went, where does this team sit on a 0–1 scale?</em>
+            <em>given who you played and how those games went, where does this team sit on the 0–100 scale?</em>
           </p>
         </section>
 
@@ -3284,8 +3259,8 @@ export const blogPosts: BlogPost[] = [
               opponent strength. A 1–0 loss to a top team can look better than a 10–0 win over a weak one.
             </li>
             <li>
-              <strong>PowerScore blend</strong> — We combine offense (25%), defense (25%), and SOS (50%) into one number
-              and clamp it to 0–1.
+              <strong>PowerScore blend</strong> — We combine offense (25%), defense (25%), and SOS (50%) into a single
+              rating.
             </li>
             <li>
               <strong>ML Layer 13</strong> — A model trained on &quot;expected vs actual&quot; results adds a small
@@ -3336,16 +3311,16 @@ export const blogPosts: BlogPost[] = [
         <section>
           <h2 className="text-2xl font-display font-bold mb-4">How to Interpret Your Team&apos;s PowerScore</h2>
           <p className="text-muted-foreground leading-relaxed mb-4">
-            PowerScore is always between 0.0 and 1.0. Use it in context:
+            The rankings page shows PowerScore to two decimal places.
           </p>
           <ul className="list-disc pl-6 text-muted-foreground space-y-2 mb-4">
             <li>
-              <strong>Compare within age and region</strong> — A 0.72 in U14 boys in California means something
+              <strong>Compare within age and region</strong> — A 72.00 in U14 boys in California means something
               different than the same number in U10 girls in Texas. We show rankings by age group, gender, and region
               for that reason.
             </li>
             <li>
-              <strong>Look at trend, not just one week</strong> — We update weekly. A small move (e.g. 0.68 → 0.71) is
+              <strong>Look at trend, not just one week</strong> — We update weekly. A small move (e.g. 68.00 → 71.00) is
               normal. Big jumps usually mean new results shifted the strength-of-schedule math.
             </li>
             <li>
@@ -3356,28 +3331,10 @@ export const blogPosts: BlogPost[] = [
         </section>
 
         <section>
-          <h2 className="text-2xl font-display font-bold mb-4">What&apos;s a Good PowerScore? (Ranges by Level)</h2>
-          <p className="text-muted-foreground leading-relaxed mb-4">
-            We don&apos;t publish rigid tiers—too much depends on age, region, and league. But in practice:
-          </p>
-          <ul className="list-disc pl-6 text-muted-foreground space-y-2 mb-4">
-            <li>
-              <strong>0.95+</strong> — Elite nationally. Very small group.
-            </li>
-            <li>
-              <strong>0.80–0.95</strong> — Top tier in most regions. Consistently strong results and schedule.
-            </li>
-            <li>
-              <strong>0.50–0.80</strong> — Solid, competitive. Most teams that play a full schedule land here.
-            </li>
-            <li>
-              <strong>Below 0.50</strong> — Developing or lighter schedule. Not a judgment—just where the math puts the
-              team with the data we have.
-            </li>
-          </ul>
+          <h2 className="text-2xl font-display font-bold mb-4">What&apos;s a Good PowerScore?</h2>
           <p className="text-muted-foreground leading-relaxed">
-            So &quot;good&quot; depends on who you&apos;re comparing to and what you care about. A 0.65 in a tough
-            region can be more impressive than a 0.72 somewhere with weaker opposition.
+            Open the rankings for your age group, gender, and state. Find your team, then compare its PowerScore with
+            the teams immediately above and below it. The gap tells you how close their ratings are.
           </p>
         </section>
 
@@ -3393,9 +3350,8 @@ export const blogPosts: BlogPost[] = [
 
           <h3 className="text-xl font-display font-semibold mb-2 mt-6">What makes a good PowerScore?</h3>
           <p className="text-muted-foreground leading-relaxed mb-4">
-            PowerScore runs from 0.0 to 1.0. In practice, 0.95+ is elite, 0.80–0.95 is top tier, and 0.50–0.80 is
-            competitive for most teams. What&apos;s &quot;good&quot; depends on age group, region, and who you&apos;re
-            comparing to.
+            Use the published rank to see where your team stands in its division. Compare its 0–100 PowerScore with
+            nearby teams to see how closely they are rated.
           </p>
 
           <h3 className="text-xl font-display font-semibold mb-2 mt-6">How do rankings work in youth soccer?</h3>
@@ -3420,8 +3376,8 @@ export const blogPosts: BlogPost[] = [
 
           <h3 className="text-xl font-display font-semibold mb-2 mt-6">What is PowerScore vs other ranking systems?</h3>
           <p className="text-muted-foreground leading-relaxed mb-4">
-            PowerScore is PitchRank&apos;s 0–1 team strength metric. Unlike tournament-point systems (e.g. GotSport) or
-            hybrid systems (e.g. TopDrawerSoccer), it&apos;s fully algorithmic from game data—no votes, no evaluator
+            PowerScore is PitchRank&apos;s 0–100 team strength rating. Unlike tournament-point systems (e.g. GotSport)
+            or hybrid systems (e.g. TopDrawerSoccer), it&apos;s fully algorithmic from game data—no votes, no evaluator
             input. Same process for every team. You can read the full{' '}
             <a href="/methodology" className="text-primary hover:underline">
               methodology

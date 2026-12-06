@@ -33,36 +33,36 @@ function getStateInfo(stateCode: string): { code: string; name: string } | null 
  * Keyed by lowercase state code. Falls back to generic template if not listed.
  */
 const STATE_DESCRIPTIONS: Record<string, string> = {
-  co: 'Colorado youth soccer rankings — Rapids Youth, Real Colorado, Colorado Storm and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  tx: 'Texas youth soccer rankings — FC Dallas, Solar SC, Lonestar and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  md: 'Maryland youth soccer rankings — Baltimore Armour, Pipeline SC, MSC and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ca: 'California youth soccer rankings — LA Galaxy, San Diego Surf, Beach FC and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ny: 'New York youth soccer rankings — Manhattan SC, SUSA, Albertson and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ga: 'Georgia youth soccer rankings — Atlanta United, Concorde Fire, United Futbol and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  nj: 'New Jersey youth soccer rankings — PDA, STA, Match Fit, Cedar Stars and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  az: 'Arizona youth soccer rankings — SC Del Sol, Scottsdale Blackhawks, Real Salt Lake AZ and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  pa: 'Pennsylvania youth soccer rankings — Philadelphia Union, FC DELCO, Bethlehem and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  fl: 'Florida youth soccer rankings — Weston FC, South Florida FA, Orlando City and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  va: 'Virginia youth soccer rankings — Richmond United, Beach FC, Arlington Soccer and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  or: 'Oregon youth soccer rankings — Oregon Premier FC, Oregon Surf, Eastside Timbers and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  la: 'Louisiana youth soccer rankings — Louisiana Fire SC, LA Krewe Rush, Louisiana Elite and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  al: 'Alabama youth soccer rankings — Alabama FC, Hoover-Vestavia, Auburn SC and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  mn: 'Minnesota youth soccer rankings — MN Thunder Academy, Salvo SC, Minnesota Rush and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ar: 'Arkansas youth soccer rankings — Arkansas Comets, Arkansas Rising, Sporting Arkansas and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  wa: 'Washington youth soccer rankings — Crossfire Premier, Eastside FC, Seattle United and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  oh: 'Ohio youth soccer rankings — Cincinnati United Premier, Club Ohio, Cleveland Force and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ky: 'Kentucky youth soccer rankings — LouCity Academy, Kings Hammer, Lexington Sporting and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  nc: 'North Carolina youth soccer rankings — NCFC, Charlotte SA, Wake FC, NC Fusion and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ne: 'Nebraska youth soccer rankings — Sting Nebraska, Gretna Elite, Sporting Nebraska and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ks: 'Kansas youth soccer rankings — FC Wichita, Sporting Wichita, Sporting Blue Valley and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ma: 'Massachusetts youth soccer rankings — NEFC, FC Stars, FC Boston Bolts and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ct: 'Connecticut youth soccer rankings — CFC North, Inter Connecticut, Oakwood SC and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  me: 'Maine youth soccer rankings — Seacoast United, Maine Lightning, FC America and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ut: 'Utah youth soccer rankings — La Roca FC, Utah Avalanche, Wasatch SC and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  id: 'Idaho youth soccer rankings — Boise Timbers, Idaho Rush, Idaho Inferno and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ms: 'Mississippi youth soccer rankings — Mississippi Rush, Lobos Rush, Desoto FC and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ak: 'Alaska youth soccer rankings — Cook Inlet, Alaska Rush, Chugiak SC and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
-  ok: 'Oklahoma youth soccer rankings — Oklahoma Energy FC, FC Tulsa Academy, Tulsa SC and more. 77K+ teams rated weekly by PowerScore. Free, updated Mondays.',
+  co: 'Colorado youth soccer rankings — Rapids Youth, Real Colorado, Colorado Storm and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  tx: 'Texas youth soccer rankings — FC Dallas, Solar SC, Lonestar and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  md: 'Maryland youth soccer rankings — Baltimore Armour, Pipeline SC, MSC and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ca: 'California youth soccer rankings — LA Galaxy, San Diego Surf, Beach FC and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ny: 'New York youth soccer rankings — Manhattan SC, SUSA, Albertson and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ga: 'Georgia youth soccer rankings — Atlanta United, Concorde Fire, United Futbol and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  nj: 'New Jersey youth soccer rankings — PDA, STA, Match Fit, Cedar Stars and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  az: 'Arizona youth soccer rankings — SC Del Sol, Scottsdale Blackhawks, Real Salt Lake AZ and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  pa: 'Pennsylvania youth soccer rankings — Philadelphia Union, FC DELCO, Bethlehem and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  fl: 'Florida youth soccer rankings — Weston FC, South Florida FA, Orlando City and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  va: 'Virginia youth soccer rankings — Richmond United, Beach FC, Arlington Soccer and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  or: 'Oregon youth soccer rankings — Oregon Premier FC, Oregon Surf, Eastside Timbers and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  la: 'Louisiana youth soccer rankings — Louisiana Fire SC, LA Krewe Rush, Louisiana Elite and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  al: 'Alabama youth soccer rankings — Alabama FC, Hoover-Vestavia, Auburn SC and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  mn: 'Minnesota youth soccer rankings — MN Thunder Academy, Salvo SC, Minnesota Rush and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ar: 'Arkansas youth soccer rankings — Arkansas Comets, Arkansas Rising, Sporting Arkansas and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  wa: 'Washington youth soccer rankings — Crossfire Premier, Eastside FC, Seattle United and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  oh: 'Ohio youth soccer rankings — Cincinnati United Premier, Club Ohio, Cleveland Force and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ky: 'Kentucky youth soccer rankings — LouCity Academy, Kings Hammer, Lexington Sporting and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  nc: 'North Carolina youth soccer rankings — NCFC, Charlotte SA, Wake FC, NC Fusion and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ne: 'Nebraska youth soccer rankings — Sting Nebraska, Gretna Elite, Sporting Nebraska and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ks: 'Kansas youth soccer rankings — FC Wichita, Sporting Wichita, Sporting Blue Valley and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ma: 'Massachusetts youth soccer rankings — NEFC, FC Stars, FC Boston Bolts and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ct: 'Connecticut youth soccer rankings — CFC North, Inter Connecticut, Oakwood SC and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  me: 'Maine youth soccer rankings — Seacoast United, Maine Lightning, FC America and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ut: 'Utah youth soccer rankings — La Roca FC, Utah Avalanche, Wasatch SC and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  id: 'Idaho youth soccer rankings — Boise Timbers, Idaho Rush, Idaho Inferno and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ms: 'Mississippi youth soccer rankings — Mississippi Rush, Lobos Rush, Desoto FC and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ak: 'Alaska youth soccer rankings — Cook Inlet, Alaska Rush, Chugiak SC and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
+  ok: 'Oklahoma youth soccer rankings — Oklahoma Energy FC, FC Tulsa Academy, Tulsa SC and more. PitchRank rates 77K+ teams nationwide. Free, updated Mondays.',
 };
 
 /**
@@ -87,7 +87,7 @@ export async function generateMetadata({ params }: StateOverviewPageProps): Prom
   const rawDescription = isNational
     ? 'National youth soccer rankings for all age groups. 77K+ teams ranked across 700K+ games analyzed. See where your team stands. Updated weekly.'
     : (STATE_DESCRIPTIONS[region.toLowerCase()] ??
-      `${stateInfo.name} youth soccer rankings - Find where your team ranks among 77K+ teams. PowerScore ratings updated weekly from 700K+ analyzed games. Start now!`);
+      `${stateInfo.name} youth soccer rankings - See the leading teams in each age group and division. PitchRank rates 77K+ teams nationwide using results from 700K+ games.`);
 
   // Keep the hardcoded "77K+"/"700K+" marketing copy in sync with the live
   // counts (same source as the homepage counter) without editing every string.
@@ -214,9 +214,9 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
   const faqItems = [
     {
       q: isNational
-        ? 'What is the top-ranked youth soccer club in the United States?'
-        : `What is the best youth soccer club in ${stateLabel}?`,
-      a: `Top-ranked clubs vary by age group and update weekly. See the Top Boys Teams and Top Girls Teams sections above to view the leading ${stateLabel} clubs by age group.`,
+        ? 'Which youth soccer teams rank first nationally?'
+        : `Which youth soccer teams rank first in ${stateLabel}?`,
+      a: 'PitchRank ranks individual teams within each boys’ or girls’ age group. Choose a division above to see its published rankings.',
     },
     {
       q: isNational ? 'How are youth soccer teams ranked?' : `How are ${stateLabel} youth soccer teams ranked?`,
@@ -299,9 +299,9 @@ export default async function StateOverviewPage({ params }: StateOverviewPagePro
           </p>
           {(boysTeamCount > 0 || girlsTeamCount > 0) && (
             <p className="text-sm text-muted-foreground mt-2">
-              {boysTeamCount > 0 && `${boysTeamCount.toLocaleString()} Boys teams`}
+              U12 division · {boysTeamCount > 0 && `${boysTeamCount.toLocaleString()} Boys teams`}
               {boysTeamCount > 0 && girlsTeamCount > 0 && ' • '}
-              {girlsTeamCount > 0 && `${girlsTeamCount.toLocaleString()} Girls teams`} (U12 division)
+              {girlsTeamCount > 0 && `${girlsTeamCount.toLocaleString()} Girls teams`}
             </p>
           )}
           {!isNational && (

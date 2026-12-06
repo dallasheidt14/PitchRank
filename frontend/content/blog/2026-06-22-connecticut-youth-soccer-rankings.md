@@ -1,19 +1,19 @@
 ---
-title: "Connecticut Youth Soccer Rankings: This Week's Top Movers"
+title: 'Connecticut Youth Soccer Ranking Movers for June 22, 2026'
 slug: '2026-06-22-connecticut-youth-soccer-rankings'
-excerpt: "This week's CT youth soccer rankings update. See which CT teams moved the most across 90,413 ranked teams."
+excerpt: 'The biggest youth soccer ranking moves in Connecticut in the June 22, 2026 edition of PitchRank.'
 author: 'PitchRank Team'
 date: '2026-06-22'
+modifiedDate: '2026-12-05T00:00:00Z'
 readingTime: '1 min read'
 tags: ['Rankings', 'State Guide', 'Connecticut']
 target_keyword: 'connecticut youth soccer rankings'
 image: '/api/infographic/movers?platform=twitter'
 ---
 
-# Connecticut Youth Soccer Rankings: This Week's Top Movers
+# Connecticut Youth Soccer Ranking Movers for June 22, 2026
 
-Every Monday, PitchRank updates connecticut youth soccer rankings across all leagues.
-We track 90,413 teams nationally, and here's what moved in CT this week.
+The biggest youth soccer ranking moves in Connecticut in the June 22, 2026 edition of PitchRank. [View current Connecticut rankings](/rankings/ct).
 
 ## Top Movers in CT This Week
 
@@ -57,4 +57,4 @@ Fairfield County and the Hartford area anchor Connecticut's competitive scene. P
 
 PitchRank uses actual match results and strength of schedule, updated every Monday across all leagues.
 
-**[See all CT rankings →](https://pitchrank.io/rankings)**
+**[See all CT rankings →](/rankings/ct)**
