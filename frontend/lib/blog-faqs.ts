@@ -157,7 +157,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'How are youth soccer teams ranked in Georgia?',
       answer:
-        'PitchRank tracks game-by-game results across 789 Georgia teams. Teams earn a PowerScore from 0.0 to 1.0 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
+        'PitchRank tracks game-by-game results across 789 Georgia teams. Teams earn a PowerScore from 0 to 100 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
     },
     {
       question: 'What are the biggest youth soccer clubs in Georgia?',
@@ -228,7 +228,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'How are youth soccer teams ranked in Illinois?',
       answer:
-        'PitchRank tracks game-by-game results across 1,284 Illinois teams. Teams earn a PowerScore from 0.0 to 1.0 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
+        'PitchRank tracks game-by-game results across 1,284 Illinois teams. Teams earn a PowerScore from 0 to 100 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
     },
     {
       question: 'What are the biggest youth soccer clubs in Illinois?',
@@ -271,7 +271,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'How are youth soccer teams ranked in Indiana?',
       answer:
-        'PitchRank tracks game-by-game results across 994 Indiana teams. Teams earn a PowerScore from 0.0 to 1.0 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
+        'PitchRank tracks game-by-game results across 994 Indiana teams. Teams earn a PowerScore from 0 to 100 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
     },
     {
       question: 'What are the biggest youth soccer clubs in Indiana?',
@@ -369,7 +369,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'How are youth soccer teams ranked in Kentucky?',
       answer:
-        'PitchRank tracks game-by-game results across 702 Kentucky teams. Teams earn a PowerScore from 0.0 to 1.0 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
+        'PitchRank tracks game-by-game results across 702 Kentucky teams. Teams earn a PowerScore from 0 to 100 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
     },
     {
       question: 'What are the biggest youth soccer clubs in Kentucky?',
@@ -524,7 +524,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'How are youth soccer teams ranked in Missouri?',
       answer:
-        'PitchRank tracks game-by-game results across 1,125 Missouri teams. Teams earn a PowerScore from 0.0 to 1.0 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
+        'PitchRank tracks game-by-game results across 1,125 Missouri teams. Teams earn a PowerScore from 0 to 100 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
     },
     {
       question: 'What are the biggest youth soccer clubs in Missouri?',
@@ -684,7 +684,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'How are youth soccer teams ranked in Ohio?',
       answer:
-        'PitchRank tracks game-by-game results across 2,650 Ohio teams. Teams earn a PowerScore from 0.0 to 1.0 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
+        'PitchRank tracks game-by-game results across 2,650 Ohio teams. Teams earn a PowerScore from 0 to 100 based on wins, opponent strength, recency, and consistency — updated weekly with real game data.',
     },
     {
       question: 'What are the biggest youth soccer clubs in Ohio?',
@@ -1095,7 +1095,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'What is PowerScore?',
       answer:
-        "PowerScore is a single number on a 0-to-1 scale that summarizes a team's overall strength. It combines game results, strength of schedule, goal differential, consistency, and recency into one rating that makes teams comparable within their age group.",
+        "PowerScore is a single number on a 0–100 scale that summarizes a team's overall strength. It combines game results, strength of schedule, goal differential, consistency, and recency into one rating that makes teams comparable within their age group.",
     },
     {
       question: 'How often are PitchRank rankings updated?',
@@ -1112,7 +1112,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'What is PowerScore in youth soccer?',
       answer:
-        "PowerScore is PitchRank's composite rating for youth soccer teams. It's a single number on a 0-to-1 scale that summarizes overall team strength based on real game results.",
+        "PowerScore is PitchRank's composite rating for youth soccer teams. It's a single number on a 0–100 scale that summarizes overall team strength based on real game results.",
     },
     {
       question: 'How is PowerScore calculated?',
@@ -1127,7 +1127,7 @@ export const BLOG_FAQS: Record<string, FAQ[]> = {
     {
       question: 'Can I compare PowerScore across age groups?',
       answer:
-        'PowerScore is most meaningful within the same age group. A 0.75 in U14 Boys and a 0.75 in U16 Boys represent similar relative strength within their respective groups, but the teams are not directly comparable across ages.',
+        'PowerScore is most meaningful within the same age group. Compare the published ranks and scores of teams in the same age group and division.',
     },
     {
       question: 'How often does PowerScore change?',

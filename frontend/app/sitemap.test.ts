@@ -4,6 +4,22 @@ import path from 'path';
 import sitemap from './sitemap';
 
 describe('public page discovery', () => {
+  it('lists the report card and the current age rankings linked from archives', () => {
+    const paths = sitemap().map(({ url }) => new URL(url).pathname);
+    expect(paths).toContain('/report-card');
+    expect(paths).toContain('/rankings/age/u11');
+    expect(paths).toContain('/rankings/age/u13');
+    expect(new Set(paths).size).toBe(paths.length);
+  });
+
+  it('uses editorial dates for articles and omits unverified ranking dates', () => {
+    const entries = sitemap();
+    const entry = (path: string) => entries.find(({ url }) => new URL(url).pathname === path);
+    expect(entry('/blog/what-is-powerscore-youth-soccer')?.lastModified).toBe('2026-12-05T00:00:00Z');
+    expect(entry('/rankings/az/u13/male')).toBeDefined();
+    expect(entry('/rankings/az/u13/male')?.lastModified).toBeUndefined();
+  });
+
   it('lists /matchbalance in the sitemap', () => {
     const urls = sitemap().map((entry) => entry.url);
 
