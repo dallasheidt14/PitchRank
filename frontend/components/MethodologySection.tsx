@@ -438,8 +438,8 @@ export function MethodologySection() {
             </div>
 
             <p className="text-muted-foreground leading-relaxed">
-              The final PowerScore is a single number that captures both proven strength and emerging trajectory. This
-              blend creates a ranking that&apos;s:
+              The rankings display the final PowerScore on a 0–100 scale. It combines team strength and recent trends.
+              This blend creates a ranking that&apos;s:
             </p>
 
             <ul className="grid sm:grid-cols-2 gap-2 text-sm text-muted-foreground">

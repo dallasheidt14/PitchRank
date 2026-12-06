@@ -714,7 +714,7 @@ def _build_blog_body(data: dict, topic: dict) -> str:
             f"quality opponents. If you're dropping, look at upcoming strength of\n"
             f"schedule. Rankings shift every week.\n\n"
             f"{faq}\n"
-            f"**[See all {state} rankings →](https://pitchrank.io/rankings)**\n"
+            f"**[See current {state} rankings →](/rankings/{state.lower()})**\n"
         )
 
     if topic_type == "league_comparison":
@@ -769,7 +769,7 @@ def _build_blog_body(data: dict, topic: dict) -> str:
             f"## State Spotlight: {spotlight_state}\n\n"
             f"{spotlight_state} saw the most rank movement this week across all age groups.\n\n"
             f"{faq}\n"
-            f"**[See {age_group} rankings →](https://pitchrank.io/rankings)**\n"
+            f"**[See current {age_group} rankings →](/rankings/age/{age_group.lower()})**\n"
         )
 
     # weekly_movers (default fallback)
@@ -845,6 +845,7 @@ def generate_blog_post(data: dict, supabase=None) -> tuple[str, str]:
     else:
         # Count-free title variant — collapse the placeholder and any doubled spaces
         title = " ".join(title.replace("{total}", "").split())
+    title = f"{title} ({date_display})"
     slug = f"{date_str}-{topic.get('slug_prefix', 'weekly-update')}"
     tags = topic.get("tags", ["Rankings"])
     target_keyword = topic.get("target_keyword", "youth soccer rankings")
@@ -871,17 +872,9 @@ def generate_blog_post(data: dict, supabase=None) -> tuple[str, str]:
     state = topic.get("state", "")
     age_group = topic.get("age_group", "")
     if state:
-        moved_clause = (
-            f" See which {state} teams moved the most across {total} ranked teams."
-            if total
-            else f" See which {state} teams moved the most this week."
-        )
-        excerpt = f"This week's {state} youth soccer rankings update.{moved_clause}"
+        excerpt = f"{state} youth soccer ranking movers for {date_display}."
     elif age_group:
-        rankings_clause = (
-            f"Rankings for {total} teams updated every Monday." if total else "Rankings updated every Monday."
-        )
-        excerpt = f"Best {age_group} soccer teams this week. {rankings_clause}"
+        excerpt = f"National {age_group} youth soccer ranking movers for {date_display}."
     elif total:
         excerpt = f"Weekly youth soccer rankings update for {date_display}. {total} teams ranked across all 50 states."
     else:

@@ -1,20 +1,19 @@
 ---
-title: "Best U11 Soccer Teams: This Week's Rankings"
+title: 'U11 Soccer Rankings for July 7, 2026'
 slug: '2026-07-07-best-u11-soccer-teams'
-excerpt: 'Best U11 soccer teams this week. Rankings for 86,310 teams updated every Monday.'
+excerpt: 'The biggest national U11 ranking moves in the July 7, 2026 edition of PitchRank.'
 author: 'PitchRank Team'
 date: '2026-07-07'
-modifiedDate: '2026-11-20T00:00:00Z'
+modifiedDate: '2026-12-05T00:00:00Z'
 readingTime: '1 min read'
 tags: ['Rankings', 'U11', 'Age Group']
 target_keyword: 'best u11 soccer teams'
 image: '/api/infographic/movers?platform=twitter'
 ---
 
-# Best U11 Soccer Teams: This Week's Rankings
+# U11 Soccer Rankings for July 7, 2026
 
-Looking for the best u11 soccer teams? PitchRank ranks 86,310 teams across
-all age groups every Monday. Here's what moved at U11 this week.
+The biggest national U11 ranking moves in the July 7, 2026 edition of PitchRank. [View current U11 rankings](/rankings/age/u11).
 
 ## Top U11 Movers This Week
 
@@ -50,4 +49,4 @@ At U11 most teams play 9v9 and results are noisier, so use rankings for context 
 
 Most competitive club programs begin around U10-U11. PitchRank ranks U11 teams so you can gauge the level of play before committing.
 
-**[See U11 rankings →](https://pitchrank.io/rankings)**
+**[See U11 rankings →](/rankings/age/u11)**

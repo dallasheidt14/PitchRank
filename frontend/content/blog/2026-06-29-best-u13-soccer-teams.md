@@ -1,19 +1,19 @@
 ---
-title: "Best U13 Soccer Teams: This Week's Rankings"
+title: 'U13 Soccer Rankings for June 29, 2026'
 slug: '2026-06-29-best-u13-soccer-teams'
-excerpt: 'Best U13 soccer teams this week. Rankings for 87,973 teams updated every Monday.'
+excerpt: 'The biggest national U13 ranking moves in the June 29, 2026 edition of PitchRank.'
 author: 'PitchRank Team'
 date: '2026-06-29'
+modifiedDate: '2026-12-05T00:00:00Z'
 readingTime: '1 min read'
 tags: ['Rankings', 'U13', 'Age Group']
 target_keyword: 'best u13 soccer teams'
 image: '/api/infographic/movers?platform=twitter'
 ---
 
-# Best U13 Soccer Teams: This Week's Rankings
+# U13 Soccer Rankings for June 29, 2026
 
-Looking for the best u13 soccer teams? PitchRank ranks 87,973 teams across
-all age groups every Monday. Here's what moved at U13 this week.
+The biggest national U13 ranking moves in the June 29, 2026 edition of PitchRank. [View current U13 rankings](/rankings/age/u13).
 
 ## Top U13 Movers This Week
 
@@ -49,4 +49,4 @@ U13 is when most players move to full 11v11 on a full-size field, and the compet
 
 PitchRank ranks U13 teams using real game results, strength of schedule, and opponent quality — updated every Monday, nationally and by state.
 
-**[See U13 rankings →](https://pitchrank.io/rankings)**
+**[See U13 rankings →](/rankings/age/u13)**

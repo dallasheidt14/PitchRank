@@ -11,14 +11,19 @@ vi.mock('@/lib/api', () => ({
     getRankingsCount: vi.fn().mockResolvedValue(3),
   },
 }));
-vi.mock('@/lib/stats', () => ({ getPublicStats: vi.fn().mockResolvedValue({ totalTeams: 1000 }) }));
+vi.mock('@/lib/stats', () => ({ getPublicStats: vi.fn().mockResolvedValue({ totalTeams: 1000, totalGames: 5000 }) }));
 vi.mock('@/components/Breadcrumbs', () => ({ Breadcrumbs: () => null }));
 
-import StateOverviewPage from '../page';
+import StateOverviewPage, { generateMetadata } from '../page';
 import { api } from '@/lib/api';
 import { flatten } from '@/test/flatten';
 
 describe('StateOverviewPage', () => {
+  it.each(['az', 'wy'])('labels national coverage in the %s search description', async (region) => {
+    const metadata = await generateMetadata({ params: Promise.resolve({ region }) });
+    expect(metadata.description).toContain('teams nationwide');
+  });
+
   it('names each previewed team as the boards do', async () => {
     vi.mocked(api.getRankings).mockResolvedValue([
       {

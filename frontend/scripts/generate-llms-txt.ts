@@ -51,6 +51,7 @@ function renderCoreContent(): string {
     '## Core Content',
     `- [Methodology](${BASE_URL}/methodology): How PitchRank calculates rankings`,
     `- [National Rankings](${BASE_URL}/rankings): Top youth soccer teams across the United States`,
+    `- [Free Team Report Card](${BASE_URL}/report-card): Request a team report with state and national ranks, PowerScore, and recent results`,
     `- [MatchBalance](${BASE_URL}/matchbalance): Tournament seeding guidance built from recent game results, opponent strength and PitchRank ratings`,
     `- [About PitchRank](${BASE_URL}/authors/pitchrank-team): The team behind the rankings`,
     '',
