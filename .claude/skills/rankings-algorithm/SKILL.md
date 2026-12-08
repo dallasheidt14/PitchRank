@@ -306,6 +306,13 @@ Note: Glicko `mu` / `sigma` / `volatility` are exported as `glicko_rating` / `gl
 
 Subset of rankings_full for backward compatibility.
 
+### Rank change (7d/30d)
+
+- `rank_change_7d` / `_30d` and their `_state_` twins compare against the `ranking_history` snapshot nearest 7 (or 30) days before the run's date, within ±3 days (`get_historical_ranks` in `src/rankings/ranking_history.py`); positive means the team moved up.
+- The run's date is its **UTC** start date, so a run started after 5 PM Arizona is filed as the next day.
+- The Monday cron is the intended cadence. A Monday run's 7d comparison lands on the previous Monday's snapshot (the exact date wins). A run off that schedule (`workflow_dispatch`, or a Modular11 scrape triggering one through `workflow_run`) publishes 7d arrows measured from the snapshot nearest a week before it, not from the latest Monday, and its snapshot can later win a 30d comparison. Check `ranking_history` snapshot dates before explaining a team's arrow.
+- A missing comparison is stored as 0, so a row with no arrow held its place, has no earlier snapshot, or has no current (state) rank.
+
 ## Common Issues
 
 ### "0 teams ranked"

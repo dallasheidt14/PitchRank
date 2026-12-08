@@ -117,10 +117,10 @@ describe('spokenBoardRow', () => {
     expect(spokenBoardRow(ordinary(), 4, null)).toBe('Rank 4, SOCA Pre-ECNL Blue, VA, PowerScore 50.00');
     expect(spokenBoardRow(ordinary(), 4, 0)).toBe('Rank 4, SOCA Pre-ECNL Blue, VA, PowerScore 50.00');
     expect(spokenBoardRow(needsClub(), 1, 2)).toBe(
-      'Rank 1, up 2 in the last 7 days, U12 MLSN, Desert Valley Youth Soccer, AZ, PowerScore 60.00'
+      "Rank 1, up 2 since last week's rankings, U12 MLSN, Desert Valley Youth Soccer, AZ, PowerScore 60.00"
     );
     expect(spokenBoardRow(shortenedClub(), 3, -1)).toBe(
-      'Rank 3, down 1 in the last 7 days, Phoenix Rising SC Black, AZ, PowerScore 50.00'
+      "Rank 3, down 1 since last week's rankings, Phoenix Rising SC Black, AZ, PowerScore 50.00"
     );
   });
 

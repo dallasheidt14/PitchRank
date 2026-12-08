@@ -885,7 +885,7 @@ describe('RankingsTable', () => {
       ]);
 
       expect(rows()[0].getAttribute('aria-label')).toBe(
-        'Rank 3, up 2 in the last 7 days, Phoenix United Elite, AZ, PowerScore 58.12'
+        "Rank 3, up 2 since last week's rankings, Phoenix United Elite, AZ, PowerScore 58.12"
       );
       expect(rows()[1].getAttribute('aria-label')).toBe('Not ranked yet, Tucson Rush, AZ, PowerScore 20.00');
     });
@@ -922,7 +922,9 @@ describe('RankingsTable', () => {
         }),
       ]);
 
-      expect(rows()[0].getAttribute('aria-label')).toBe('Rank 5, down 3 in the last 7 days, Mesa FC, PowerScore 41.00');
+      expect(rows()[0].getAttribute('aria-label')).toBe(
+        "Rank 5, down 3 since last week's rankings, Mesa FC, PowerScore 41.00"
+      );
     });
 
     it('names every sort button after its column', async () => {
@@ -1071,7 +1073,7 @@ describe('RankingsTable', () => {
       }
     });
 
-    it('shrinks the card header to the updated date and the PowerScore help, keeping the title for screen readers', async () => {
+    it('shrinks the card header to the updated date, the PowerScore help and the arrows note, keeping the title for screen readers', async () => {
       await renderTable([makeRankingRow({ last_calculated: '2026-08-24T12:00:00Z' })]);
       const card = container!.querySelector('[data-testid="rankings-table-card"]')!;
       const title = container!.querySelector('[data-testid="rankings-title"]')!;
@@ -1089,6 +1091,14 @@ describe('RankingsTable', () => {
       expect(updated.textContent).toBe('Updated Aug 24, 2026');
       expect(shownOnPhone(updated)).toBe(true);
       expect(updated.className.split(/\s+/)).toContain('sm:hidden');
+
+      const phoneNote = header.querySelector(':scope > [data-testid="rankings-change-note-phone"]')!;
+      expect(phoneNote.textContent).toBe("Arrows show change since last week's rankings.");
+      expect(shownOnPhone(phoneNote)).toBe(true);
+      expect(phoneNote.className.split(/\s+/)).toContain('sm:hidden');
+      expect(description.querySelector('[data-testid="rankings-change-note"]')!.textContent).toBe(
+        "Arrows show change since last week's rankings."
+      );
 
       expect(Array.from(header.querySelectorAll('button')).some((b) => b.textContent === 'What is PowerScore?')).toBe(
         true

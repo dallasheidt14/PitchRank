@@ -35,6 +35,7 @@ import {
   boardTeamContext,
   boardTeamName,
   nameBoardRowsWhenIdle,
+  RANK_CHANGE_PERIOD,
   searchTokens,
   spokenBoardRow,
   type BoardScope,
@@ -193,7 +194,7 @@ const RankingsRow = memo(
               </TooltipTrigger>
               <TooltipContent>
                 <p>
-                  {rankChange > 0 ? `Up ${rankChange} spots` : `Down ${Math.abs(rankChange)} spots`} in the last 7 days
+                  {`${rankChange > 0 ? 'Up' : 'Down'} ${Math.abs(rankChange)} ${Math.abs(rankChange) === 1 ? 'spot' : 'spots'} ${RANK_CHANGE_PERIOD}`}
                 </p>
               </TooltipContent>
             </Tooltip>
@@ -548,9 +549,9 @@ export function RankingsTable({ region, ageGroup, gender, initialData }: Ranking
         totalTeams={sortedRankings.length}
         lastUpdated={rankings?.[0]?.last_calculated}
       />
-      {/* On phones the green header shrinks to one line (updated date + PowerScore help) so the list starts higher */}
+      {/* On phones the green header collapses to a compact strip so the list starts higher */}
       <Card data-testid="rankings-table-card" className="overflow-clip border-0 shadow-lg max-sm:gap-3 max-sm:pt-0">
-        <CardHeader className="bg-gradient-to-r from-primary to-[oklch(0.28_0.08_165)] text-primary-foreground relative max-sm:flex max-sm:items-center max-sm:justify-between max-sm:gap-3 max-sm:px-4 max-sm:py-2.5">
+        <CardHeader className="bg-gradient-to-r from-primary to-[oklch(0.28_0.08_165)] text-primary-foreground relative max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:justify-between max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-2.5">
           <div className="absolute right-0 top-0 w-2 h-full bg-accent -skew-x-12" aria-hidden="true" />
           <CardTitle
             data-testid="rankings-title"
@@ -568,6 +569,9 @@ export function RankingsTable({ region, ageGroup, gender, initialData }: Ranking
           <CardDescription className="text-primary-foreground/90 text-base max-sm:hidden">
             {description}
             {formattedLastCalculated && <span className="ml-2 text-xs">• Last updated: {formattedLastCalculated}</span>}
+            <span data-testid="rankings-change-note" className="block text-sm">
+              Arrows show change {RANK_CHANGE_PERIOD}.
+            </span>
           </CardDescription>
           <span className="sm:hidden inline-flex items-center gap-2 text-xs text-primary-foreground/90">
             {formattedLastCalculated && `Updated ${formattedLastCalculated}`}
@@ -577,6 +581,12 @@ export function RankingsTable({ region, ageGroup, gender, initialData }: Ranking
                 aria-hidden="true"
               />
             )}
+          </span>
+          <span
+            data-testid="rankings-change-note-phone"
+            className="sm:hidden order-last basis-full text-xs text-primary-foreground/90"
+          >
+            Arrows show change {RANK_CHANGE_PERIOD}.
           </span>
           <InfoTooltip
             trigger={
