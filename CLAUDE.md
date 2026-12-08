@@ -715,7 +715,7 @@ two-line edit in `.github/workflows/claude-code-review.yml`.
 | `scrape-games.yml` | Manual dispatch | Bulk GotSport scrape (bootstrap, recovery) |
 | `enqueue-viewed-teams.yml` | Daily 05:47 UTC | Queue teams a signed-in subscriber opened in the last 36h (priority 2) |
 | `enqueue-yesterday-games.yml` | Daily 07:13 UTC | Queue one team per unscored game from the last 3 days (priority 2) |
-| `enqueue-opponent-frontier.yml` | Daily 08:43 UTC | Queue teams that just appeared as an opponent and that we have never scraped this season; on a day with none, the same window's opponents we last scraped 14+ days ago (priority 2) |
+| `enqueue-opponent-frontier.yml` | Daily 08:43 UTC | Queue teams that just appeared as an opponent and that we have never scraped this season, then fill the run's room with the same window's opponents we last scraped 14+ days ago, at most 1,000 of those rows per UTC day (priority 2) |
 | `enqueue-active-teams.yml` | Daily 10:28 UTC | Queue teams active in the last 3 days (priority 2) |
 | `enqueue-discovery.yml` | Sun 14:41 UTC | Queue teams with no future games (priority 3) |
 | `enqueue-safety-net.yml` | Sun 16:56 UTC | Queue never-scraped / 90d+ teams (priority 4) |
@@ -948,7 +948,7 @@ workflow is now a manual escape hatch for bootstrap and recovery only.
 | `frontend/app/api/watchlist/add` | User watchlists a team | 1 | That team — skipped when it has no `provider_id`, and capped at 100 distinct teams per user per hour so a scripted sweep cannot starve the shared priority-1 lane. Fires on the localStorage-watchlist migration too, which is the only signal for a team a user starred before subscribing |
 | `enqueue_viewed_teams.py` | Daily | 2 | Teams a signed-in subscriber opened in the last 36h, GotSport-servable only — admin views excluded, and skips any team already holding a pending user click |
 | `enqueue_yesterday_games.py` | Daily | 2 | One team per unscored game from the last 3 days — a greedy cover, not both sides — excluding any already scraped today or holding a conflicting queue row |
-| `enqueue_opponent_frontier.py` | Daily | 2 | GotSport-servable teams (an own GotSport id or an approved GotSport alias) that appeared as an opponent in a game saved in the last 7 days and have no scrape of their own this season (a success or partial `team_scrape_log` row since Aug 1); ranking-excluded teams are skipped and teams that failed in the last 7 days wait a week. On a day with none, up to the 1,000 cap of the same window's opponents that we did scrape this season, last 14+ days ago, and that have been sighted again since, as `opponent_frontier_rescrape` |
+| `enqueue_opponent_frontier.py` | Daily | 2 | GotSport-servable teams (an own GotSport id or an approved GotSport alias) that appeared as an opponent in a game saved in the last 7 days and have no scrape of their own this season (a success or partial `team_scrape_log` row since Aug 1); ranking-excluded teams are skipped and teams that failed in the last 7 days wait a week. After them, the run's remaining room goes to the same window's opponents that we did scrape this season, last 14+ days ago, that have been sighted again since and hold no active queue row, as `opponent_frontier_rescrape`, at most 1,000 rows of that type per UTC day across all runs (a larger `--limit` does not lift it) |
 | `enqueue_active_teams.py` | Daily | 2 | Teams that played in the last 3 days and that we have not scraped ourselves in 6 days (a GotSport success or partial `team_scrape_log` row, merges resolved) |
 | `enqueue_discovery_teams.py` | Weekly | 3 | Teams with no future games on record |
 | `discover_teams_from_opponents.py` | Daily | 3 | Teams it newly creates while resolving "Unknown" opponents (run by `unknown-opponent-hygiene-weekly.yml`) |
@@ -1024,7 +1024,8 @@ Every selector on the path is fixed-N: `enqueue_safety_net.py` and
 the eligible pool exceeds it, which it always does — the never-scraped teams alone number in
 the tens of thousands. `enqueue_opponent_frontier.py`'s main rule is the exception: it is
 limited by supply (about 110 never-scraped teams first appear as an opponent each day,
-November 2026), while a day its fallback runs fills the cap. `enqueue_active_teams.py` is
+November 2026); its re-scrape list is bounded by its own 1,000-rows-per-UTC-day cap, which a
+larger `--limit` does not lift. `enqueue_active_teams.py` is
 limited by supply too: its own-scrape cooldown leaves it well under its 2,000 cap (599 in a
 2026-11-30 dry run of the 7-day version), so its rows displace top-ups rather than adding
 scrapes. `process_missing_games` tops a

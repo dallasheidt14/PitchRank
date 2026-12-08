@@ -6,9 +6,10 @@ priority 2, via the enqueue_scrape_request RPC.
 
 A team we never scrape holds only the games that happened to show up on other
 teams' pages, so a fresh sighting as an opponent is the best sign it has games we
-do not. On a day with none, the same candidates that we last scraped at least
---rescrape-after-days ago, and that have been sighted again since, are queued
-instead, under their own request type so the two rules can be measured apart.
+do not. The rest of the run's room goes to the candidates we last scraped at least
+--rescrape-after-days ago and that have been sighted again since, under their own
+request type so the two rules can be measured apart, and at most
+DAILY_RESCRAPE_CAP of those rows per UTC day, however many runs that day makes.
 
 Every run in GitHub Actions logs counts only: the repo is public, and GotSport ids
 are kept from public reads on purpose. A local dry run also lists the first 20
@@ -57,6 +58,7 @@ from scripts.enqueue_helpers import (  # noqa: E402
     load_team_rows,
     resolve_merges,
 )
+from scripts.enqueue_yesterday_games import load_active_requests  # noqa: E402
 from src.utils.placeholder_team_names import is_placeholder_team_name  # noqa: E402
 from src.utils.provider_ids import is_blank_provider_id  # noqa: E402
 from src.utils.team_utils import _soccer_season_year, scrape_excluded_birth_years  # noqa: E402
@@ -74,6 +76,7 @@ RESCRAPE_REQUEST_TYPE = "opponent_frontier_rescrape"
 DEFAULT_LIMIT = 1000
 DEFAULT_WINDOW_DAYS = 7
 DEFAULT_RESCRAPE_AFTER_DAYS = 14
+DAILY_RESCRAPE_CAP = 1000
 ERROR_COOLDOWN_DAYS = 7
 
 # config.settings.AGE_GROUPS, which cannot be imported under the workflow's install.
@@ -112,9 +115,10 @@ CANDIDATE_SKIPS = (
     "id_not_linked",
     "id_malformed",
     "placeholder_name",
-    "scraped_this_season",
     "rescrape_too_recent",
     "rescrape_no_new_sighting",
+    "already_in_queue",
+    "rescrape_daily_cap",
     "over_limit",
 )
 OUTCOMES = ("enqueued", "already_queued", "stuck_processing", "failed")
@@ -123,7 +127,9 @@ OUTCOMES = ("enqueued", "already_queued", "stuck_processing", "failed")
 @dataclass
 class Selection:
     targets: list = field(default_factory=list)
-    list_name: str = "primary"
+    primary_targets: int = 0
+    rescrape_targets: int = 0
+    rows_today: int | None = None
     raw_rows: int = 0
     kept_rows: int = 0
     folded_teams: int = 0
@@ -343,6 +349,26 @@ def linked_gotsport_ids(supabase, provider_id, team_rows, group):
     return linked
 
 
+def rescrape_rows_today(supabase, provider_id, day_start):
+    """Re-scrape rows created since day_start, any status, by any writer.
+
+    A reused row keeps its own request_type and requested_at, so a team this job
+    finds already queued by another job adds nothing; a manual requeue of a failed
+    re-scrape inserts a row and counts.
+    """
+    response = (
+        supabase.table("scrape_requests")
+        .select("id", count="exact", head=True)
+        .eq("request_type", RESCRAPE_REQUEST_TYPE)
+        .eq("provider_id", provider_id)
+        .gte("requested_at", day_start.isoformat())
+        .execute()
+    )
+    if response.count is None:
+        raise RuntimeError("scrape_requests count came back without a count")
+    return response.count
+
+
 def _most_seen(counts):
     """The id with the most sightings, ties to the smallest string."""
     return min(counts, key=lambda gotsport_id: (-counts[gotsport_id], gotsport_id))
@@ -364,7 +390,7 @@ def _pick(row, counts, request_type, order_key, stats):
 
 
 def select_targets(supabase, provider_id, now, window_days, rescrape_after_days, limit):
-    """The day's targets, which list they came from, and a count for every row and team left out."""
+    """The run's targets, never-scraped first, and a count for every row and team left out."""
     today = now.date()
     season_day = season_start_date(today)
     season_at = season_start_instant(today)
@@ -414,7 +440,7 @@ def select_targets(supabase, provider_id, now, window_days, rescrape_after_days,
 
     group = expand_to_aliases(supabase, {t: t for t in candidates})
     newest_scrape, errored, log_rows = own_scrape_status(supabase, provider_id, group, season_at, cooldown_start)
-    # An empty read would make every candidate look never scraped and fill the cap daily, green.
+    # An empty read would make every candidate look never scraped and fill every run's --limit, green.
     if log_rows == 0 and len(candidates) >= MIN_CANDIDATES_FOR_LOG_GUARD:
         result.verdict = "scrape_log_empty"
         return result
@@ -427,7 +453,7 @@ def select_targets(supabase, provider_id, now, window_days, rescrape_after_days,
             result.stats["recent_error"] += 1
             continue
         linked_ids = [gid for gid in sightings[team_id] if gid in linked.get(team_id, ())]
-        # A malformed id scrapes nothing and logs partial, which would retire the team for the season.
+        # A malformed id scrapes nothing but logs partial, which would count the team as scraped this season.
         valid = {gid: sightings[team_id][gid] for gid in linked_ids if GOTSPORT_ID_RE.fullmatch(gid)}
         if not linked_ids:
             result.stats["id_not_linked"] += 1
@@ -445,35 +471,50 @@ def select_targets(supabase, provider_id, now, window_days, rescrape_after_days,
         target = _pick(candidates[team_id], counts, REQUEST_TYPE, first_seen, result.stats)
         if target is not None:
             primary.append(target)
+    primary.sort(key=lambda t: (t["order_key"], t["team_id_master"]))
+    if len(primary) > limit:
+        result.stats["over_limit"] += len(primary) - limit
+        primary = primary[:limit]
 
-    if primary:
-        result.stats["scraped_this_season"] += sum(1 for team_id in usable if team_id in newest_scrape)
-        targets = primary
-    else:
-        result.list_name = "rescrape"
-        rescrape_before = now - timedelta(days=rescrape_after_days)
-        targets = []
-        for team_id, by_id in usable.items():
-            if team_id not in newest_scrape:
-                continue
-            newest = newest_scrape[team_id]
-            if newest > rescrape_before:
-                result.stats["rescrape_too_recent"] += 1
-                continue
-            later = {gid: sum(1 for t in times if t > newest) for gid, times in by_id.items()}
-            later = {gid: n for gid, n in later.items() if n}
-            if not later:
-                result.stats["rescrape_no_new_sighting"] += 1
+    rescrape_before = now - timedelta(days=rescrape_after_days)
+    eligible = []
+    for team_id, by_id in usable.items():
+        if team_id not in newest_scrape:
+            continue
+        newest = newest_scrape[team_id]
+        if newest > rescrape_before:
+            result.stats["rescrape_too_recent"] += 1
+            continue
+        later = {gid: sum(1 for t in times if t > newest) for gid, times in by_id.items()}
+        later = {gid: n for gid, n in later.items() if n}
+        if not later:
+            result.stats["rescrape_no_new_sighting"] += 1
+            continue
+        eligible.append((newest, team_id, later))
+
+    rescrape = []
+    if eligible:
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        result.rows_today = rescrape_rows_today(supabase, provider_id, day_start)
+        active = load_active_requests(supabase, {team_id: team_id for _, team_id, _ in eligible})
+        picks = []
+        for newest, team_id, later in sorted(eligible):
+            if team_id in active:
+                result.stats["already_in_queue"] += 1
                 continue
             target = _pick(candidates[team_id], later, RESCRAPE_REQUEST_TYPE, newest, result.stats)
             if target is not None:
-                targets.append(target)
+                picks.append(target)
+        room = max(0, limit - len(primary))
+        allowance = max(0, DAILY_RESCRAPE_CAP - result.rows_today)
+        take = min(room, allowance)
+        rescrape = picks[:take]
+        result.stats["rescrape_daily_cap"] += max(0, min(len(picks), room) - take)
+        result.stats["over_limit"] += max(0, len(picks) - room)
 
-    targets.sort(key=lambda t: (t["order_key"], t["team_id_master"]))
-    if len(targets) > limit:
-        result.stats["over_limit"] += len(targets) - limit
-        targets = targets[:limit]
-    result.targets = targets
+    result.primary_targets = len(primary)
+    result.rescrape_targets = len(rescrape)
+    result.targets = primary + rescrape
     return result
 
 
@@ -524,8 +565,13 @@ def _counts(stats, names):
 def summary_line(selection, outcomes, dry_run):
     s = selection.stats
     writer = f"would_enqueue {outcomes['would_enqueue']}" if dry_run else _counts(outcomes, OUTCOMES)
+    if selection.rows_today is None:
+        daily = "daily re-scrape count not checked"
+    else:
+        daily = f"{selection.rows_today} re-scrape rows already today, daily cap {DAILY_RESCRAPE_CAP}"
     return (
-        f"Opponent frontier ran the {selection.list_name} list: {len(selection.targets)} targets. "
+        f"Opponent frontier selected {len(selection.targets)} targets: "
+        f"{selection.primary_targets} never scraped + {selection.rescrape_targets} re-scrape ({daily}). "
         f"Game rows: {selection.raw_rows} read = {selection.kept_rows} kept "
         f"({s['source_master_null']} with no source team) + {_counts(s, GAME_SKIPS)}. "
         f"Teams: {selection.folded_teams} sighted = {selection.candidates} candidates + {_counts(s, TEAM_SKIPS)}. "
@@ -548,7 +594,13 @@ def _bounded_int(low, high):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true", help="Run every read and check without enqueueing")
-    parser.add_argument("--limit", type=_bounded_int(1, 5000), default=DEFAULT_LIMIT)
+    parser.add_argument(
+        "--limit",
+        type=_bounded_int(1, 5000),
+        default=DEFAULT_LIMIT,
+        help=f"Most targets one run queues (default {DEFAULT_LIMIT}). Re-scrapes are also capped at "
+        f"{DAILY_RESCRAPE_CAP:,} rows per UTC day, whatever this is.",
+    )
     parser.add_argument(
         "--window-days",
         type=_bounded_int(1, 30),
@@ -559,7 +611,7 @@ def main():
         "--rescrape-after-days",
         type=_bounded_int(1, 90),
         default=DEFAULT_RESCRAPE_AFTER_DAYS,
-        help=f"On a day with no never-scraped team, re-queue teams last scraped this many days ago "
+        help=f"After the never-scraped teams, re-queue teams last scraped at least this many days ago "
         f"(default {DEFAULT_RESCRAPE_AFTER_DAYS})",
     )
     args = parser.parse_args()

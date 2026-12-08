@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       limit:
-        description: 'Max teams to enqueue (blank = 1000)'
+        description: 'Most teams one run queues (blank = 1000); re-scrapes are also capped at 1,000 rows per UTC day, whatever this is'
         required: false
         type: string
         default: ''
@@ -34,7 +34,7 @@ on:
         type: string
         default: ''
       rescrape_after_days:
-        description: 'On a day with no never-scraped team, re-queue teams last scraped this many days ago (blank = 14)'
+        description: 'After the never-scraped teams, re-queue teams last scraped at least this many days ago (blank = 14)'
         required: false
         type: string
         default: ''

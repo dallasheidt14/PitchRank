@@ -3947,3 +3947,19 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `frequent_counts` and `read_and_evaluate` in `scripts/check_scheduled_jobs.py` (the frequent-workflow line, e.g. "Process Missing Games: fired 15 of 672 scheduled times in the last 7 days (15 succeeded)")
 - **Why**: The line reads only `schedule` runs, while `process-missing-games.yml` runs about every 30 minutes on an outside `workflow_dispatch` whose actor is the owner's account. From 2026-11-28 to 12-04, 15 runs on main were scheduled and 341 were dispatched (gh API counts, 2026-12-04). The weekly all-clear therefore shows a healthy drainer at 2% of its schedule, and a failed dispatched drain never reaches the failure line. Decide which dispatches count (the owner's account also starts manual dry runs) before widening the read.
 - **Noted**: 2026-12-04
+
+### Keep a failed selection read in the opponent-frontier job from printing response bodies into public Actions logs
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scripts/enqueue_opponent_frontier.py` `main` (its call to `select_targets`)
+- **Why**: No exception boundary wraps the selection reads, and several of them select GotSport ids (`games` home/away provider ids, `teams`/`team_alias_map` `provider_team_id`, the active-row read). postgrest-py (pinned through the locked supabase 2.18.1) turns any response it cannot validate into `APIError(generate_default_error_message(r))`, whose `details` is `str(r.content)`, the raw body. An uncaught traceback would then print that body into the public log. Catch read failures in `main`, log a fixed operation name and the error category, and exit 1 without rendering the exception. Raised by the Codex review of the daily re-scrape change; the owner chose to note it. Related: "Keep the sibling enqueue jobs' dry-run previews and httpx request lines out of public Actions logs".
+- **Noted**: 2026-12-07
+
+### Share the active-queue-row reader between the enqueue jobs and stop it re-reading aliases
+
+- **Type**: direct
+- **Category**: refactor
+- **Where**: `scripts/enqueue_yesterday_games.py` `load_active_requests` (with `ACTIVE_REQUEST_COLUMNS`, `ACTIVE_STATUSES`); caller `scripts/enqueue_opponent_frontier.py` `select_targets`
+- **Why**: Two producers now use it, but it lives in one producer's script while shared readers live in `scripts/enqueue_helpers.py`. It also calls `expand_to_aliases` itself, one `team_merge_map` read per 100 ids, so the opponent-frontier re-scrape check repeats the alias expansion `select_targets` already did for every candidate (its `group` map). Move it to the helpers and let it accept an expanded map. Left out of the daily re-scrape change to keep that change off the yesterday-games script.
+- **Noted**: 2026-12-07
