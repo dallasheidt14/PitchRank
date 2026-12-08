@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type Stripe from 'stripe';
 
 // Mock next/headers before importing the route
@@ -18,6 +18,10 @@ vi.mock('@/lib/stripe/server', async (importOriginal) => {
       subscriptions: {
         retrieve: vi.fn(),
         cancel: vi.fn().mockResolvedValue({ id: 'sub_123', status: 'canceled' }),
+      },
+      invoices: {
+        retrieve: vi.fn(),
+        voidInvoice: vi.fn(),
       },
       customers: {
         retrieve: vi.fn().mockResolvedValue({ id: 'cus_123', email: 'test@example.com' }),
@@ -128,7 +132,7 @@ vi.mock('@supabase/supabase-js', () => ({
 
 import { POST } from '../route';
 import { headers } from 'next/headers';
-import { stripe, updateUserProfile } from '@/lib/stripe/server';
+import { stripe, updateUserProfile, extractPeriodEnd } from '@/lib/stripe/server';
 import { tagSubscriber, setLifecycle, setSubscriberCustomField, enrollInAutomation } from '@/lib/beehiiv';
 import { sendReturningSubscriberEmail } from '@/lib/email/returning-subscriber';
 import { sendDuplicateSubscriptionEmail } from '@/lib/email/duplicate-subscription';
@@ -783,7 +787,8 @@ describe('Beehiiv lifecycle routing', () => {
   });
 
   it('records a charged subscriber with a scheduled cancellation as canceling', async () => {
-    // The stored flag was set while the subscription was not active, so no subscription update routes it.
+    // The stored flag was set while the subscription was not active. The subscription update routes this case
+    // too; this test pins the invoice.paid path alone.
     setPriorState({ subscription_status: 'past_due', cancel_at_period_end: true });
     vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
       id: 'sub_123',
@@ -1369,6 +1374,7 @@ describe('Idempotency on Stripe webhook re-delivery', () => {
   });
 
   const finalRetryInvoice = {
+    id: 'in_final_retry',
     customer: 'cus_123',
     hosted_invoice_url: 'https://invoice.stripe.com/i/test_final_retry',
     parent: { subscription_details: { subscription: 'sub_123' } },
@@ -1416,7 +1422,13 @@ describe('Idempotency on Stripe webhook re-delivery', () => {
     vi.mocked(stripe.subscriptions.retrieve).mockResolvedValueOnce({
       id: 'sub_123',
       status: 'past_due',
+      cancel_at: null,
+      cancel_at_period_end: false,
     } as unknown as Stripe.Response<Stripe.Subscription>);
+    vi.mocked(stripe.invoices.retrieve).mockResolvedValueOnce({
+      id: 'in_final_retry',
+      status: 'open',
+    } as unknown as Stripe.Response<Stripe.Invoice>);
 
     await fireEvent('invoice.payment_failed', finalRetryInvoice);
 
@@ -1425,6 +1437,427 @@ describe('Idempotency on Stripe webhook re-delivery', () => {
     expect(vi.mocked(updateUserProfile)).toHaveBeenCalledWith(expect.anything(), 'cus_123', {
       subscription_status: 'past_due',
     });
+  });
+});
+
+describe('Past-due cancellation', () => {
+  const PERIOD_END_BEFORE = 1798761600; // 2027-01-01
+  const PERIOD_END_AFTER = 1801440000; // 2027-02-01
+  const RENEWAL = 'in_renewal';
+  const GUARD = new Set(['canceling']);
+
+  interface FakeInvoice {
+    id: string;
+    status: string;
+  }
+
+  // Live Stripe state behind the doubles. Every read returns a copy, so an object the handler
+  // already holds never changes under it.
+  let live: {
+    subscription: Record<string, unknown> & { items: { data: Array<{ current_period_end: number }> } };
+    invoices: Map<string, FakeInvoice>;
+    voidAttempts: string[];
+    keepPastDueOnVoid: boolean;
+    withdrawOnVoid: boolean;
+    voidError: Error | null;
+  };
+
+  function subscription(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'sub_123',
+      customer: 'cus_123',
+      status: 'past_due',
+      cancel_at: 1798761600,
+      cancel_at_period_end: false,
+      latest_invoice: RENEWAL,
+      items: { data: [{ current_period_end: PERIOD_END_BEFORE }] },
+      ...overrides,
+    };
+  }
+
+  function setLive(sub: ReturnType<typeof subscription>, invoices: FakeInvoice[] = [{ id: RENEWAL, status: 'open' }]) {
+    live.subscription = structuredClone(sub);
+    live.invoices = new Map(invoices.map((inv) => [inv.id, { ...inv }]));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    maybeSingleQueue = null;
+    process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_secret';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://test.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
+    for (const key of [
+      'BEEHIIV_TRIAL_AUTOMATION_ID',
+      'BEEHIIV_PAID_AUTOMATION_ID',
+      'BEEHIIV_TRIAL_CANCEL_AUTOMATION_ID',
+      'BEEHIIV_PAID_CANCEL_AUTOMATION_ID',
+      'BEEHIIV_DUNNING_AUTOMATION_ID',
+      'BEEHIIV_CANCELING_AUTOMATION_ID',
+    ]) {
+      delete process.env[key];
+    }
+    process.env.BEEHIIV_CANCELING_AUTOMATION_ID = 'aut_test_canceling';
+    process.env.BEEHIIV_DUNNING_AUTOMATION_ID = 'aut_test_dunning';
+    vi.mocked(headers).mockResolvedValue(
+      new Map([['stripe-signature', 'sig_valid']]) as unknown as Awaited<ReturnType<typeof headers>>
+    );
+
+    live = {
+      subscription: subscription(),
+      invoices: new Map(),
+      voidAttempts: [],
+      keepPastDueOnVoid: false,
+      withdrawOnVoid: false,
+      voidError: null,
+    };
+    setLive(subscription());
+
+    vi.mocked(stripe.subscriptions.retrieve).mockImplementation((async (id: string) => {
+      if (id !== live.subscription.id) throw new Error(`No such subscription: '${id}'`);
+      return structuredClone(live.subscription);
+    }) as unknown as typeof stripe.subscriptions.retrieve);
+    vi.mocked(stripe.invoices.retrieve).mockImplementation((async (id: string) => {
+      const invoice = live.invoices.get(id);
+      if (!invoice) throw new Error(`No such invoice: '${id}'`);
+      return { ...invoice };
+    }) as unknown as typeof stripe.invoices.retrieve);
+    vi.mocked(stripe.invoices.voidInvoice).mockImplementation((async (id: string) => {
+      live.voidAttempts.push(id);
+      if (live.voidError) throw live.voidError;
+      const invoice = live.invoices.get(id);
+      if (!invoice) throw new Error(`No such invoice: '${id}'`);
+      if (invoice.status !== 'open' && invoice.status !== 'uncollectible') {
+        throw new Error(`You can only void open or uncollectible invoices (this one is ${invoice.status})`);
+      }
+      invoice.status = 'void';
+      const latest = live.subscription.latest_invoice as string | { id: string } | null;
+      if ((typeof latest === 'string' ? latest : latest?.id) === id) {
+        if (!live.keepPastDueOnVoid) live.subscription.status = 'active';
+        if (live.withdrawOnVoid) {
+          live.subscription.cancel_at = null;
+          live.subscription.cancel_at_period_end = false;
+        }
+        live.subscription.items.data[0].current_period_end = PERIOD_END_AFTER;
+      }
+      return { ...invoice };
+    }) as unknown as typeof stripe.invoices.voidInvoice);
+
+    // The stored profile: updateUserProfile writes the row getPriorState reads.
+    vi.mocked(updateUserProfile).mockImplementation(async (_client, _customerId, updates) => {
+      priorStateRow = { ...priorStateRow, ...updates };
+      return [{ id: '1' }];
+    });
+    vi.mocked(extractPeriodEnd).mockImplementation((sub) =>
+      new Date(sub.items.data[0].current_period_end * 1000).toISOString()
+    );
+  });
+
+  afterEach(() => {
+    vi.mocked(updateUserProfile).mockResolvedValue([{ id: '1' }]);
+    vi.mocked(extractPeriodEnd).mockImplementation(() => new Date().toISOString());
+    vi.mocked(stripe.subscriptions.retrieve).mockReset();
+    vi.mocked(stripe.invoices.retrieve).mockReset();
+    vi.mocked(stripe.invoices.voidInvoice).mockReset();
+    delete process.env.BEEHIIV_CANCELING_AUTOMATION_ID;
+    delete process.env.BEEHIIV_DUNNING_AUTOMATION_ID;
+    setPriorState(null);
+  });
+
+  function fireEvent(type: string, object: Record<string, unknown>): Promise<Response> {
+    vi.mocked(stripe.webhooks.constructEvent).mockReturnValue({
+      id: `evt_${type}`,
+      type,
+      data: { object },
+    } as unknown as Stripe.Event);
+    return POST(makeRequest('valid body'));
+  }
+
+  function fireUpdate(): Promise<Response> {
+    return fireEvent('customer.subscription.updated', subscription());
+  }
+
+  function expectGuardedCancelingOnce() {
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'canceling', GUARD);
+    expect(vi.mocked(enrollInAutomation)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(enrollInAutomation)).toHaveBeenCalledWith('test@example.com', 'aut_test_canceling');
+  }
+
+  it.each([
+    ['cancel_at alone', { cancel_at: 1798761600, cancel_at_period_end: false }],
+    ['cancel_at_period_end', { cancel_at: null, cancel_at_period_end: true }],
+  ])('voids the failed renewal and routes canceling when scheduled through %s', async (_, schedule) => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    setLive(subscription(schedule));
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([RENEWAL]);
+    expect(live.invoices.get(RENEWAL)?.status).toBe('void');
+    expect(vi.mocked(updateUserProfile)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(updateUserProfile)).toHaveBeenCalledWith(expect.anything(), 'cus_123', {
+      stripe_subscription_id: 'sub_123',
+      subscription_status: 'active',
+      plan: 'premium',
+      subscription_period_end: '2027-02-01T00:00:00.000Z',
+      cancel_at_period_end: true,
+    });
+    expectGuardedCancelingOnce();
+  });
+
+  it('routes canceling through the guard after a void even when the stored status is still active', async () => {
+    // The update that stored past_due has not been handled yet.
+    setPriorState({ subscription_status: 'active', cancel_at_period_end: false });
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([RENEWAL]);
+    expectGuardedCancelingOnce();
+  });
+
+  it('routes a canceller Stripe still reports past_due although nothing was voided', async () => {
+    // An older bill keeps the subscription past_due; the failure handler stood down, so nothing stored past_due.
+    setPriorState({ subscription_status: 'active', cancel_at_period_end: true });
+    setLive(subscription(), [{ id: RENEWAL, status: 'void' }]);
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([]);
+    expectGuardedCancelingOnce();
+  });
+
+  it('does not route a canceling trial whose stored status is past_due', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    setLive(subscription({ status: 'trialing' }));
+
+    await fireUpdate();
+
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+  });
+
+  it('stores the status Stripe reports when the subscription stays past_due after the void', async () => {
+    // The cancellation was stored before the renewal failed, and an older bill keeps it past_due.
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: true });
+    live.keepPastDueOnVoid = true;
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([RENEWAL]);
+    expect(vi.mocked(updateUserProfile)).toHaveBeenCalledWith(
+      expect.anything(),
+      'cus_123',
+      expect.objectContaining({ subscription_status: 'past_due', cancel_at_period_end: true })
+    );
+    expectGuardedCancelingOnce();
+  });
+
+  it('voids and routes once when the same update is delivered twice', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+
+    const first = await fireUpdate();
+    const rowAfterFirst = { ...priorStateRow };
+    const second = await fireUpdate();
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(live.voidAttempts).toEqual([RENEWAL]);
+    expectGuardedCancelingOnce();
+    expect(priorStateRow).toEqual(rowAfterFirst);
+  });
+
+  it('finishes the routing on the retry when the profile write fails after the void', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    vi.mocked(updateUserProfile).mockRejectedValueOnce(new Error('connection reset'));
+
+    const first = await fireUpdate();
+
+    expect(first.status).toBe(500);
+    expect(live.voidAttempts).toEqual([RENEWAL]);
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+
+    const second = await fireUpdate();
+
+    expect(second.status).toBe(200);
+    expect(live.voidAttempts).toEqual([RENEWAL]);
+    expectGuardedCancelingOnce();
+  });
+
+  it('leaves a paying subscriber who cancels to the existing canceling route', async () => {
+    setPriorState({ subscription_status: 'active', cancel_at_period_end: false });
+    setLive(subscription({ status: 'active' }));
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([]);
+    expect(vi.mocked(stripe.invoices.retrieve)).not.toHaveBeenCalled();
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'canceling');
+  });
+
+  it('voids nothing for a past-due subscriber with no cancellation scheduled', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    setLive(subscription({ cancel_at: null, cancel_at_period_end: false }));
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([]);
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+  });
+
+  it('decides from the live subscription, not the event payload', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    // The event says canceling; Stripe now says the cancellation was withdrawn.
+    setLive(subscription({ cancel_at: null, cancel_at_period_end: false }));
+
+    const res = await fireEvent('customer.subscription.updated', subscription());
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([]);
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+  });
+
+  it.each(['paid', 'void', 'uncollectible'])(
+    'does not void a latest invoice that is %s, and still routes canceling',
+    async (status) => {
+      setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+      setLive(subscription(), [{ id: RENEWAL, status }]);
+
+      const res = await fireUpdate();
+
+      expect(res.status).toBe(200);
+      expect(live.voidAttempts).toEqual([]);
+      expect(live.invoices.get(RENEWAL)?.status).toBe(status);
+      expectGuardedCancelingOnce();
+    }
+  );
+
+  it('reads an expanded latest invoice live, by its id', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    setLive(subscription({ latest_invoice: { id: 'in_x', status: 'open' } }), [{ id: 'in_x', status: 'paid' }]);
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(stripe.invoices.retrieve)).toHaveBeenCalledWith('in_x');
+    expect(live.voidAttempts).toEqual([]);
+  });
+
+  it('makes no invoice call when the subscription has no latest invoice', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    setLive(subscription({ latest_invoice: null }));
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(stripe.invoices.retrieve)).not.toHaveBeenCalled();
+    expect(vi.mocked(stripe.invoices.voidInvoice)).not.toHaveBeenCalled();
+  });
+
+  it('voids nothing for a trial that cancels', async () => {
+    setPriorState({ subscription_status: 'trialing', cancel_at_period_end: false });
+    setLive(subscription({ status: 'trialing' }));
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([]);
+  });
+
+  it('asks Stripe to retry, writing nothing, when the void fails', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    live.voidError = new Error('connection reset');
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(500);
+    expect(live.voidAttempts).toEqual([RENEWAL]);
+    expect(vi.mocked(updateUserProfile)).not.toHaveBeenCalled();
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+  });
+
+  it('routes nothing when the cancellation is withdrawn while the void runs', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    live.withdrawOnVoid = true;
+
+    const res = await fireUpdate();
+
+    expect(res.status).toBe(200);
+    expect(live.voidAttempts).toEqual([RENEWAL]);
+    expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+  });
+
+  it('routes paid when a stored cancellation is withdrawn while the void runs', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: true });
+    live.withdrawOnVoid = true;
+
+    await fireUpdate();
+
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'paid');
+  });
+
+  it('does not enroll when Beehiiv refuses the lifecycle write', async () => {
+    setPriorState({ subscription_status: 'past_due', cancel_at_period_end: false });
+    vi.mocked(setLifecycle).mockResolvedValueOnce(false);
+
+    await fireUpdate();
+
+    expect(vi.mocked(setLifecycle)).toHaveBeenCalledWith('test@example.com', 'canceling', GUARD);
+    expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
+  });
+
+  describe('a payment failure for a canceller', () => {
+    const failedRenewal = {
+      id: RENEWAL,
+      customer: 'cus_123',
+      hosted_invoice_url: 'https://invoice.stripe.com/i/test_renewal',
+      parent: { subscription_details: { subscription: 'sub_123' } },
+    };
+
+    function expectNoDunning(res: Response) {
+      expect(res.status).toBe(200);
+      expect(vi.mocked(setSubscriberCustomField)).not.toHaveBeenCalled();
+      expect(vi.mocked(setLifecycle)).not.toHaveBeenCalled();
+      expect(vi.mocked(enrollInAutomation)).not.toHaveBeenCalled();
+      expect(vi.mocked(updateUserProfile)).not.toHaveBeenCalled();
+    }
+
+    beforeEach(() => {
+      // A stored past_due would return at the re-delivery check before the cancellation and invoice-status checks run.
+      setPriorState({ subscription_status: 'active', cancel_at_period_end: false });
+    });
+
+    it('sends no Dunning after the bill was voided', async () => {
+      setLive(subscription({ status: 'active' }), [{ id: RENEWAL, status: 'void' }]);
+
+      expectNoDunning(await fireEvent('invoice.payment_failed', failedRenewal));
+      expect(vi.mocked(stripe.subscriptions.retrieve)).toHaveBeenCalledWith('sub_123');
+    });
+
+    it('sends no Dunning when the failure is handled before the cancellation update', async () => {
+      setLive(subscription(), [{ id: RENEWAL, status: 'open' }]);
+
+      expectNoDunning(await fireEvent('invoice.payment_failed', failedRenewal));
+      expect(vi.mocked(stripe.invoices.retrieve)).not.toHaveBeenCalled();
+    });
+
+    it.each(['void', 'paid', 'uncollectible'])(
+      'sends no Dunning for a %s bill on a subscription not set to cancel',
+      async (status) => {
+        setLive(subscription({ status: 'active', cancel_at: null, cancel_at_period_end: false }), [
+          { id: RENEWAL, status },
+        ]);
+
+        expectNoDunning(await fireEvent('invoice.payment_failed', failedRenewal));
+        expect(vi.mocked(stripe.invoices.retrieve)).toHaveBeenCalledWith(RENEWAL);
+      }
+    );
   });
 });
 
