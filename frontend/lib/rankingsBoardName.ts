@@ -154,6 +154,9 @@ export function boardTeamContext(team: RankingRow, scope: BoardScope): BoardTeam
   return club || state ? { club, state } : null;
 }
 
+/** What a board row's movement arrow compares against: the snapshot nearest a week before the run. */
+export const RANK_CHANGE_PERIOD = "since last week's rankings";
+
 /**
  * The row's accessible name. Built here rather than with `spokenRankingRow`, which reads its name as a registration and
  * would resolve a shown name again.
@@ -164,7 +167,7 @@ export function spokenBoardRow(
   rankChange: number | null | undefined
 ): string {
   const parts = [rank != null ? `Rank ${rank}` : 'Not ranked yet'];
-  if (rankChange) parts.push(`${rankChange > 0 ? 'up' : 'down'} ${Math.abs(rankChange)} in the last 7 days`);
+  if (rankChange) parts.push(`${rankChange > 0 ? 'up' : 'down'} ${Math.abs(rankChange)} ${RANK_CHANGE_PERIOD}`);
   parts.push(boardTeamName(team).label);
   const club = clubBesideName(team);
   if (club) parts.push(club);
