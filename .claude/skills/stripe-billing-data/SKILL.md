@@ -95,6 +95,16 @@ write it only there and in the handlers that route the matching lifecycle in the
 `canceling` only for a subscriber Beehiiv does not already read as `paid`, so a paying subscriber's
 Cancellation Save still depends on the update handler finding the old flag.
 
+**A past-due subscriber who schedules a cancellation has the failed renewal voided.** The Customer
+Portal cancels at period end and leaves an already-declined renewal open, so Stripe would keep
+retrying it until the cancellation date. When the live subscription is `past_due` with a
+cancellation scheduled, `handleSubscriptionUpdated` voids its latest invoice if that is still
+`open`, and routes `canceling`. Voiding the most recent invoice makes Stripe recompute the status
+from the invoices before it, which usually returns the subscription to `active`, so the subscriber
+keeps Premium until `cancel_at`. Both are owner decisions (2026-12-08): void only the latest invoice,
+the bill the customer cancelled during, and leave older unpaid ones to Stripe; and accept at most
+one unbilled period per past-due canceller.
+
 **Who cancelled** a scheduled cancellation is readable off `cancellation_details`. A `feedback`
 reason (sometimes with a `comment`) comes from the Customer Portal's cancellation survey, so the
 customer cancelled themselves. A null `feedback` points to the Stripe Dashboard, which is how the
@@ -113,6 +123,12 @@ Stripe keeps scheduling retries that execute only once a new payment method arri
 There is no fixed retry ceiling to compare against: the count is an account-level Smart Retries
 setting. Read the scheduled/not-scheduled state off the invoice, and treat a count of unscheduled
 invoices as a floor on the work outstanding rather than the whole of it.
+
+For a subscription-linked invoice, `handleInvoicePaymentFailed` sends no Dunning when the live
+subscription has a cancellation scheduled: `handleSubscriptionUpdated` voids the latest open bill and
+routes `canceling`, so an "update your card" email would chase a bill being dropped. It also sends
+none when the live invoice is no longer `open` (voided or paid since), which covers late and repeated
+deliveries.
 
 ## A failed card's last retry sends two events at once
 
@@ -376,6 +392,25 @@ rather than reading it, and page by passing the file's last `data[].id` as `star
 `status:'paid' AND total>0` skips the $0 trial-opening invoices, and with them the fully discounted
 activations, which count as conversions.
 
+To look up one customer for a billing complaint, start from the email:
+- One Supabase query joining `auth.users` to `user_profiles` gives the account, plan, stored status
+  and cancellation flag.
+- Then `GetCustomers` with `email`, `GetSubscriptions` with that `customer` and `status: 'all'`, and
+  `GetInvoices` with that `customer`. A single customer's responses fit in one tool result, unlike the
+  bulk lists above.
+
+For "charged after I cancelled":
+- date the first cancellation request against the disputed invoice's `created`. `canceled_at` moves
+  when a pending cancellation is edited (see "Cancellation timestamps"), so it is only an upper bound:
+  earlier than the invoice settles it, later does not. Otherwise find the `customer.subscription.updated`
+  event whose `previous_attributes` shows the cancellation being set (`GetEvents`, last 30 days), or say
+  the order cannot be established;
+- read `cancellation_details` for who cancelled;
+- read the active portal configuration's `subscription_cancel.mode` (`GetBillingPortalConfigurations`).
+An invoice still open after a cancellation is one the webhook's void rule skips: an older unpaid bill
+behind the latest, a renewal that failed after a cancellation was withdrawn, or a cancellation made
+before that rule existed. Stripe retries it until it is voided or the cancellation date passes.
+
 To explain a dashboard figure built from a rate you cannot see (a forecast's trial dollars, say),
 skip the full invoice pull: each rate is observed / sample with a sample you can count from the
 subscription list (or the fallback rate, below `MIN_COHORT_SAMPLE`), so enumerate the candidates
@@ -469,3 +504,19 @@ through one.
 
 Any run that creates an account on live Supabase auth needs the owner's OK first and deletes the
 account in a `finally`.
+
+The webhook route can be driven with no server and no live service. From `frontend/`, run a tsx
+script under `node --require <preload> --import tsx` that imports the route's `POST` and calls it
+with a `Request`.
+- **Preload:** map `server-only` to its empty module, replace Next's headers module through
+  `Module._load` with a `headers()` that returns the `stripe-signature` for the current call, send
+  `api.stripe.com` to the HTTPS fake above, and throw on every other host.
+- **Signing:** sign each body with `stripe.webhooks.generateTestHeaderString` and a placeholder
+  `STRIPE_WEBHOOK_SECRET`.
+- **Supabase:** point `NEXT_PUBLIC_SUPABASE_URL` at a local PostgREST fake. `maybeSingle()` asks
+  for one object (`Accept: application/vnd.pgrst.object+json`); an update followed by `.select()`
+  expects `[row]` back.
+- **Beehiiv:** leave its keys unset so `setLifecycle` logs and skips.
+
+The fake's request log then shows the exact calls the real SDK made, such as the
+`POST /v1/invoices/<id>/void`.

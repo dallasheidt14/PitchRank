@@ -151,6 +151,24 @@ async function syncLifecycle(
 }
 
 /**
+ * A subscriber whose renewal already failed and who then schedules a cancellation would otherwise
+ * be retried for that bill until the cancellation date. Void it; Stripe then usually returns the
+ * subscription to active, so access runs to the date they chose. Only the latest invoice is voided,
+ * since that is the bill the customer cancelled during. A failed void throws, so Stripe retries.
+ */
+async function voidFailedRenewalIfCanceling(sub: Stripe.Subscription): Promise<boolean> {
+  if (sub.status !== 'past_due' || !isCancellationScheduled(sub)) return false;
+  const latest = sub.latest_invoice;
+  if (!latest) return false;
+  const invoiceId = typeof latest === 'string' ? latest : latest.id;
+  const invoice = await stripe.invoices.retrieve(invoiceId);
+  if (invoice.status !== 'open') return false;
+  await stripe.invoices.voidInvoice(invoiceId);
+  console.warn(`[webhook] Voided failed renewal ${invoiceId} on canceling subscription ${sub.id}`);
+  return true;
+}
+
+/**
  * Every live subscription on a customer, for the owner's refund decision. One page of 100 per status
  * holds them all; `limit: 1` would answer only the sale itself.
  */
@@ -879,6 +897,9 @@ async function handleCheckoutExpired(session: Stripe.Checkout.Session) {
   );
 }
 
+/** A past-due canceller Beehiiv already reads as canceling is neither rewritten nor re-enrolled. */
+const ALREADY_CANCELING: ReadonlySet<string> = new Set<Lifecycle>(['canceling']);
+
 /**
  * Handle subscription updates (plan changes, renewals, cancellation intent)
  *
@@ -891,7 +912,10 @@ async function handleSubscriptionUpdated(subscription: Stripe.Subscription) {
   // subscription.updated (status=active) replayed after cancellation would
   // restore premium. Re-fetch so the write reflects the subscription's
   // current state, not the event payload's snapshot.
-  const current = await stripe.subscriptions.retrieve(subscription.id);
+  const fetched = await stripe.subscriptions.retrieve(subscription.id);
+  const voided = await voidFailedRenewalIfCanceling(fetched);
+  // Voiding makes Stripe recompute the status, so store what it reports afterwards.
+  const current = voided ? await stripe.subscriptions.retrieve(subscription.id) : fetched;
   const customerId = current.customer as string;
   const status = current.status;
   const plan = mapStatusToPlan(status);
@@ -908,9 +932,14 @@ async function handleSubscriptionUpdated(subscription: Stripe.Subscription) {
   });
 
   // Route Beehiiv on canceling / reactivation transitions. The canceling
-  // sequence is for active subscribers only (not trials or past_due); a
-  // canceled trial is routed to trial_canceled when it ends.
-  if (canceling && !prior.canceling && status === 'active') {
+  // sequence is for paying subscribers, not trials; a canceled trial is routed
+  // to trial_canceled when it ends. The stored past_due term catches a retry
+  // after a void whose profile write failed, and a cancellation stored before
+  // the renewal failed; the guard set makes a past-due canceller's repeat
+  // routing a no-op once Beehiiv reads canceling.
+  if (canceling && status !== 'trialing' && (voided || status === 'past_due' || prior.status === 'past_due')) {
+    await syncLifecycle(customerId, 'canceling', ALREADY_CANCELING);
+  } else if (canceling && !prior.canceling && status === 'active') {
     await syncLifecycle(customerId, 'canceling');
   } else if (!canceling && prior.canceling && status === 'active') {
     await syncLifecycle(customerId, 'paid');
@@ -1023,6 +1052,18 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice) {
     const subscription = await stripe.subscriptions.retrieve(subscriptionId);
     if (subscription.status === 'canceled') {
       console.log(`[webhook] Skipping Dunning enrollment — subscription ${subscriptionId} already ended`);
+      return;
+    }
+    // A subscriber with a cancellation scheduled is left to the subscription update, which voids the
+    // latest open bill and routes canceling.
+    if (isCancellationScheduled(subscription)) {
+      console.log(`[webhook] Skipping Dunning enrollment — subscription ${subscriptionId} is set to cancel`);
+      return;
+    }
+    // A failure delivered late, or re-delivered, for a bill since voided or settled.
+    const live = await stripe.invoices.retrieve(invoice.id);
+    if (live.status !== 'open') {
+      console.log(`[webhook] Skipping Dunning enrollment — invoice ${invoice.id} is ${live.status}`);
       return;
     }
   }
