@@ -508,7 +508,7 @@ account in a `finally`.
 The webhook route can be driven with no server and no live service. From `frontend/`, run a tsx
 script under `node --require <preload> --import tsx` that imports the route's `POST` and calls it
 with a `Request`.
-- **Preload:** map `server-only` to its empty module, replace `next/headers` through
+- **Preload:** map `server-only` to its empty module, replace Next's headers module through
   `Module._load` with a `headers()` that returns the `stripe-signature` for the current call, send
   `api.stripe.com` to the HTTPS fake above, and throw on every other host.
 - **Signing:** sign each body with `stripe.webhooks.generateTestHeaderString` and a placeholder
