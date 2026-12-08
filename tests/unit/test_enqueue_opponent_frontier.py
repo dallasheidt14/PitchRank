@@ -12,6 +12,10 @@ The Supabase double evaluates its filters, and is strict where this job needs it
   - execute() answers at most max_rows rows, so a read that does not page comes
     back short, and fixture rows are stored in reverse, so an unordered read is wrong,
   - each executed table query is recorded with its filters and order,
+  - a count="exact" read answers .count over every filtered row, whatever max_rows
+    is, unless count_missing makes it answer no count, and a head=True read answers
+    an empty body, as PostgREST does; a count of scrape_requests must filter
+    request_type, provider_id and requested_at,
   - the RPC accepts only enqueue_scrape_request with exactly its seven parameters,
     passes them through json.dumps, and records the call at execute().
 
@@ -104,8 +108,9 @@ def _comparable(column, value):
 
 
 class _Result:
-    def __init__(self, data):
+    def __init__(self, data, count=None):
         self.data = data
+        self.count = count
 
 
 class _Table:
@@ -119,15 +124,21 @@ class _Table:
         self._limit = None
         self._range = None
         self._single = False
+        self._count = None
+        self._head = False
 
     def _check(self, column):
         if column not in self._known:
             raise AssertionError(f"{self.name}: unknown column {column!r}")
 
-    def select(self, columns):
+    def select(self, columns, *, count=None, head=None):
+        if count not in (None, "exact"):
+            raise AssertionError(f"{self.name}: count={count!r} is not an exact count")
         self._columns = [c.strip() for c in columns.split(",")]
         for c in self._columns:
             self._check(c)
+        self._count = count
+        self._head = bool(head)
         return self
 
     def _filter(self, kind, column, value):
@@ -200,7 +211,15 @@ class _Table:
     def execute(self):
         if (self._range is not None or self._limit is not None) and not self._order:
             raise AssertionError(f"{self.name}: a page without order() reads the table unstably")
+        if self._count is not None and self.name == "scrape_requests":
+            filtered = {column for _, column, _ in self._filters}
+            missing = {"request_type", "provider_id", "requested_at"} - filtered
+            if missing:
+                raise AssertionError(f"scrape_requests count without a filter on {sorted(missing)}")
+            if self._parent.count_error is not None:
+                raise self._parent.count_error
         rows = [r for r in self._parent.tables[self.name] if self._keep(r)]
+        count = len(rows) if self._count is not None and not self._parent.count_missing else None
         for column, desc in reversed(self._order):
             rows.sort(key=lambda r, c=column: _comparable(c, r[c]), reverse=desc)
         if self._range is not None:
@@ -208,15 +227,20 @@ class _Table:
         if self._limit is not None:
             rows = rows[: self._limit]
         rows = rows[: self._parent.max_rows]
-        self._parent.queries.append({"table": self.name, "filters": list(self._filters), "order": list(self._order)})
+        query = {"table": self.name, "filters": list(self._filters), "order": list(self._order)}
+        if self._count is not None:
+            query.update(count=self._count, head=self._head)
+        self._parent.queries.append(query)
+        if self._head:
+            return _Result([], count)
         rows = [{c: r[c] for c in self._columns} for r in rows] if self._columns else [dict(r) for r in rows]
         if self._parent.after_execute is not None:
             self._parent.after_execute(self._parent, self.name, rows)
         if self._single:
             if not rows:
                 raise RuntimeError("PGRST116: JSON object requested, multiple (or no) rows returned")
-            return _Result(rows[0])
-        return _Result(rows)
+            return _Result(rows[0], count)
+        return _Result(rows, count)
 
 
 class _RpcBuilder:
@@ -241,7 +265,9 @@ class _RpcBuilder:
 
 
 class FakeSupabase:
-    def __init__(self, tables, *, rpc_errors=None, max_rows=1000, after_execute=None):
+    def __init__(
+        self, tables, *, rpc_errors=None, max_rows=1000, after_execute=None, count_error=None, count_missing=False
+    ):
         for name, rows in tables.items():
             for row in rows:
                 assert set(row) == set(TABLE_COLUMNS[name]), f"{name} fixture row has the wrong columns"
@@ -249,6 +275,8 @@ class FakeSupabase:
         self.rpc_errors = rpc_errors or {}
         self.max_rows = max_rows
         self.after_execute = after_execute
+        self.count_error = count_error
+        self.count_missing = count_missing
         self.rpc_calls = []
         self.queries = []
 
@@ -338,13 +366,14 @@ def request(
     provider_id=GOTSPORT_ID,
     priority=2,
     request_id=None,
+    request_type="active_team",
 ):
     return {
         "id": request_id or f"r-{next(_ids):05d}",
         "team_id_master": team_id,
         "status": status,
         "priority": priority,
-        "request_type": "active_team",
+        "request_type": request_type,
         "provider_id": provider_id,
         "provider_team_id": "1",
         "game_date": "2026-11-20",
@@ -438,6 +467,22 @@ def run_main(monkeypatch, supabase, argv=(), *, now=NOW, env=None):
 
 def called_ids(supabase):
     return [params["p_team_id_master"] for _, params in supabase.rpc_calls]
+
+
+def typed_targets(selection):
+    return [(t["team_id_master"], t["request_type"]) for t in selection.targets]
+
+
+def count_reads(supabase):
+    return [q for q in supabase.queries if "count" in q]
+
+
+def active_row_reads(supabase):
+    return [
+        q
+        for q in supabase.queries
+        if q["table"] == "scrape_requests" and ("in", "status", ["pending", "processing"]) in q["filters"]
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -631,8 +676,14 @@ def test_only_an_own_gotsport_success_or_partial_since_aug_1_counts_as_scraped()
 
     selection = select(supabase)
 
-    assert sorted(target_ids(selection)) == [CONTROL, "n-before-season", "n-old-error", "n-other-provider"]
-    assert selection.stats["scraped_this_season"] == 2
+    assert typed_targets(selection) == [
+        (CONTROL, "opponent_frontier"),
+        ("n-before-season", "opponent_frontier"),
+        ("n-old-error", "opponent_frontier"),
+        ("n-other-provider", "opponent_frontier"),
+        ("n-partial", "opponent_frontier_rescrape"),
+        ("n-success", "opponent_frontier_rescrape"),
+    ]
 
 
 def test_a_july_scrape_read_for_the_failure_wait_does_not_count_as_this_season():
@@ -645,8 +696,7 @@ def test_a_july_scrape_read_for_the_failure_wait_does_not_count_as_this_season()
 
     selection = select(supabase, now=now)
 
-    assert target_ids(selection) == ["n-july"]
-    assert selection.list_name == "primary"
+    assert typed_targets(selection) == [("n-july", "opponent_frontier")]
 
 
 def test_a_failure_in_the_last_seven_days_holds_a_team_back():
@@ -741,9 +791,13 @@ def test_every_read_covers_ids_merged_into_the_candidate():
 
     selection = select(supabase)
 
-    chosen = {t["team_id_master"]: t["provider_team_id"] for t in selection.targets}
-    assert chosen == {CONTROL: "1000", "m-new": "2001", "m-aliased": "2004"}
-    assert selection.stats["scraped_this_season"] == 1
+    chosen = {t["team_id_master"]: (t["provider_team_id"], t["request_type"]) for t in selection.targets}
+    assert chosen == {
+        CONTROL: ("1000", "opponent_frontier"),
+        "m-new": ("2001", "opponent_frontier"),
+        "m-aliased": ("2004", "opponent_frontier"),
+        "m-scraped": ("2002", "opponent_frontier_rescrape"),
+    }
     assert selection.stats["recent_error"] == 1
 
 
@@ -1012,11 +1066,11 @@ def test_targets_are_queued_oldest_sighting_first_up_to_the_limit():
 
 
 # --------------------------------------------------------------------------- #
-# The fallback for a day with no never-scraped team
+# Re-scraping teams we last scraped 14+ days ago
 # --------------------------------------------------------------------------- #
 
 
-def test_with_no_never_scraped_team_a_team_scraped_14_days_ago_is_requeued():
+def test_a_team_scraped_14_days_ago_is_requeued():
     supabase = build(
         games=[sighting("fb-15-days", "2001"), sighting("fb-13-days", "2002")],
         teams=[team("fb-15-days", "2001"), team("fb-13-days", "2002")],
@@ -1028,14 +1082,11 @@ def test_with_no_never_scraped_team_a_team_scraped_14_days_ago_is_requeued():
 
     selection = select(supabase)
 
-    assert selection.list_name == "rescrape"
-    assert [(t["team_id_master"], t["request_type"]) for t in selection.targets] == [
-        ("fb-15-days", "opponent_frontier_rescrape")
-    ]
+    assert typed_targets(selection) == [("fb-15-days", "opponent_frontier_rescrape")]
     assert selection.stats["rescrape_too_recent"] == 1
 
 
-def test_the_fallback_queues_the_longest_unscraped_team_first():
+def test_re_scrapes_queue_the_longest_unscraped_team_first():
     supabase = build(
         games=[sighting("fb-16", "2001"), sighting("fb-20", "2002")],
         teams=[team("fb-16", "2001"), team("fb-20", "2002")],
@@ -1050,7 +1101,7 @@ def test_the_fallback_queues_the_longest_unscraped_team_first():
     assert target_ids(selection) == ["fb-20", "fb-16"]
 
 
-def test_the_fallback_does_not_run_while_a_never_scraped_team_exists():
+def test_never_scraped_teams_are_queued_before_re_scrapes():
     supabase = build(
         games=[sighting("fb-new", "2001"), sighting("fb-15-days", "2002")],
         teams=[team("fb-new", "2001"), team("fb-15-days", "2002")],
@@ -1059,12 +1110,13 @@ def test_the_fallback_does_not_run_while_a_never_scraped_team_exists():
 
     selection = select(supabase)
 
-    assert selection.list_name == "primary"
-    assert [(t["team_id_master"], t["request_type"]) for t in selection.targets] == [("fb-new", "opponent_frontier")]
-    assert selection.stats["scraped_this_season"] == 1
+    assert typed_targets(selection) == [
+        ("fb-new", "opponent_frontier"),
+        ("fb-15-days", "opponent_frontier_rescrape"),
+    ]
 
 
-def test_the_fallback_needs_a_sighting_saved_after_the_teams_last_scrape():
+def test_a_re_scrape_needs_a_sighting_saved_after_the_teams_last_scrape():
     supabase = build(
         games=[sighting("fb-old-sighting", "2001", created_at="2026-11-04T10:00:00+00:00", game_date="2026-11-03")],
         teams=[team("fb-old-sighting", "2001")],
@@ -1077,7 +1129,7 @@ def test_the_fallback_needs_a_sighting_saved_after_the_teams_last_scrape():
     assert selection.stats["rescrape_no_new_sighting"] == 1
 
 
-def test_the_fallback_queues_the_registration_seen_most_since_the_last_scrape():
+def test_a_re_scrape_queues_the_registration_seen_most_since_the_last_scrape():
     before = [f"2026-11-0{d}T10:00:00+00:00" for d in range(1, 6)] * 2
     supabase = build(
         games=[
@@ -1096,7 +1148,7 @@ def test_the_fallback_queues_the_registration_seen_most_since_the_last_scrape():
     assert [t["provider_team_id"] for t in selection.targets] == ["1502"]
 
 
-def test_a_day_whose_only_never_scraped_team_has_a_placeholder_name_runs_the_fallback():
+def test_a_never_scraped_team_with_a_placeholder_name_is_skipped_beside_a_re_scrape():
     supabase = build(
         games=[sighting("fb-placeholder", "1601"), sighting("fb-15-days", "2001")],
         teams=[team("fb-placeholder", "1601", name="unknown_1601"), team("fb-15-days", "2001")],
@@ -1105,8 +1157,7 @@ def test_a_day_whose_only_never_scraped_team_has_a_placeholder_name_runs_the_fal
 
     selection = select(supabase)
 
-    assert selection.list_name == "rescrape"
-    assert target_ids(selection) == ["fb-15-days"]
+    assert typed_targets(selection) == [("fb-15-days", "opponent_frontier_rescrape")]
     assert selection.stats["placeholder_name"] == 1
 
 
@@ -1116,7 +1167,7 @@ def test_a_day_whose_only_never_scraped_team_has_a_placeholder_name_runs_the_fal
     ids=["same-id", "recent-under-predecessor", "old-under-predecessor"],
 )
 @pytest.mark.parametrize(("recent_id", "old_id"), [("l-1", "l-2"), ("l-2", "l-1")], ids=["recent-first", "old-first"])
-def test_the_fallback_waits_on_the_teams_newest_scrape(recent_owner, old_owner, recent_id, old_id):
+def test_a_re_scrape_waits_on_the_teams_newest_scrape(recent_owner, old_owner, recent_id, old_id):
     """Read in either order, so a reader that kept the first row read, the last, or the
     oldest would see only the 20-day-old scrape in one of the cases and queue the team."""
     supabase = build(
@@ -1132,13 +1183,12 @@ def test_the_fallback_waits_on_the_teams_newest_scrape(recent_owner, old_owner, 
 
     selection = select(supabase)
 
-    assert selection.list_name == "rescrape"
-    assert target_ids(selection) == ["fb-15-days"]
+    assert typed_targets(selection) == [("fb-15-days", "opponent_frontier_rescrape")]
     assert selection.stats["rescrape_too_recent"] == 1
 
 
-def test_the_fallback_skips_a_placeholder_name_for_the_id_it_would_queue():
-    """The name matches the alias the fallback would queue, not the team's own id."""
+def test_a_re_scrape_skips_a_placeholder_name_for_the_id_it_would_queue():
+    """The name matches the alias the re-scrape would queue, not the team's own id."""
     supabase = build(
         games=[sighting("fb-placeholder", "2002")],
         teams=[team("fb-placeholder", "2001", name="unknown_2002")],
@@ -1148,9 +1198,222 @@ def test_the_fallback_skips_a_placeholder_name_for_the_id_it_would_queue():
 
     selection = select(supabase)
 
-    assert selection.list_name == "rescrape"
     assert selection.targets == []
     assert selection.stats["placeholder_name"] == 1
+
+
+# --------------------------------------------------------------------------- #
+# The re-scrape list's slots: this run's room and the UTC day's allowance
+# --------------------------------------------------------------------------- #
+
+TODAY_AT = "2026-11-24T01:00:00+00:00"
+CANDIDATE_SKIP_NAMES = (
+    "recent_error",
+    "id_not_linked",
+    "id_malformed",
+    "placeholder_name",
+    "rescrape_too_recent",
+    "rescrape_no_new_sighting",
+    "already_in_queue",
+    "rescrape_daily_cap",
+    "over_limit",
+)
+
+
+def todays_rescrape_row(i):
+    return request(f"x-{i:04d}", status="completed", requested_at=TODAY_AT, request_type="opponent_frontier_rescrape")
+
+
+def slots_fixture(*, rows_today=0, requests=(), merges=(), **kwargs):
+    """p-1 and p-2 never scraped; r-5..r-1 last scraped Nov 1..5 (r-5 longest ago), sighted since.
+
+    Team ids sort the other way from the scrape dates, so an order by id fails."""
+    rescrape = {"r-5": "2026-11-01", "r-4": "2026-11-02", "r-3": "2026-11-03", "r-2": "2026-11-04", "r-1": "2026-11-05"}
+    return build(
+        games=[
+            sighting("p-1", "2001", created_at="2026-11-20T10:00:00+00:00"),
+            sighting("p-2", "2002", created_at="2026-11-21T10:00:00+00:00"),
+            *[sighting(t, f"30{i}") for i, t in enumerate(rescrape)],
+        ],
+        teams=[team("p-1", "2001"), team("p-2", "2002"), *[team(t, f"30{i}") for i, t in enumerate(rescrape)]],
+        logs=[log(t, "success", f"{day}T10:00:00+00:00") for t, day in rescrape.items()],
+        requests=[
+            *[todays_rescrape_row(i) for i in range(rows_today)],
+            *requests,
+        ],
+        merges=merges,
+        **kwargs,
+    )
+
+
+def assert_candidates_reconcile(selection):
+    assert selection.candidates == len(selection.targets) + sum(selection.stats[k] for k in CANDIDATE_SKIP_NAMES)
+    assert "scraped_this_season" not in selection.stats
+
+
+def test_re_scrapes_fill_the_room_the_never_scraped_leave_oldest_scrape_first():
+    selection = select(slots_fixture(), limit=4)
+
+    assert typed_targets(selection) == [
+        ("p-1", "opponent_frontier"),
+        ("p-2", "opponent_frontier"),
+        ("r-5", "opponent_frontier_rescrape"),
+        ("r-4", "opponent_frontier_rescrape"),
+    ]
+    assert selection.rows_today == 0
+    assert selection.stats["rescrape_daily_cap"] == 0
+    assert selection.stats["over_limit"] == 3
+    assert_candidates_reconcile(selection)
+
+
+def test_re_scrape_rows_already_created_today_use_up_the_daily_allowance():
+    selection = select(slots_fixture(rows_today=999), limit=4)
+
+    assert typed_targets(selection) == [
+        ("p-1", "opponent_frontier"),
+        ("p-2", "opponent_frontier"),
+        ("r-5", "opponent_frontier_rescrape"),
+    ]
+    assert selection.rows_today == 999
+    assert selection.stats["rescrape_daily_cap"] == 1
+    assert selection.stats["over_limit"] == 3
+    assert_candidates_reconcile(selection)
+
+
+@pytest.mark.parametrize(
+    ("rows_today", "limit", "daily_cap", "over_limit"),
+    [(1000, 4, 2, 3), (1000, 5000, 5, 0), (1003, 4, 2, 3)],
+    ids=["at-cap-limit-4", "at-cap-limit-5000", "over-cap-limit-4"],
+)
+def test_a_used_up_allowance_queues_no_re_scrape_whatever_the_limit(rows_today, limit, daily_cap, over_limit):
+    selection = select(slots_fixture(rows_today=rows_today), limit=limit)
+
+    assert typed_targets(selection) == [("p-1", "opponent_frontier"), ("p-2", "opponent_frontier")]
+    assert selection.stats["rescrape_daily_cap"] == daily_cap
+    assert selection.stats["over_limit"] == over_limit
+    assert_candidates_reconcile(selection)
+
+
+def test_never_scraped_teams_beyond_the_limit_leave_no_room_for_re_scrapes():
+    selection = select(slots_fixture(), limit=1)
+
+    assert typed_targets(selection) == [("p-1", "opponent_frontier")]
+    assert selection.stats["rescrape_daily_cap"] == 0
+    assert selection.stats["over_limit"] == 6
+    assert_candidates_reconcile(selection)
+
+
+def test_a_re_scrape_candidate_already_in_the_queue_gives_its_slot_to_the_next():
+    """r-5 waits under a merged-away id, r-4 is being processed for another job."""
+    supabase = slots_fixture(
+        merges=[merge("r-5-old", "r-5")],
+        requests=[
+            request("r-5-old", status="pending", completed_at=None, request_type="yesterday_game"),
+            request("r-4", status="processing", completed_at=None),
+        ],
+    )
+
+    selection = select(supabase, limit=3)
+
+    assert typed_targets(selection) == [
+        ("p-1", "opponent_frontier"),
+        ("p-2", "opponent_frontier"),
+        ("r-3", "opponent_frontier_rescrape"),
+    ]
+    assert selection.stats["already_in_queue"] == 2
+    assert selection.stats["over_limit"] == 2
+    assert_candidates_reconcile(selection)
+
+
+def test_a_run_with_no_re_scrape_candidate_reads_neither_the_count_nor_the_queue(monkeypatch, caplog):
+    supabase = build(
+        games=[sighting("p-1", "2001"), sighting("fb-13-days", "2002")],
+        teams=[team("p-1", "2001"), team("fb-13-days", "2002")],
+        logs=[log("fb-13-days", "success", "2026-11-11T09:00:00+00:00")],
+        requests=[todays_rescrape_row(i) for i in range(1000)],
+    )
+
+    with caplog.at_level("INFO", logger=eof.logger.name):
+        status = run_main(monkeypatch, supabase)
+
+    assert status == 0
+    assert called_ids(supabase) == ["p-1"]
+    assert count_reads(supabase) == []
+    assert active_row_reads(supabase) == []
+    assert "1 never scraped + 0 re-scrape (daily re-scrape count not checked)" in caplog.text
+
+
+def test_an_empty_scrape_log_stops_before_the_count_and_the_queue_are_read():
+    games, teams = many(100)
+    supabase = build(games=games, teams=teams)
+
+    selection = select(supabase)
+
+    assert selection.verdict == "scrape_log_empty"
+    assert count_reads(supabase) == []
+    assert active_row_reads(supabase) == []
+
+
+def test_a_live_run_counts_todays_re_scrape_rows_exactly_and_queues_the_rest(monkeypatch):
+    """998 rows plus y-done make 999; the other three must not count. The
+    double answers 100 rows a read, so only an exact count reads 999."""
+    supabase = slots_fixture(
+        rows_today=998,
+        requests=[
+            request("y-done", status="completed", requested_at=TODAY_AT, request_type="opponent_frontier_rescrape"),
+            request(
+                "y-yesterday",
+                status="completed",
+                requested_at="2026-11-23T23:59:59+00:00",
+                request_type="opponent_frontier_rescrape",
+            ),
+            request("y-other-type", status="completed", requested_at=TODAY_AT, request_type="opponent_frontier"),
+            request(
+                "y-other-provider",
+                status="completed",
+                requested_at=TODAY_AT,
+                request_type="opponent_frontier_rescrape",
+                provider_id=TGS_ID,
+            ),
+        ],
+        max_rows=100,
+    )
+
+    assert run_main(monkeypatch, supabase) == 0
+    assert count_reads(supabase) == [
+        {
+            "table": "scrape_requests",
+            "filters": [
+                ("eq", "request_type", "opponent_frontier_rescrape"),
+                ("eq", "provider_id", GOTSPORT_ID),
+                ("gte", "requested_at", "2026-11-24T00:00:00+00:00"),
+            ],
+            "order": [],
+            "count": "exact",
+            "head": True,
+        }
+    ]
+    assert [(p["p_team_id_master"], p["p_request_type"]) for _, p in supabase.rpc_calls] == [
+        ("p-1", "opponent_frontier"),
+        ("p-2", "opponent_frontier"),
+        ("r-5", "opponent_frontier_rescrape"),
+    ]
+
+
+def test_a_failed_count_read_stops_the_run_before_any_write(monkeypatch):
+    supabase = slots_fixture(count_error=RuntimeError("statement timeout"))
+
+    with pytest.raises(RuntimeError, match="statement timeout"):
+        run_main(monkeypatch, supabase)
+    assert supabase.rpc_calls == []
+
+
+def test_a_count_read_answered_without_a_count_stops_the_run_before_any_write(monkeypatch):
+    supabase = slots_fixture(count_missing=True)
+
+    with pytest.raises(RuntimeError, match="without a count"):
+        run_main(monkeypatch, supabase)
+    assert supabase.rpc_calls == []
 
 
 # --------------------------------------------------------------------------- #
@@ -1225,7 +1488,7 @@ def test_the_scrape_log_read_reads_past_its_first_page(two_row_pages):
 
     selection = select(supabase)
 
-    assert target_ids(selection) == [CONTROL]
+    assert typed_targets(selection) == [(CONTROL, "opponent_frontier"), ("x-scraped", "opponent_frontier_rescrape")]
 
 
 def test_the_failed_request_read_reads_past_its_first_page(two_row_pages):
@@ -1284,10 +1547,11 @@ def test_each_100_id_batch_pages_from_its_own_start(two_row_pages):
 
     selection = select(supabase)
 
-    queued = set(target_ids(selection))
-    assert len(queued) == 98
-    assert {"t-000", "t-001"} <= queued
-    assert not {"t-002", "t-003", "t-100", "t-101"} & queued
+    queued = dict(typed_targets(selection))
+    assert len(queued) == 99
+    assert queued["t-000"] == queued["t-001"] == "opponent_frontier"
+    assert queued["t-100"] == "opponent_frontier_rescrape"
+    assert not {"t-002", "t-003", "t-101"} & set(queued)
 
 
 # --------------------------------------------------------------------------- #
@@ -1313,7 +1577,9 @@ def test_no_games_read_fails_the_run(monkeypatch, caplog, argv):
     assert status == 1
     assert supabase.rpc_calls == []
     assert "Stopped before selecting: no GotSport games read from the window" in caplog.text
-    assert "ran the primary list" not in caplog.text
+    assert "Opponent frontier selected" not in caplog.text
+    assert count_reads(supabase) == []
+    assert active_row_reads(supabase) == []
 
 
 def test_a_window_holding_only_july_games_on_aug_1_queues_nothing_and_passes(monkeypatch):
@@ -1351,7 +1617,9 @@ def test_100_candidates_with_no_scrape_log_rows_fail_the_run(monkeypatch, caplog
     assert status == 1
     assert supabase.rpc_calls == []
     assert "Stopped before selecting: 102 game rows and 100 candidates read, but no team_scrape_log rows" in caplog.text
-    assert "ran the primary list" not in caplog.text
+    assert "Opponent frontier selected" not in caplog.text
+    assert count_reads(supabase) == []
+    assert active_row_reads(supabase) == []
 
 
 def test_100_candidates_whose_only_log_row_is_an_error_pass(monkeypatch):
@@ -1520,18 +1788,18 @@ def test_the_writer_carries_its_own_dry_run_guard():
 
 
 @pytest.mark.parametrize(
-    ("logs", "list_name"),
+    ("logs", "selected"),
     [
-        ([], "primary"),
+        ([], "2 never scraped + 0 re-scrape (daily re-scrape count not checked)"),
         (
             [log("o-1", "success", "2026-11-01T10:00:00+00:00"), log("o-2", "success", "2026-11-02T10:00:00+00:00")],
-            "rescrape",
+            "0 never scraped + 2 re-scrape (0 re-scrape rows already today, daily cap 1000)",
         ),
     ],
     ids=["primary", "rescrape"],
 )
 def test_a_dry_run_sends_every_target_through_the_guarded_writer_and_writes_nothing(
-    monkeypatch, tmp_path, caplog, logs, list_name
+    monkeypatch, tmp_path, caplog, logs, selected
 ):
     supabase = build(
         games=[
@@ -1558,11 +1826,11 @@ def test_a_dry_run_sends_every_target_through_the_guarded_writer_and_writes_noth
     assert seen == [("o-1", True), ("o-2", True)]
     assert supabase.rpc_calls == []
     assert os.listdir(tmp_path) == []
-    assert f"Opponent frontier ran the {list_name} list: 2 targets." in caplog.text
+    assert f"Opponent frontier selected 2 targets: {selected}. " in caplog.text
     assert (
         "Candidates: 2 = 2 targets + recent_error 0, id_not_linked 0, id_malformed 0, placeholder_name 0, "
-        "scraped_this_season 0, rescrape_too_recent 0, rescrape_no_new_sighting 0, over_limit 0. "
-        "Writer: would_enqueue 2."
+        "rescrape_too_recent 0, rescrape_no_new_sighting 0, already_in_queue 0, rescrape_daily_cap 0, "
+        "over_limit 0. Writer: would_enqueue 2."
     ) in caplog.text
 
 
@@ -1691,15 +1959,16 @@ def test_the_summary_counts_reconcile_stage_by_stage(monkeypatch, caplog):
 
     assert status == 0
     assert (
-        "Opponent frontier ran the primary list: 2 targets. "
+        "Opponent frontier selected 2 targets: 2 never scraped + 0 re-scrape "
+        "(daily re-scrape count not checked). "
         "Game rows: 5 read = 3 kept (1 with no source team) + home_score_null 1, away_score_null 0, "
         "excluded_game 0, before_season 0, after_today 0, source_matches_neither 0, source_matches_both 0, "
         "opponent_master_null 0, opponent_id_blank 0, self_game 1. "
         "Teams: 3 sighted = 3 candidates + no_team_row 0, deprecated 0, not_on_board 0, excluded_birth_year 0, "
         "ranking_excluded 0. "
         "Candidates: 3 = 2 targets + recent_error 0, id_not_linked 0, id_malformed 0, placeholder_name 0, "
-        "scraped_this_season 0, rescrape_too_recent 0, rescrape_no_new_sighting 0, over_limit 1. "
-        "Writer: enqueued 2, already_queued 0, stuck_processing 0, failed 0."
+        "rescrape_too_recent 0, rescrape_no_new_sighting 0, already_in_queue 0, rescrape_daily_cap 0, "
+        "over_limit 1. Writer: enqueued 2, already_queued 0, stuck_processing 0, failed 0."
     ) in caplog.text
     assert called_ids(supabase) == ["c-1", "c-2"]
 
