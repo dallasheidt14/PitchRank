@@ -26,7 +26,7 @@ allowed-tools:
 | State pillar pages | `frontend/lib/cohort-seo.ts` — `STATE_PILLAR_SLUGS` | Canonical slug + title per state; feeds llms.txt (pillar posts reach the sitemap via their blog slugs) |
 | llms.txt | `frontend/scripts/generate-llms-txt.ts` → `frontend/public/llms.txt` | Generated file — never hand-edit the output |
 | Blog posts | MDX frontmatter + TSX `BlogPost` objects | Field shape: `BlogPost` in `frontend/lib/blog.tsx`; date rules: `frontend/CLAUDE.md` → Content Authoring. A running dev server caches Markdown and MDX posts for its lifetime (`_mdCache`), so restart it before previewing an edited post |
-| Topic backlog | `brand/blog-topics.json` | Pre-vetted topics with target keyword, tags, and FAQ pairs |
+| Topic backlog | `brand/blog-topics.json` | Pre-vetted topics with target keyword, tags, and FAQ pairs. An entry may also carry optional `source: "reddit"`, `parent_questions: [str]` (paraphrased: the repo is public) and `reddit_weeks: [str]` (ISO weeks the theme recurred), added when the owner approves a `/reddit-pulse` proposal. `scripts/marketing_pipeline.py` reads fields with `.get` and ignores these |
 | Structured data | `RankingsSchema`, `TeamSchema`, `BlogPostSchema`, `BlogFAQSchema`, `BreadcrumbSchema` components | JSON-LD, rendered per page; the visible `Breadcrumbs` emits its own BreadcrumbList, so don't pair it with `BreadcrumbSchema` |
 | Sitemap | `frontend/app/sitemap.ts` | Dynamic; no manual sitemap files |
 
@@ -65,6 +65,13 @@ and Content Generation) — it wins on any disagreement.
    `frontend/components/TeamSchema.tsx`. Check `.turbo/improvements.md` for
    an entry already tracking it. A partial change leaves a page's JSON-LD
    contradicting its own article.
+
+## Writing a Post
+
+Before drafting any post, run `/reddit-pulse <topic>` to see what parents are asking about it
+this month. Build the post's FAQ entries and angle from those real questions, paraphrased (the
+repo is public, so no Reddit text, usernames or links), and answer each with our data only where
+the query backs it.
 
 ## State Guide Posts
 
