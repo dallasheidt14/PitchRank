@@ -10,6 +10,15 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-09-reddit-pulse-design.md`
 
+**Status (2026-12-09):** Tasks 1-6 built and reviewed. Task 7 partly done: migration applied live with its ledger row, `reddit_pulse` login enabled and verified, first run recorded as 2026-W50 and emailed by hand. Cloud environment settings and the `/schedule` routine wait for the merge.
+
+**As built — differences from the tasks below:**
+- Task 1: `reddit_pulse` also gets SELECT policies on `games` and `teams` (their RLS had no policy for the role, so grants alone read zero rows). INSERT on `reddit_pulse_weeks` is column-level and leaves out `run_at`, so a forged future date cannot silence the alarm. The role carries its own `statement_timeout` (30s), `idle_in_transaction_session_timeout` (60s) and `CONNECTION LIMIT 3`.
+- Task 2: listings use anyapi `/reddit.subreddit_posts`; search uses crawl4ai `/reddit/search`. The sweep is sequential (15-20 minutes). After the first week the owner swapped `travel soccer` and `club soccer` for `stay to play` and `MLS NEXT Fest`.
+- Task 4: `finish` validates `week` (`YYYY-Www`, full match) and rebuilds each topic as exactly `{label, threads, comments, score}` before writing; `collect` adds a top-level `spend_usd`.
+- Task 6: comment and subreddit-rule fetches (anyapi `/reddit.post_comments`, everyinfra `/reddit/subreddit_rules`) live in the skill text; long steps run in the background; a week already recorded stops the run before spending.
+- First live run: a blank local `RESEND_API_KEY` meant `finish` recorded the week but sent nothing; the readout went out by hand once a send-only key was added.
+
 ## Global Constraints
 
 - Work in a fresh worktree/branch off `origin/main` (the `C:\PitchRank` checkout is far behind and holds unrelated dirty work); verification runs per CLAUDE.md.

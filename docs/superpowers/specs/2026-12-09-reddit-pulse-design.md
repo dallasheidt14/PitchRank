@@ -1,6 +1,6 @@
 # Reddit Pulse — weekly youth-soccer Reddit readout
 
-Status: approved by owner 2026-12-09
+Status: approved by owner 2026-12-09; built on feat/reddit-pulse (see the plan's As built notes)
 
 ## Why
 
