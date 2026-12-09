@@ -19,6 +19,11 @@ event, so each team's age is read from its own name against the event's season
 (``resolve_team_age``). The division a team is listed under is never used for its
 age, since teams play up; a name that states no age is held for review.
 
+Since December 2026 a team list shows only Team | State, so a team's club is on its
+own page: a bundle carries the pages it captured, and ``--tid`` loads the page of each
+kept team the list gives no club or state for. A team neither names a club for is held
+rather than created without one.
+
 CLI examples:
 
     python scripts/discover_sincsports_via_tournament.py --tid TZ2565 --dry-run
@@ -90,6 +95,7 @@ LOW_CONFIDENCE_COLUMNS = [
 # each team's own age is known, since an "Under 9/10" division holds real U10 teams.
 ALL_DIVISION_AGES = frozenset(f"u{age}" for age in range(6, 20))
 BELOW_BOARDS = "below the u10 boards"
+NO_CLUB = "neither the list nor the team page names a club"
 
 # Shorter wording for the held list: with no division there is nothing to fall back to.
 _HELD_REASONS = {NO_AGE_IN_NAME: "no age in name", ODD_YEAR_SPAN: "odd year span"}
@@ -108,6 +114,30 @@ def resolve_team_age(record: TeamRecord, event_season: int, board_season: int) -
         return None, _HELD_REASONS.get(how, how)
     board = board_cohort(birth_year, board_season)
     return board, how if board else BELOW_BOARDS
+
+
+def fill_gaps(record: TeamRecord, other: Optional[TeamRecord]) -> TeamRecord:
+    """``record`` with any club or state it lacks taken from ``other``, another record of the same team."""
+    if other is None or (record.club_name and record.state_code):
+        return record
+    return dataclasses.replace(
+        record,
+        club_name=record.club_name or other.club_name,
+        state_code=record.state_code or other.state_code,
+    )
+
+
+def fetch_missing_clubs(scraper: SincSportsEventsScraper, tid: str, records: List[TeamRecord]) -> List[TeamRecord]:
+    """Each record with its missing club or state from its team page; one whose page fails is returned unchanged."""
+    filled = []
+    for record in records:
+        if not (record.club_name and record.state_code):
+            try:
+                record = fill_gaps(record, scraper.fetch_team_page(tid, record.provider_team_id))
+            except Exception as e:
+                console.print(f"[yellow]Team page for {record.provider_team_id} failed: {e}[/yellow]")
+        filled.append(record)
+    return filled
 
 
 def load_bundle_teams(path: Path) -> List[Tuple[TeamRecord, int]]:
@@ -145,13 +175,8 @@ def load_bundle_teams(path: Path) -> List[Tuple[TeamRecord, int]]:
         kept = records.get(record.provider_team_id)
         if kept is None:
             records[record.provider_team_id] = (record, _soccer_season_year(first_day[tid]))
-        elif not (kept[0].club_name and kept[0].state_code):
-            filled = dataclasses.replace(
-                kept[0],
-                club_name=kept[0].club_name or record.club_name,
-                state_code=kept[0].state_code or record.state_code,
-            )
-            records[record.provider_team_id] = (filled, kept[1])
+        else:
+            records[record.provider_team_id] = (fill_gaps(kept[0], record), kept[1])
     scheduled = {team_id for g in games for team_id in (g.home_id, g.away_id) if team_id}
     if not records:
         raise SystemExit(f"{path.name} names none of its {len(scheduled)} scheduled teams; re-capture it")
@@ -252,7 +277,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--via-proxy",
         action="store_true",
-        help="Route the teamlist fetch through the ZenRows proxy (bypasses SincSports' 403 bot-protection)",
+        help="Route the team list and team page fetches through ZenRows (bypasses SincSports' 403 bot-protection)",
     )
     return p.parse_args()
 
@@ -279,7 +304,7 @@ def main() -> int:
             # SincSports 403s direct requests; js_render must stay OFF (teamlist rows
             # are server-rendered and vanish from the JS-rendered DOM).
             scraper.session = ZenRowsSession(js_render=False)
-            console.print("[cyan]Routing teamlist fetch through ZenRows proxy[/cyan]")
+            console.print("[cyan]Routing team list and team page fetches through ZenRows proxy[/cyan]")
         try:
             fetched = scraper.fetch_teamlist(args.tid, include_ages=ALL_DIVISION_AGES)
         except Exception as e:
@@ -289,13 +314,22 @@ def main() -> int:
         listed = [(record, board_season) for record in fetched]
 
     held: List[Tuple[TeamRecord, str]] = []
-    records = []
+    aged = []
     for record, event_season in listed:
         age_group, how = resolve_team_age(record, event_season, board_season)
         if age_group:
-            records.append(dataclasses.replace(record, age_group=age_group))
+            aged.append(dataclasses.replace(record, age_group=age_group))
         elif how != BELOW_BOARDS:
             held.append((record, how))
+    if not args.from_bundle:
+        # Only teams whose age keeps them are worth a page load.
+        aged = fetch_missing_clubs(scraper, args.tid, aged)
+    records = []
+    for record in aged:
+        if record.club_name:
+            records.append(record)
+        else:
+            held.append((record, NO_CLUB))
 
     from collections import Counter
 
@@ -313,7 +347,7 @@ def main() -> int:
     write_csv(csv_path, records)
     console.print(f"[green]CSV: {csv_path}[/green]")
     if held:
-        held_table = Table(title="Held for review: the name does not settle the age")
+        held_table = Table(title="Held for review: the name does not settle the age, or no club is named")
         for column in ("Team id", "Team", "Division", "Reason"):
             held_table.add_column(column)
         for record, how in held:

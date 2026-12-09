@@ -3965,10 +3965,10 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: Two producers now use it, but it lives in one producer's script while shared readers live in `scripts/enqueue_helpers.py`. It also calls `expand_to_aliases` itself, one `team_merge_map` read per 100 ids, so the opponent-frontier re-scrape check repeats the alias expansion `select_targets` already did for every candidate (its `group` map). Move it to the helpers and let it accept an expanded map. Left out of the daily re-scrape change to keep that change off the yesterday-games script.
 - **Noted**: 2026-12-07
 
-### Stop the live SincSports team-list fetch creating club-less teams from Team | State lists
+### Retry a refused SincSports schedule fetch the way team pages retry
 
-- **Type**: plan
+- **Type**: direct
 - **Category**: reliability
-- **Where**: `scripts/discover_sincsports_via_tournament.py` `main` (the live `fetch_teamlist` branch); `SincSportsEventsScraper.parse_teamlist` in `src/scrapers/sincsports_events.py`
-- **Why**: Since December 2026 SincSports team lists carry only Team | State (RUMBLEOTR, verified 2026-12-09). The `--from-bundle` path fills the missing club from captured team pages in `load_bundle_teams`, but the live `--tid` path fetches no team pages, so its records reach the matcher with `club_name` None and an unmatched team would be created with no club. Fetch the team page for each club-less record in the live path, or hold those records.
+- **Where**: `src/scrapers/sincsports_schedule.py` `SincSportsScheduleScraper.fetch_division_codes` and `_fetch_division_page`
+- **Why**: Both `raise_for_status` on the first response. On 2026-12-09 a live `scrape_sincsports_tournament_schedule.py --tid RUMBLEOTR --via-proxy` run stopped on its first request, a 403 from SincSports through ZenRows. The same day SincSports refused about 1 in 4 team-page loads at random through ZenRows, which `SincSportsEventsScraper.fetch_team_page` now retries (`_RETRIED_STATUSES`). Only the live `--tid` schedule path is affected; `--from-bundle` makes no requests.
 - **Noted**: 2026-12-09

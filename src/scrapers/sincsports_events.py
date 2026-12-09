@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://soccer.sincsports.com"
 TEAMLIST_PATH = "/teamlist.aspx"
+TEAM_PAGE_PATH = "/team/team.aspx"
+# A team page SincSports refused at random, even through ZenRows (403), throttled (429),
+# or ZenRows could not complete (422).
+_RETRIED_STATUSES = (403, 422, 429)
 
 # `onclick="eo_Callback('cpTeamSummary', 'ILF17086'); return false;"` → "ILF17086"
 _TEAMID_RE = re.compile(
@@ -90,7 +94,7 @@ from src.scrapers._age_normalization import normalize_age as _normalize_age  # n
 
 
 class SincSportsEventsScraper:
-    """Scraper for tournament team lists (``teamlist.aspx``).
+    """Scraper for tournament team lists (``teamlist.aspx``) and team pages (``team/team.aspx``).
 
     Reuses ``SincSportsClubsScraper``'s HTTP session (UA, retry adapter,
     throttle env vars) so both scrapers share the SINCSPORTS_* knobs and
@@ -114,6 +118,8 @@ class SincSportsEventsScraper:
         self.delay_min: float = self._http.delay_min
         self.delay_max: float = self._http.delay_max
         self.timeout: int = self._http.timeout
+        self.max_retries: int = self._http.max_retries
+        self.retry_delay: float = self._http.retry_delay
         self.errors: List[dict] = []
 
     def fetch_teamlist(
@@ -135,6 +141,24 @@ class SincSportsEventsScraper:
         # Mirror the clubs scraper's between-request throttle.
         time.sleep(random.uniform(self.delay_min, self.delay_max))
         return self.parse_teamlist(resp.text, include_ages=include_ages)
+
+    def fetch_team_page(self, tid: str, teamid: str) -> Optional[TeamRecord]:
+        """Fetch one team's page in a tournament and return its header as a ``TeamRecord``, else None.
+
+        A load answered with one of ``_RETRIED_STATUSES`` is tried up to ``max_retries``
+        times in all, ``retry_delay`` apart. Any other error, and the last refusal, is raised.
+        """
+        url = f"{BASE_URL}{TEAM_PAGE_PATH}?teamid={teamid}&sinc=N&tid={tid}"
+        logger.info(f"Fetching team page: {url}")
+        for attempt in range(1, self.max_retries + 1):
+            resp = self.session.get(url, timeout=self.timeout)
+            if resp.status_code not in _RETRIED_STATUSES or attempt == self.max_retries:
+                break
+            logger.warning(f"HTTP {resp.status_code} for team page {teamid} on attempt {attempt}/{self.max_retries}")
+            time.sleep(self.retry_delay)
+        resp.raise_for_status()
+        time.sleep(random.uniform(self.delay_min, self.delay_max))
+        return self.parse_team_page(teamid, resp.text)
 
     @staticmethod
     def parse_teamlist(

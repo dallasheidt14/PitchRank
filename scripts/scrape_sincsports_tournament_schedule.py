@@ -13,10 +13,11 @@ gated by the per-team blur, so coverage is roughly 2× and scores are clean.
 
 SincSports blocks plain HTTP clients, so ``--from-bundle`` reads a capture
 made in a real browser by ``scripts/sincsports_capture_bundle.js`` instead of
-fetching live. That is also how league seasons are imported. A bundle's teams are
-linked first with ``scripts/discover_sincsports_via_tournament.py --from-bundle``;
-this script then holds back games whose team has no alias unless told
-``--no-check-aliases``.
+fetching live. That is also how league seasons are imported. An event's teams are
+linked first with ``scripts/discover_sincsports_via_tournament.py``; this script then
+holds back games whose team has no alias unless told ``--no-check-aliases``. Game
+records carry no club, so an unlinked team the importer created would take its team
+name as its club.
 
 Example:
     python scripts/scrape_sincsports_tournament_schedule.py --tid TZ2565
@@ -282,8 +283,7 @@ def parse_args() -> argparse.Namespace:
         action=argparse.BooleanOptionalAction,
         help=(
             "Hold back games whose team has no approved team_alias_map row and list those teams (read-only). "
-            "On by default with --from-bundle: link the event's teams first with "
-            "discover_sincsports_via_tournament.py --from-bundle"
+            "On by default: link the event's teams first with discover_sincsports_via_tournament.py"
         ),
     )
     p.add_argument(
@@ -380,8 +380,7 @@ def main() -> int:
 
     unlinked: set = set()
     held: List[TournamentGame] = []
-    check_aliases = args.check_aliases if args.check_aliases is not None else bool(args.from_bundle)
-    if check_aliases and keep:
+    if args.check_aliases is not False and keep:
         unlinked = find_unlinked_team_ids(sorted({g.home_id for g in keep} | {g.away_id for g in keep}))
         held = [g for g in keep if g.home_id in unlinked or g.away_id in unlinked]
         keep = [g for g in keep if g.home_id not in unlinked and g.away_id not in unlinked]

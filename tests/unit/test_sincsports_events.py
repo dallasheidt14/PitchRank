@@ -13,7 +13,9 @@ import re
 from pathlib import Path
 
 import pytest
+import requests
 
+import src.scrapers.sincsports_events as events_module
 from src.scrapers.sincsports_clubs import TeamRecord
 from src.scrapers.sincsports_events import (
     CANONICAL_AGE_GROUPS,
@@ -290,3 +292,84 @@ class TestParseTeamPage:
 
     def test_page_without_a_header_gives_nothing(self):
         assert SincSportsEventsScraper.parse_team_page("NCM18002CD", "<div>Team not found</div>") is None
+
+
+class _Response:
+    def __init__(self, text: str, status: int = 200):
+        self.text, self.status_code = text, status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} Client Error", response=self)
+
+
+class _Session:
+    """Serves its responses in order, recording each request; one request too many fails the test."""
+
+    def __init__(self, *responses: _Response):
+        self.responses, self.calls = list(responses), []
+
+    def get(self, url, timeout=None):
+        self.calls.append((url, timeout))
+        return self.responses.pop(0)
+
+
+class TestFetchTeamPage:
+    URL = "https://soccer.sincsports.com/team/team.aspx?teamid=NCM18002CD&sinc=N&tid=RUMBLEOTR"
+
+    @pytest.fixture
+    def page(self) -> str:
+        captured = json.loads(FIXTURE.with_name("teampages_sample.json").read_text(encoding="utf-8"))
+        return next(p["html"] for p in captured if p["teamid"] == "NCM18002CD")
+
+    @pytest.fixture
+    def sleeps(self, monkeypatch) -> list:
+        slept = []
+        monkeypatch.setattr(events_module.time, "sleep", slept.append)
+        return slept
+
+    @staticmethod
+    def _scraper(*responses: _Response) -> SincSportsEventsScraper:
+        scraper = SincSportsEventsScraper(delay_min=1.5, delay_max=1.5, timeout=7)
+        scraper.max_retries, scraper.retry_delay = 3, 4.0
+        scraper.session = _Session(*responses)
+        return scraper
+
+    def test_fetches_the_teams_page_in_the_event_and_reads_its_club(self, page, sleeps):
+        scraper = self._scraper(_Response(page))
+
+        record = scraper.fetch_team_page("RUMBLEOTR", "NCM18002CD")
+
+        assert scraper.session.calls == [(self.URL, 7)]
+        assert (record.club_name, record.state_code) == ("Pleasure Island Soccer Assn (PISA)", "NC")
+        assert sleeps == [1.5]
+
+    def test_a_refused_page_is_retried_after_the_retry_delay(self, page, sleeps):
+        scraper = self._scraper(_Response("", 403), _Response("", 422), _Response(page))
+
+        record = scraper.fetch_team_page("RUMBLEOTR", "NCM18002CD")
+
+        assert scraper.session.calls == [(self.URL, 7)] * 3
+        assert record.club_name == "Pleasure Island Soccer Assn (PISA)"
+        assert sleeps == [4.0, 4.0, 1.5]
+
+    def test_a_throttled_page_is_retried(self, page, sleeps):
+        scraper = self._scraper(_Response("", 429), _Response(page))
+
+        assert scraper.fetch_team_page("RUMBLEOTR", "NCM18002CD").club_name == "Pleasure Island Soccer Assn (PISA)"
+        assert len(scraper.session.calls) == 2
+
+    def test_a_page_refused_every_time_raises(self, sleeps):
+        scraper = self._scraper(*[_Response("", 403)] * 3)
+
+        with pytest.raises(requests.HTTPError, match="403"):
+            scraper.fetch_team_page("RUMBLEOTR", "NCM18002CD")
+        assert len(scraper.session.calls) == 3
+        assert sleeps == [4.0, 4.0]
+
+    def test_any_other_error_raises_without_a_retry(self, sleeps):
+        scraper = self._scraper(_Response("", 404))
+
+        with pytest.raises(requests.HTTPError, match="404"):
+            scraper.fetch_team_page("RUMBLEOTR", "NCM18002CD")
+        assert len(scraper.session.calls) == 1
