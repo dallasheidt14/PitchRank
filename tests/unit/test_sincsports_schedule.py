@@ -330,6 +330,19 @@ class TestParseSched2Division:
         html = stale + _sched2_page(_sched2_day("SAT", "Sep 5", _sched2_game()))
         assert [g.date for g in parse_division(html, "T", "U12M01")] == ["9/5/2026"]
 
+    def test_event_year_read_from_a_data_nav_team_link(self):
+        """RUMBLEOTR (Dec 2026): team links carry the URL in data-nav and have no href."""
+        link = (
+            "<a class='sched2-ha sched2-ha-h' role='link' tabindex='0'"
+            " data-nav='/team/team.aspx?tid=RUMBLEOTR&amp;year=2026&amp;teamid=ALM13001D9'>H</a>"
+        )
+        html = link + _sched2_day("SAT", "Dec 5", _sched2_game())
+        assert [g.date for g in parse_division(html, "RUMBLEOTR", "U14M01")] == ["12/5/2026"]
+
+    def test_year_on_a_non_team_data_nav_link_is_not_the_event_year(self):
+        html = "<a data-nav='TTScores.aspx?tid=T&year=2026'>Scores</a>" + _sched2_day("SAT", "Aug 22", _sched2_game())
+        assert [g.date for g in parse_division(html, "T", "U12M01")] == [None]
+
     def test_year_on_a_link_that_is_not_a_team_is_not_the_event_year(self):
         html = "<a href='TTScores.aspx?tid=T&year=2026'>Scores</a>" + _sched2_day("SAT", "Aug 22", _sched2_game())
         assert [g.date for g in parse_division(html, "T", "U12M01")] == [None]

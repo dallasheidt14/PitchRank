@@ -147,6 +147,28 @@ class TestLoadBundleTeams:
             "NC",
         )
 
+    def test_team_pages_fill_the_club_a_team_state_list_lacks(self, tmp_path):
+        """RUMBLEOTR (Dec 2026): the list names the team and state; its team page names the club."""
+        path = _bundle(tmp_path, "Oct 3")
+        bundle = json.loads(path.read_text(encoding="utf-8"))
+        bundle["teamlists"][0]["html"] = (
+            "<h2>Under 09 Boys Black Division</h2><table><tr class='header'><td>Team</td><td>State</td></tr>"
+            "<tr class='tblrow'><td><a href='#' onclick=\"tlOpenTeam(this, 'NCM18002CD'); return false;\">"
+            "PISA Hurricanes 9UB</a></td><td>SC</td></tr></table>"
+        )
+        pages = json.loads((FIXTURES / "teampages_sample.json").read_text(encoding="utf-8"))
+        bundle["teampages"] = [dict(p, tid="VELOSC") for p in pages if p["teamid"] == "NCM18002CD"]
+        path.write_text(json.dumps(bundle), encoding="utf-8")
+
+        (record,) = [r for r, _ in driver.load_bundle_teams(path)]
+
+        assert (record.team_name, record.club_name, record.state_code) == (
+            "PISA Hurricanes 9UB",
+            "Pleasure Island Soccer Assn (PISA)",
+            "SC",
+        )
+        assert record.division_ages == (9, 9)
+
     def test_team_list_for_an_event_without_games_stops(self, tmp_path):
         path = _bundle(tmp_path, "Oct 3")
         bundle = json.loads(path.read_text(encoding="utf-8"))
