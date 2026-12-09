@@ -157,6 +157,14 @@ def healthy_answers():
             oldest_pending_requested="2026-11-25 14:30:00+00",
             completed_recently=True,
         ),
+        job.REDDIT_PULSE_QUERY: row(
+            latest_week="2026-W49",
+            latest_run_at="2026-11-24 15:00:00+00",
+            latest_status="complete",
+            latest_failed=0,
+            latest_total=12,
+            latest_balance=3.5,
+        ),
     }
 
 
@@ -1332,7 +1340,7 @@ def test_an_unreadable_workflow_list_still_checks_the_rankings_and_the_queue(wor
     assert world.gh.calls == [INVENTORY] * 3
     body = world.post.calls["api.resend.com"][0]["html"]
     assert html.escape("Check incomplete: GitHub's workflow list could not be read") in body
-    assert world.post.calls["api.supabase.com"] == [200, 200]
+    assert world.post.calls["api.supabase.com"] == [200, 200, 200]
 
 
 def test_an_empty_run_list_is_read_again_before_a_run_is_called_missed(world):
@@ -2013,6 +2021,99 @@ def test_a_stuck_processing_request_flags():
     assert line.text == "1 scrape request stuck in processing for over 6 hours; oldest stuck request claimed 2026-10-05"
 
 
+def pulse(**overrides):
+    values = dict(
+        latest_week="2026-W49",
+        latest_run_at=iso(NOW - timedelta(days=1)),
+        latest_status="complete",
+        latest_failed=0,
+        latest_total=12,
+        latest_balance=3.5,
+    )
+    return job.reddit_pulse_findings({**values, **overrides}, NOW)
+
+
+def test_a_complete_funded_recent_week_is_ok():
+    (line,) = pulse()
+
+    assert (line.check, line.kind, line.text) == ("reddit_pulse", "ok", "Reddit Pulse ran 2026-W49")
+
+
+def test_an_empty_history_means_it_has_never_run():
+    findings = pulse(
+        latest_week=None, latest_run_at=None, latest_status=None, latest_failed=None, latest_total=None,
+        latest_balance=None,
+    )
+
+    assert [(f.kind, f.text) for f in findings] == [("problem", "Reddit Pulse has never run")]
+
+
+@pytest.mark.parametrize(
+    "age, flagged",
+    [(timedelta(days=8, minutes=1), True), (timedelta(days=8), False), (timedelta(days=7, hours=23, minutes=59), False)],
+)
+def test_a_readout_older_than_eight_days_is_missed(age, flagged):
+    findings = pulse(latest_run_at=iso(NOW - age))
+
+    assert any(f.kind == "problem" for f in findings) is flagged
+
+
+def test_a_missed_week_names_the_last_readout_date():
+    (line,) = pulse(latest_run_at="2026-11-10 02:00:00+00")
+
+    assert line.text == "Reddit Pulse missed this week: last readout 2026-11-09"
+
+
+def test_an_incomplete_week_says_how_many_calls_failed():
+    (line,) = pulse(latest_status="incomplete", latest_failed=3, latest_total=12)
+
+    assert line.text == "Reddit Pulse 2026-W49 was incomplete: 3 of 12 calls failed"
+
+
+def test_a_balance_below_a_quarter_dollar_asks_for_a_top_up():
+    (line,) = pulse(latest_balance=0.1)
+
+    assert line.text == "Monid balance is $0.10; top up at app.monid.ai"
+
+
+def test_a_balance_of_exactly_a_quarter_dollar_is_not_low():
+    (line,) = pulse(latest_balance=0.25)
+
+    assert line.kind == "ok"
+
+
+def test_an_unknown_balance_is_neither_low_nor_a_crash():
+    (line,) = pulse(latest_balance=None)
+
+    assert (line.kind, line.text) == ("ok", "Reddit Pulse ran 2026-W49")
+
+
+def test_a_pulse_finding_links_to_the_checker_run():
+    (line,) = pulse(latest_balance=0.1)
+
+    assert line.link == job.own_run_link()
+
+
+def test_a_pulse_problem_reaches_the_daily_email(world, caplog):
+    world.post.answers[job.REDDIT_PULSE_QUERY] = row(
+        latest_week="2026-W49", latest_run_at="2026-11-24 15:00:00+00", latest_status="incomplete",
+        latest_failed=3, latest_total=12, latest_balance=None,
+    )
+
+    assert run_main(caplog=caplog) == 0
+    body = world.post.calls["api.resend.com"][0]["html"]
+    assert "Reddit Pulse" in body and "3 of 12 calls failed" in body
+
+
+def test_an_unreadable_pulse_table_is_incomplete(world, caplog):
+    world.post.answers[job.REDDIT_PULSE_QUERY] = (500, {"message": "boom"})
+
+    assert run_main(caplog=caplog) == 1
+    body = world.post.calls["api.resend.com"][0]["html"]
+    assert "Check incomplete: Reddit Pulse history could not be read" in body
+    assert body.count("Check incomplete") == 1
+
+
 # --------------------------------------------------------------------------- #
 # Unreadable sources make a check incomplete, never a pass
 # --------------------------------------------------------------------------- #
@@ -2045,7 +2146,7 @@ def test_an_unusable_answer_makes_only_its_check_incomplete(world, caplog, answe
     assert run_main(caplog=caplog) == 1
     assert len(world.post.calls["api.resend.com"]) == 1
     assert world.post.calls["api.resend.com"][0]["html"].count("Check incomplete") == 1
-    assert messages(caplog) == ["checks 6, problems 0, incomplete 1, email accepted"]
+    assert messages(caplog) == ["checks 7, problems 0, incomplete 1, email accepted"]
 
 
 def test_a_publication_that_is_not_read_only_is_incomplete(world, caplog):
@@ -2062,7 +2163,7 @@ def test_a_missing_access_token_makes_every_database_check_incomplete(world, cap
     assert run_main(caplog=caplog) == 1
     assert world.post.calls["api.supabase.com"] == []
     assert len(world.post.calls["api.resend.com"]) == 1
-    assert messages(caplog) == ["checks 6, problems 0, incomplete 5, email accepted, missing SUPABASE_ACCESS_TOKEN"]
+    assert messages(caplog) == ["checks 7, problems 0, incomplete 6, email accepted, missing SUPABASE_ACCESS_TOKEN"]
 
 
 def test_a_missing_mail_key_fails_even_a_quiet_day(world, caplog, monkeypatch):
@@ -2070,7 +2171,7 @@ def test_a_missing_mail_key_fails_even_a_quiet_day(world, caplog, monkeypatch):
 
     assert run_main(caplog=caplog) == 1
     assert world.post.calls["api.resend.com"] == []
-    assert messages(caplog) == ["checks 6, problems 0, incomplete 0, email not needed, missing RESEND_API_KEY"]
+    assert messages(caplog) == ["checks 7, problems 0, incomplete 0, email not needed, missing RESEND_API_KEY"]
 
 
 def test_one_github_outage_stops_every_later_github_read(world, caplog):
@@ -2091,7 +2192,7 @@ def test_one_failed_attempt_leaves_later_reads_enabled(world, caplog):
 
     assert run_main(caplog=caplog) == 0
     assert world.gh.calls.count(first) == 2
-    assert messages(caplog) == ["checks 6, problems 0, incomplete 0, email not needed"]
+    assert messages(caplog) == ["checks 7, problems 0, incomplete 0, email not needed"]
 
 
 def test_an_unreadable_cron_beside_a_valid_workflow(world, caplog):
@@ -2120,7 +2221,7 @@ def test_a_refused_email_fails_the_run(world, caplog, monkeypatch):
     monkeypatch.setattr(job, "send_email", lambda to, subject, body: False)
 
     assert run_main(caplog=caplog) == 1
-    assert messages(caplog) == ["checks 6, problems 1, incomplete 0, email refused"]
+    assert messages(caplog) == ["checks 7, problems 1, incomplete 0, email refused"]
 
 
 def test_a_quiet_day_sends_nothing(world, caplog):
@@ -2173,7 +2274,7 @@ def test_a_dry_run_is_refused_on_actions(world, caplog, monkeypatch):
 def test_a_healthy_live_run_logs_only_its_count_line(world, caplog, capsys):
     assert run_main(caplog=caplog) == 0
     assert capsys.readouterr().out == ""
-    assert messages(caplog) == ["checks 6, problems 0, incomplete 0, email not needed"]
+    assert messages(caplog) == ["checks 7, problems 0, incomplete 0, email not needed"]
 
 
 def test_a_refused_email_on_actions_never_logs_the_response_body(world, caplog, capsys, monkeypatch):
@@ -2182,10 +2283,10 @@ def test_a_refused_email_on_actions_never_logs_the_response_body(world, caplog, 
     world.post.resend_body = b'{"message": "BODY-MARKER"}'
 
     assert run_main(["--weekly"], caplog=caplog) == 1
-    assert world.post.calls["api.supabase.com"] == [200, 200, 200, 200, 200]
+    assert world.post.calls["api.supabase.com"] == [200, 200, 200, 200, 200, 200]
     assert messages(caplog) == [
         "Resend answered 422: (body hidden on Actions)",
-        "checks 6, problems 0, incomplete 0, email refused",
+        "checks 7, problems 0, incomplete 0, email refused",
     ]
     assert "BODY-MARKER" not in caplog.text + capsys.readouterr().out
 
@@ -2250,7 +2351,7 @@ def test_settings_load_from_the_env_files(tmp_path, world, caplog, monkeypatch):
     make_problem(world)
 
     assert run_main(caplog=caplog) == 0
-    assert world.post.calls["api.supabase.com"] == [200, 200, 200, 200, 200]
+    assert world.post.calls["api.supabase.com"] == [200, 200, 200, 200, 200, 200]
     assert [email["to"] for email in world.post.calls["api.resend.com"]] == [["local@example.com"]]
 
 

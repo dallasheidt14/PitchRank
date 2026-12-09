@@ -14,7 +14,9 @@ and the GitHub run history, and emails ALERT_EMAIL only when something did not d
   4. unscored games: no provider left most of the games it played over a week ago, within the last
      four weeks, without a score
   5. scrape queue: nothing is stuck in processing, and the drainer is still completing requests
-  6. scheduled jobs: every daily-or-weekly workflow had a run that did its work since its latest due
+  6. Reddit Pulse: the weekly readout ran within eight days, finished every call, and left the Monid
+     balance at or above $0.25
+  7. scheduled jobs: every daily-or-weekly workflow had a run that did its work since its latest due
      time, allowing a day and a half for GitHub's late starts, and no run failed since the last one
      that did. So a skipped run followed within the grace by one that did its work is not reported.
      In a workflow with several schedules (a daylight-saving pair counts as one), a failed run stays
@@ -107,6 +109,8 @@ UNSCORED_MIN_AGE_DAYS = 8
 UNSCORED_MAX_AGE_DAYS = 28
 STUCK_HOURS = 6
 PENDING_STALL = timedelta(hours=2)
+REDDIT_PULSE_MAX_AGE = timedelta(days=8)
+MONID_LOW_BALANCE_USD = 0.25
 
 FAILED = frozenset({"failure", "cancelled", "timed_out"})
 # Frequent jobs end cancelled routinely.
@@ -116,13 +120,14 @@ GITHUB_OWN_STEP_NAMES = frozenset({"Set up job", "Complete job", "Initialize con
 SETUP_USES = ("actions/checkout", "actions/setup-", "actions/cache")
 SETUP_COMMANDS = ("pip install", "pip3 install", "python -m pip install", "npm ci", "npm install", "mkdir")
 
-CHECKS = ("rankings", "imports", "quiet", "unscored", "queue", "schedules")
+CHECKS = ("rankings", "imports", "quiet", "unscored", "queue", "reddit_pulse", "schedules")
 CHECK_TITLES = {
     "rankings": "Rankings",
     "imports": "Imports",
     "quiet": "Quiet imports",
     "unscored": "Unscored games",
     "queue": "Scrape queue",
+    "reddit_pulse": "Reddit Pulse",
     "schedules": "Scheduled jobs",
     "incomplete": "Checks that could not finish",
 }
@@ -203,6 +208,20 @@ SELECT current_setting('transaction_read_only') AS read_only,
        EXISTS (SELECT 1 FROM public.scrape_requests
                 WHERE status = 'completed'
                   AND completed_at >= now() - interval '{STUCK_HOURS} hours') AS completed_recently
+"""
+
+# No row at all leaves every column NULL, which is how a table that never ran reads.
+REDDIT_PULSE_QUERY = """
+SELECT current_setting('transaction_read_only') AS read_only,
+       w.week AS latest_week,
+       w.run_at AS latest_run_at,
+       w.status AS latest_status,
+       w.failed_calls AS latest_failed,
+       w.total_calls AS latest_total,
+       w.monid_balance_usd AS latest_balance
+  FROM (SELECT 1) one
+  LEFT JOIN LATERAL (SELECT week, run_at, status, failed_calls, total_calls, monid_balance_usd
+                       FROM public.reddit_pulse_weeks ORDER BY run_at DESC LIMIT 1) w ON true
 """
 
 ENHANCED_IMPORT = re.compile(r"scripts/import_games_enhanced\.py\s+(\"[^\"]*\"|'[^']*'|\S+)\s+([a-z0-9_]+)(?=\s|$)")
@@ -990,6 +1009,30 @@ def queue_findings(row: dict, now: datetime) -> list[Finding]:
     return findings
 
 
+def reddit_pulse_findings(row: dict, now: datetime) -> list[Finding]:
+    link = own_run_link()
+    if row["latest_run_at"] is None:
+        return [Finding("reddit_pulse", "Reddit Pulse has never run", "", link)]
+    findings = []
+    run_at, week = ts(row["latest_run_at"]), text_of(row["latest_week"])
+    if now - run_at > REDDIT_PULSE_MAX_AGE:
+        text = f"Reddit Pulse missed this week: last readout {az_date(run_at)}"
+        findings.append(Finding("reddit_pulse", text, "", link))
+    if row["latest_status"] == "incomplete":
+        failed, total = count_of(row["latest_failed"]), count_of(row["latest_total"])
+        text = f"Reddit Pulse {week} was incomplete: {failed} of {total} calls failed"
+        findings.append(Finding("reddit_pulse", text, "", link))
+    balance = row["latest_balance"]
+    if balance is not None:
+        if isinstance(balance, bool) or not isinstance(balance, (int, float, str)):
+            raise TypeError("expected a balance")
+        balance = float(balance)
+        if balance < MONID_LOW_BALANCE_USD:
+            text = f"Monid balance is ${balance:.2f}; top up at app.monid.ai"
+            findings.append(Finding("reddit_pulse", text, "", link))
+    return findings or [Finding("reddit_pulse", f"Reddit Pulse ran {week}", "", link, "ok")]
+
+
 def incomplete_finding(what: str, now: datetime) -> Finding:
     label = f"checked {az_date(now)}"
     return Finding("incomplete", f"Check incomplete: {what} ({label})", label, own_run_link())
@@ -1142,6 +1185,18 @@ def collect(now: datetime) -> list[Finding]:
         incomplete("the scrape queue could not be read")
     else:
         findings += lines or [Finding("queue", "Nothing stuck, and the drainer is completing requests", kind="ok")]
+
+    try:
+        row = read_only_query(
+            REDDIT_PULSE_QUERY,
+            source="the Reddit Pulse history",
+            columns=(
+                "latest_week", "latest_run_at", "latest_status", "latest_failed", "latest_total", "latest_balance",
+            ),
+        )
+        findings += reddit_pulse_findings(row, now)
+    except CHECK_ERRORS:
+        incomplete("Reddit Pulse history could not be read")
     return findings
 
 
