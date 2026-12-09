@@ -163,7 +163,11 @@ def test_policies_deny_browser_and_allow_role_and_service():
         own = [
             s
             for s in creates
-            if re.search(rf"(?i)create policy \"{table}_reddit_pulse_select\" on public\.{table} for select to {ROLE} using \(true\);", s)
+            if re.search(
+                rf'(?i)create policy "{table}_reddit_pulse_select" on public\.{table} '
+                rf"for select to {ROLE} using \(true\);",
+                s,
+            )
         ]
         assert len(own) == 1
 
