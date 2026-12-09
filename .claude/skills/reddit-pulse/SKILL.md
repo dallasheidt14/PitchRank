@@ -69,7 +69,7 @@ later commands.
 5. **Fetch comments and subreddit rules for the shortlist only.** Write `<tmp>/shortlist.json` as
    `{"threads": [{"id": ..., "url": ...}], "subreddits": [...]}`, then run the script below with
    `run_in_background` and wait for the completion notification (no polling, no sleep): it can
-   take 10-15 minutes. It saves `details.json` after every call, so if it is killed, what was
+   take 10-15 minutes. It saves `<tmp>/details.json` after every call, so if it is killed, what was
    bought is kept, and running it again fetches only what is missing.
 
    ```bash
@@ -108,10 +108,11 @@ later commands.
 
    The cap is the week's $0.25 less what collection spent. Each call can take up to two minutes.
    Usernames are dropped on the way in. A subreddit whose rules could not be read gets no reply
-   recommendation this week.
+   recommendation this week. Count the `failed` lines the script prints and add them to the
+   Collection line of the email footer (calls made and failed) alongside `collect`'s own counts.
 
 6. **Pick reply candidates and check each one.** For every thread you might recommend:
-   - **Rules.** Read the subreddit's rules in `details.json`. If they forbid self-promotion in a
+   - **Rules.** Read the subreddit's rules in `<tmp>/details.json`. If they forbid self-promotion in a
      way a data-backed answer could break, or forbid links or surveys the answer would need, drop it.
    - **Answerability.** Say exactly what the parent asked. If our data answers a different question
      (they asked about development, we have win rates), drop it. Most threads are dropped here, and
@@ -162,7 +163,7 @@ later commands.
 
     | Output | Meaning | Do |
     |---|---|---|
-    | A message about `week` or `topics`, exit 1 | Refused before writing anything | Fix `readout.json`, run `finish` again |
+    | A message about `week` or `topics`, exit 1 | Refused before writing anything | Fix `<tmp>/readout.json`, run `finish` again |
     | `history row not written: UniqueViolation` (or another integrity error) | This week is already recorded | Stop. Do not change the week to get round it. Report it |
     | `history row not written: <other>` | Nothing written, nothing sent | Run `finish` once more; if it fails again, stop and report |
     | `row written ...` then `email not sent`, exit 1 | Week recorded, owner has no email | **Never re-run `finish`** (it would hit the duplicate week). Send it by hand once, below |
@@ -262,7 +263,7 @@ columns), `pitchrank-domain` (ages, genders, leagues, tiers).
 
 - **Store nothing from Reddit.** No post text, usernames or thread links in the repo, in history
   topics, or in anything printed to a log; links and short paraphrases go only in the owner's
-  email. History topic labels are paraphrased, at most 80 characters, with no `u/` or `reddit.com`
+  email. History topic labels are paraphrased, at most 80 characters, with no Reddit username prefix or `reddit.com`
   (`finish` refuses them otherwise). Raw Reddit data lives only in the temp dir and is deleted.
 - **Evidence beside every number.** Every figure in a draft comes from a query run this week and is
   listed in that draft's evidence block. No query, no number.

@@ -93,5 +93,5 @@ the short explanation that would settle it, and where on the site it belongs.
 - **Blog backlog proposals**: `brand/blog-topics.json` entries parents asked about this week (in
   the first week, every match; later, recurring ones), with the questions that would go into their
   `parent_questions`. Proposals only.
-- **Collection**: posts read, posts kept after the relevance filter, calls made and failed, and
+- **Collection**: posts read, posts kept after the relevance filter, calls made and failed (including any step-5 comment and rules calls that failed), and
   spend this week.

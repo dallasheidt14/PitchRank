@@ -308,6 +308,20 @@ def test_collect_missing_key_exits_2(monkeypatch, tmp_path, capsys):
     assert "MONID_API_KEY" in capsys.readouterr().err
 
 
+def test_collect_creates_out_dir_before_the_sweep(monkeypatch, tmp_path):
+    out = tmp_path / "fresh"
+    monkeypatch.setenv("MONID_API_KEY", "k")
+    monkeypatch.setattr(collect, "load_dotenv", lambda *a, **k: None)
+
+    def boom(*a, **k):
+        raise RuntimeError("sweep died")
+
+    monkeypatch.setattr(collect, "sweep", boom)
+    with pytest.raises(RuntimeError):
+        collect.main(["--out", str(out)])
+    assert out.is_dir()
+
+
 def test_collect_prints_counts_not_text(monkeypatch, tmp_path, capsys):
     session = FakeSession(sweep_responder())
     monkeypatch.setenv("MONID_API_KEY", "k")

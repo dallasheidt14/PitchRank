@@ -47,7 +47,14 @@ GRANT SELECT ON public.teams TO reddit_pulse;
 GRANT SELECT ON public.rankings_full TO reddit_pulse;
 GRANT SELECT ON public.team_merge_map TO reddit_pulse;
 GRANT SELECT ON public.reddit_pulse_weeks TO reddit_pulse;
-GRANT INSERT ON public.reddit_pulse_weeks TO reddit_pulse;
+-- run_at is left off the column list so it always defaults to now(); the staleness alarm
+-- reads it, and a client-set future value would silence the alarm.
+GRANT INSERT (week, status, total_calls, failed_calls, spend_usd, monid_balance_usd, topics)
+    ON public.reddit_pulse_weeks TO reddit_pulse;
+
+ALTER ROLE reddit_pulse SET statement_timeout = '30s';
+ALTER ROLE reddit_pulse SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE reddit_pulse CONNECTION LIMIT 3;
 
 -- games and teams have RLS on with policies only for anon, authenticated and service_role,
 -- so the grants above would read zero rows for this role. rankings_full and team_merge_map

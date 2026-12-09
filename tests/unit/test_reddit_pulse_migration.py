@@ -193,22 +193,49 @@ def test_role_is_created_nologin_and_idempotently_without_password():
     assert not re.search(r"(?i)password|\blogin\b(?<!nologin)", " ".join(_mine()))
 
 
+INSERT_COLUMNS = {
+    "week",
+    "status",
+    "total_calls",
+    "failed_calls",
+    "spend_usd",
+    "monid_balance_usd",
+    "topics",
+}
+
+
 def test_role_gets_exactly_the_expected_grants():
-    selects, inserts, schema_usage, other = set(), set(), 0, []
+    selects, inserts, schema_usage, other = set(), {}, 0, []
     for g in _grants_to_role():
         m = re.fullmatch(rf"(?i)grant (\w+) on (?:table )?public\.(\w+) to {ROLE};", g)
+        col = re.fullmatch(
+            rf"(?i)grant insert \(([^)]*)\) on (?:table )?public\.(\w+) to {ROLE};", g
+        )
         if m and m.group(1).lower() == "select":
             selects.add(m.group(2))
-        elif m and m.group(1).lower() == "insert":
-            inserts.add(m.group(2))
+        elif col:
+            inserts[col.group(2)] = {c.strip().lower() for c in col.group(1).split(",")}
         elif re.fullmatch(rf"(?i)grant usage on schema public to {ROLE};", g):
             schema_usage += 1
         else:
             other.append(g)
     assert selects == EXPECTED_SELECTS
-    assert inserts == {TABLE}
+    assert inserts == {TABLE: INSERT_COLUMNS}
+    assert "run_at" not in inserts[TABLE]
     assert schema_usage == 1
     assert other == []
+
+
+def test_role_has_statement_idle_and_connection_limits():
+    mine = _mine()
+    alters = [s for s in mine if re.match(rf"(?i)alter role {ROLE}\b", s)]
+    assert sorted(a.lower() for a in alters) == sorted(
+        [
+            f"alter role {ROLE} set statement_timeout = '30s';",
+            f"alter role {ROLE} set idle_in_transaction_session_timeout = '60s';",
+            f"alter role {ROLE} connection limit 3;",
+        ]
+    )
 
 
 def test_no_grant_to_role_anywhere_else_in_migrations_or_to_browser_roles():
