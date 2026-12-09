@@ -116,7 +116,7 @@ def resolve_team_age(record: TeamRecord, event_season: int, board_season: int) -
     return board, how if board else BELOW_BOARDS
 
 
-def fill_club_and_state(record: TeamRecord, other: Optional[TeamRecord]) -> TeamRecord:
+def fill_gaps(record: TeamRecord, other: Optional[TeamRecord]) -> TeamRecord:
     """``record`` with any club or state it lacks taken from ``other``, another record of the same team."""
     if other is None or (record.club_name and record.state_code):
         return record
@@ -133,7 +133,7 @@ def fetch_missing_clubs(scraper: SincSportsEventsScraper, tid: str, records: Lis
     for record in records:
         if not (record.club_name and record.state_code):
             try:
-                record = fill_club_and_state(record, scraper.fetch_team_page(tid, record.provider_team_id))
+                record = fill_gaps(record, scraper.fetch_team_page(tid, record.provider_team_id))
             except Exception as e:
                 console.print(f"[yellow]Team page for {record.provider_team_id} failed: {e}[/yellow]")
         filled.append(record)
@@ -176,7 +176,7 @@ def load_bundle_teams(path: Path) -> List[Tuple[TeamRecord, int]]:
         if kept is None:
             records[record.provider_team_id] = (record, _soccer_season_year(first_day[tid]))
         else:
-            records[record.provider_team_id] = (fill_club_and_state(kept[0], record), kept[1])
+            records[record.provider_team_id] = (fill_gaps(kept[0], record), kept[1])
     scheduled = {team_id for g in games for team_id in (g.home_id, g.away_id) if team_id}
     if not records:
         raise SystemExit(f"{path.name} names none of its {len(scheduled)} scheduled teams; re-capture it")
