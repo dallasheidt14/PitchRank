@@ -22,7 +22,12 @@
     "faq": [
       {"q": "Is ECNL better than MLS NEXT?", "a": "It depends on age group and region. PitchRank's cross-league calibration shows some state league teams outperform ECNL teams at the same age group. The data changes weekly."},
       {"q": "How much does ECNL cost per year?", "a": "ECNL typically costs $3,000-$8,000 per year depending on the club, not including travel. MLS NEXT costs vary similarly. PitchRank helps parents evaluate whether the investment matches team performance."}
-    ]
+    ],
+    "parent_questions": [
+      "Is the MLS NEXT first team really stronger than the Academy team?",
+      "Is national travel worth it at a small MLS NEXT club?"
+    ],
+    "reddit_weeks": ["2026-W50"]
   },
   {
     "type": "state_rankings",
@@ -254,7 +259,11 @@
     "faq": [
       {"q": "What are the best youth soccer clubs in Washington?", "a": "The Seattle metro drives Washington's competitive scene. PitchRank ranks every Washington team weekly across all leagues."},
       {"q": "How does Washington compare nationally in youth soccer?", "a": "Washington's top teams compete nationally in multiple age groups. PitchRank ranks them on the same scale as every other state."}
-    ]
+    ],
+    "parent_questions": [
+      "Which Washington club is most competitive: Crossfire, Eastside or Pacific Northwest?"
+    ],
+    "reddit_weeks": ["2026-W50"]
   },
   {
     "type": "state_rankings",
@@ -332,7 +341,11 @@
     "faq": [
       {"q": "What are the best youth soccer clubs in Massachusetts?", "a": "The Greater Boston area anchors Massachusetts's competitive youth soccer scene. PitchRank ranks every Massachusetts team weekly."},
       {"q": "How does Massachusetts compare nationally in youth soccer?", "a": "Massachusetts produces nationally competitive teams in the older age groups. PitchRank ranks them on the same scale as every other state."}
-    ]
+    ],
+    "parent_questions": [
+      "Which clubs in Western Massachusetts and northern Connecticut are strongest for young players?"
+    ],
+    "reddit_weeks": ["2026-W50"]
   },
   {
     "type": "state_rankings",
@@ -345,7 +358,11 @@
     "faq": [
       {"q": "What are the best youth soccer clubs in Connecticut?", "a": "Fairfield County and the Hartford area anchor Connecticut's competitive scene. PitchRank ranks every Connecticut team weekly."},
       {"q": "How are Connecticut youth soccer teams ranked?", "a": "PitchRank uses actual match results and strength of schedule, updated every Monday across all leagues."}
-    ]
+    ],
+    "parent_questions": [
+      "Which clubs in Western Massachusetts and northern Connecticut are strongest for young players?"
+    ],
+    "reddit_weeks": ["2026-W50"]
   },
   {
     "type": "age_group",
