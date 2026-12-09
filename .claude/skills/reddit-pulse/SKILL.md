@@ -37,11 +37,23 @@ later commands.
    python -c "from datetime import datetime, timedelta, timezone; y, w, _ = datetime.now(timezone(timedelta(hours=-7))).isocalendar(); print(f'{y}-W{w:02d}')"
    ```
 
+   Then check the week has not already run (the routine and the owner can both start it):
+
+   ```bash
+   python -m scripts.reddit_pulse.evidence --sql "select week from reddit_pulse_weeks where week = '<week>'"
+   ```
+
+   If it prints a row, stop before spending anything: report "Reddit Pulse already ran this week"
+   and delete the temp dir. If it fails (for example `REDDIT_PULSE_DATABASE_URL is not set`), stop
+   and report the message, since `finish` could not record the week either. Go on only on `[]`.
+
 2. **Collect.** `python -m scripts.reddit_pulse.collect --out "<tmp>"` writes `<tmp>/collection.json`
-   (`posts`, `total_calls`, `failed_calls`, `failures`, `spend_usd`). It is sequential and takes
-   15-20 minutes; run it in the foreground with a long timeout, or in the background and wait
-   for it. Run it once: a re-run spends the week's budget again. If it exits non-zero before
-   writing the file, stop and report the message; do not go on to `finish` with no collection.
+   (`posts`, `total_calls`, `failed_calls`, `failures`, `spend_usd`) only when it ends. It is
+   sequential and takes 15-20 minutes, past the Bash tool's 10-minute foreground limit, which would
+   kill it after the money is spent. **Run it with `run_in_background` and wait for the completion
+   notification**; do not poll its output or sleep. Run it once: a re-run spends the week's budget
+   again. If it exits non-zero before writing the file, stop and report the message; do not go on
+   to `finish` with no collection.
 
 3. **Filter for relevance.** Site-wide search is noisy (an `ECNL` search returns unrelated
    subreddits). Keep a post only when it is about youth or club soccer, mostly in the US: from a
@@ -55,7 +67,10 @@ later commands.
    PitchRank or other ranking sites go on the shortlist too.
 
 5. **Fetch comments and subreddit rules for the shortlist only.** Write `<tmp>/shortlist.json` as
-   `{"threads": [{"id": ..., "url": ...}], "subreddits": [...]}`, then:
+   `{"threads": [{"id": ..., "url": ...}], "subreddits": [...]}`, then run the script below with
+   `run_in_background` and wait for the completion notification (no polling, no sleep): it can
+   take 10-15 minutes. It saves `details.json` after every call, so if it is killed, what was
+   bought is kept, and running it again fetches only what is missing.
 
    ```bash
    python - "<tmp>" <<'EOF'
@@ -68,10 +83,13 @@ later commands.
    spent = json.loads((out / "collection.json").read_text(encoding="utf-8"))["spend_usd"] or 0
    shortlist = json.loads((out / "shortlist.json").read_text(encoding="utf-8"))
    client = Monid(os.environ["MONID_API_KEY"], cap_usd=max(0.25 - spent, 0))
-   found = {"comments": {}, "rules": {}}
+   saved = out / "details.json"
+   found = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {"comments": {}, "rules": {}}
    jobs = [("comments", t["id"], "anyapi", "/reddit.post_comments", {"url": t["url"], "route": "bison"}, ("data", "comments")) for t in shortlist["threads"]]
    jobs += [("rules", s, "everyinfra", "/reddit/subreddit_rules", {"subreddit": s}, ("results", "rules")) for s in shortlist["subreddits"]]
    for kind, key, provider, endpoint, body, path in jobs:
+       if key in found[kind]:
+           continue
        try:
            rows = client.run(provider, endpoint, body, 0.002, path=path)
        except MonidCapError:
@@ -83,7 +101,7 @@ later commands.
        if kind == "comments":
            rows = [{k: r.get(k) for k in ("body", "score", "createdUtc", "parentId")} for r in rows if isinstance(r, dict)]
        found[kind][key] = rows
-   (out / "details.json").write_text(json.dumps(found), encoding="utf-8")
+       saved.write_text(json.dumps(found), encoding="utf-8")
    print(f"spent ${client.spent_usd:.4f} more")
    EOF
    ```
