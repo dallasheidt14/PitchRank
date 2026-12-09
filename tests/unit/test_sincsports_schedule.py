@@ -550,7 +550,8 @@ class TestIsExcludedPlay:
         game.division_name, rec.division_name = "Under 12 Boys", "Under 12 Boys Rec"
         monkeypatch.setattr(driver.SincSportsScheduleScraper, "fetch_tournament", lambda self, tid, year: [game, rec])
         monkeypatch.setattr(driver, "RAW_DIR", tmp_path / "raw")
-        monkeypatch.setattr(sys, "argv", ["scrape_sincsports_tournament_schedule.py", "--tid", "T"])
+        argv = ["scrape_sincsports_tournament_schedule.py", "--tid", "T", "--no-check-aliases"]
+        monkeypatch.setattr(sys, "argv", argv)
         assert driver.main() == 0
         (out,) = (tmp_path / "raw").glob("*.jsonl")
         assert [json.loads(line)["competition"] for line in out.read_text(encoding="utf-8").splitlines()] == [
@@ -828,6 +829,24 @@ class TestDriverFromBundle:
         assert self._run(monkeypatch, tmp_path, "--from-bundle", str(path)) == 0
         assert len(requested) == 1
         assert len(self._rows(tmp_path)) == 41
+
+    def test_a_live_tournament_fetch_checks_aliases_unless_told_not_to(self, monkeypatch, tmp_path):
+        """Games name no club, so an unlinked team the importer created would take its team name as its club."""
+        page = _sched2_page(_sched2_day("SAT", "Aug 22", _sched2_game(num="7")))
+
+        class FakeScraper:
+            errors: list = []
+
+            def fetch_tournament(self, tid: str, year=None) -> list:
+                return parse_division(page, tid, "U12M01")
+
+        monkeypatch.setattr(driver, "SincSportsScheduleScraper", FakeScraper)
+        requested = self._only_unlinked(monkeypatch, "NCM14002")
+        monkeypatch.setattr(driver.subprocess, "run", lambda *a, **k: pytest.fail("held games reached the importer"))
+        assert self._run(monkeypatch, tmp_path, "--tid", "TZ1", "--dry-run", "--auto-import") == 0
+        assert requested == [{"NCM14001", "NCM14002"}]
+        (listing,) = (tmp_path / "raw").glob("*_unlinked_teams.csv")
+        assert listing.read_text(encoding="utf-8").splitlines()[1].startswith("NCM14002,")
 
     def test_incomplete_bundle_writes_nothing(self, monkeypatch, tmp_path):
         path = _bundle(tmp_path, _fixture(CARCHLES_U12[0]))
