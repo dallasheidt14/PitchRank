@@ -135,7 +135,17 @@ def test_failed_email_exits_1_after_row_written(env, monkeypatch):
     assert env.conn.commits == 1
 
 
-@pytest.mark.parametrize("week", ["2026-50", "W50", "2026-W54", "2026-w50", "2026-W00", "2026-W5", "٢٠٢٦-W50"])
+@pytest.mark.parametrize("week", [
+        "2026-50",
+        "W50",
+        "2026-W54",
+        "2026-w50",
+        "2026-W00",
+        "2026-W5",
+        "٢٠٢٦-W50",
+        "2026-W50\n",
+    ],
+)
 @pytest.mark.parametrize("extra", [[], ["--dry-run"]])
 def test_malformed_week_is_refused(env, week, extra):
     with pytest.raises(SystemExit) as exc:
@@ -158,6 +168,8 @@ GOOD = {"label": "ok", "threads": 1, "comments": 2, "score": 3}
         [{**GOOD, "comments": -1}],
         [{**GOOD, "threads": True}],
         [{**GOOD, "score": "9"}],
+        [{**GOOD, "score": float("nan")}],
+        [{**GOOD, "score": float("inf")}],
         [{**GOOD, "label": "Asked by U/Someone"}],
         "not a list",
         ["not a dict"],

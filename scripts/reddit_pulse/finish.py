@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -32,7 +33,7 @@ def _count(value):
 
 
 def check_week(week):
-    if not isinstance(week, str) or not WEEK_PATTERN.match(week):
+    if not isinstance(week, str) or not WEEK_PATTERN.fullmatch(week):
         raise ValueError("week must look like 2026-W50")
 
 
@@ -52,7 +53,7 @@ def check_topics(topics):
         score = topic["score"]
         if not _count(topic["threads"]) or not _count(topic["comments"]):
             raise ValueError("topic threads and comments must be whole numbers, 0 or more")
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
+        if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
             raise ValueError("topic score must be a number")
         clean.append(
             {"label": label, "threads": topic["threads"], "comments": topic["comments"], "score": score}
