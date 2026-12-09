@@ -140,6 +140,7 @@ def main(argv=None):
         raise SystemExit(2)
     client = Monid(key)
     result = sweep(client, SUBREDDITS, SEARCHES)
+    result["spend_usd"] = round(client.spent_usd, 6)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "collection.json").write_text(json.dumps(result), encoding="utf-8")
     print(
