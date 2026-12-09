@@ -141,7 +141,7 @@ class TestParseTeamlist:
         assert len(records) == expected_count
 
     def test_anchor_without_onclick_skipped(self):
-        """Rows lacking the eo_Callback onclick pattern are silently dropped."""
+        """Rows whose anchor carries no team id are silently dropped."""
         html = (
             "<h3>Under 14 Girls First Division</h3>"
             "<table>"
@@ -202,7 +202,7 @@ class TestParseTeamlist:
         assert records[0].gender == "Female"
 
     def test_card_layout_reads_every_team_with_club_and_state(self, velosc_html):
-        """The tl-div-card layout links teams by href; every listed team carries club and state."""
+        """VELOSC's tl-div-card layout links teams by href; every listed team carries club and state."""
         wide = frozenset({"u8", "u9", *CANONICAL_AGE_GROUPS})
         records = SincSportsEventsScraper.parse_teamlist(velosc_html, include_ages=wide)
         assert len(records) == 119
@@ -221,6 +221,24 @@ class TestParseTeamlist:
         (r,) = [r for r in records if r.provider_team_id == "NCM1200B59"]
         assert (r.age_group, r.division_ages) == ("u14", (14, 15))
 
+    def test_team_state_layout_reads_team_id_and_state(self):
+        """RUMBLEOTR (Dec 2026): rows open teams via tlOpenTeam and the Club column is gone."""
+        html = (
+            "<div class='tl-div-card'><div class='tl-div-head'><h2>Under 14 Boys Gold Division</h2></div>"
+            "<div class='tl-grid-wrap'><table><tr class='header'><td>Team</td><td>State</td></tr>"
+            "<tr class='tblrow'><td style='width:30%;'><a href='#' aria-expanded='false'"
+            " onclick=\"tlOpenTeam(this, 'ALM13001D9'); return false;\">Baldwin Rush 12/13B Blue</a></td>"
+            "<td style='width:10%;'>AL</td></tr></table></div></div>"
+        )
+        (r,) = SincSportsEventsScraper.parse_teamlist(html)
+        assert (r.provider_team_id, r.team_name, r.club_name, r.state_code) == (
+            "ALM13001D9",
+            "Baldwin Rush 12/13B Blue",
+            None,
+            "AL",
+        )
+        assert (r.age_group, r.gender, r.division_ages) == ("u14", "Male", (14, 14))
+
     def test_heading_without_gender_token_not_classified(self):
         """The broadened `U<age>` regex still requires a Boys/Girls token: a
         `U12 Coed` heading must NOT classify its Team|Club|State table as a division."""
@@ -236,7 +254,7 @@ class TestParseTeamlist:
 
 
 class TestParseTeamPage:
-    """A team page header, captured where an event's team list hides club and state."""
+    """A team page header, captured where an event's team list hides its club or state."""
 
     @pytest.fixture
     def pages(self) -> dict:

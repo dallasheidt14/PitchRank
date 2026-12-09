@@ -113,9 +113,10 @@ def resolve_team_age(record: TeamRecord, event_season: int, board_season: int) -
 def load_bundle_teams(path: Path) -> List[Tuple[TeamRecord, int]]:
     """Each team a capture names, with the season of the event that lists it.
 
-    A team list's Team | Club | State rows come first; the team pages captured for
-    the scheduled teams those rows miss fill in the rest. A capture can hold several
-    events, so each is dated from its own games.
+    A team list's rows come first; the team pages captured for the scheduled teams
+    those rows miss fill in the rest, and supply the club or state a row lacks (a
+    Team | State list, Dec 2026, has no club). A capture can hold several events,
+    so each is dated from its own games.
     """
     bundle = json.loads(path.read_text(encoding="utf-8"))
     pages = bundle.get("teamlists") or []
@@ -141,7 +142,16 @@ def load_bundle_teams(path: Path) -> List[Tuple[TeamRecord, int]]:
     for tid, record in found:
         if tid not in first_day:
             raise SystemExit(f"{path.name} holds no dated games for {tid}, so that event's season is unknown")
-        records.setdefault(record.provider_team_id, (record, _soccer_season_year(first_day[tid])))
+        kept = records.get(record.provider_team_id)
+        if kept is None:
+            records[record.provider_team_id] = (record, _soccer_season_year(first_day[tid]))
+        elif not (kept[0].club_name and kept[0].state_code):
+            filled = dataclasses.replace(
+                kept[0],
+                club_name=kept[0].club_name or record.club_name,
+                state_code=kept[0].state_code or record.state_code,
+            )
+            records[record.provider_team_id] = (filled, kept[1])
     scheduled = {team_id for g in games for team_id in (g.home_id, g.away_id) if team_id}
     if not records:
         raise SystemExit(f"{path.name} names none of its {len(scheduled)} scheduled teams; re-capture it")

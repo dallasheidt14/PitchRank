@@ -230,9 +230,18 @@ def _sched2_day_date(day: Tag, event_year: int) -> Optional[str]:
     return None
 
 
+def _sched2_event_year(soup: BeautifulSoup) -> Optional[int]:
+    """The event year from the first team link carrying it in ``href``, else the first carrying it in
+    ``data-nav``, where SincSports has put team links since December 2026."""
+    for attr in ("href", "data-nav"):
+        link = soup.find("a", attrs={attr: _SCHED2_YEAR_RE})
+        if link:
+            return int(_SCHED2_YEAR_RE.search(link[attr]).group(1))
+    return None
+
+
 def _parse_sched2_games(soup: BeautifulSoup, tournament_id: str, division_code: str) -> List[TournamentGame]:
-    year_link = soup.find("a", href=_SCHED2_YEAR_RE)
-    event_year = int(_SCHED2_YEAR_RE.search(year_link["href"]).group(1)) if year_link else None
+    event_year = _sched2_event_year(soup)
     if event_year is None:
         logger.warning(f"{tournament_id} {division_code}: no event year on page; game dates left blank")
 
