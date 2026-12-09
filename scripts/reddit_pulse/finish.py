@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -22,12 +23,41 @@ INSERT_SQL = (
 )
 
 
+WEEK_PATTERN = re.compile(r"^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$")
+TOPIC_KEYS = {"label", "threads", "comments", "score"}
+
+
+def _count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def check_week(week):
+    if not isinstance(week, str) or not WEEK_PATTERN.match(week):
+        raise ValueError("week must look like 2026-W50")
+
+
 def check_topics(topics):
+    if not isinstance(topics, list):
+        raise ValueError("topics must be a list")
+    clean = []
     for topic in topics:
-        label = str(topic.get("label", ""))
+        if not isinstance(topic, dict) or set(topic) != TOPIC_KEYS:
+            raise ValueError("each topic must have exactly label, threads, comments and score")
+        label = topic["label"]
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("topic label must be a non-empty string")
         lowered = label.lower()
         if len(label) > MAX_LABEL_CHARS or any(word in lowered for word in FORBIDDEN_IN_LABEL):
             raise ValueError("topic label is too long or carries a username or link")
+        score = topic["score"]
+        if not _count(topic["threads"]) or not _count(topic["comments"]):
+            raise ValueError("topic threads and comments must be whole numbers, 0 or more")
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            raise ValueError("topic score must be a number")
+        clean.append(
+            {"label": label, "threads": topic["threads"], "comments": topic["comments"], "score": score}
+        )
+    return clean
 
 
 def banner_html(failed, total):
@@ -95,7 +125,8 @@ def main(argv=None):
     collection = json.loads(Path(args.collection).read_text(encoding="utf-8"))
     readout = json.loads(Path(args.readout).read_text(encoding="utf-8"))
     try:
-        check_topics(readout["topics"])
+        check_week(readout.get("week"))
+        readout["topics"] = check_topics(readout.get("topics"))
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(1)

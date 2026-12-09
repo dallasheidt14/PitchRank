@@ -133,3 +133,43 @@ def test_failed_email_exits_1_after_row_written(env, monkeypatch):
         env()
     assert exc.value.code == 1
     assert env.conn.commits == 1
+
+
+@pytest.mark.parametrize("week", ["2026-50", "W50", "2026-W54", "2026-w50", "2026-W00", "2026-W5", "٢٠٢٦-W50"])
+@pytest.mark.parametrize("extra", [[], ["--dry-run"]])
+def test_malformed_week_is_refused(env, week, extra):
+    with pytest.raises(SystemExit) as exc:
+        env(readout_extra={"week": week}, extra=extra)
+    assert exc.value.code == 1
+    assert env.conn.executed == [] and env.sent == []
+
+
+GOOD = {"label": "ok", "threads": 1, "comments": 2, "score": 3}
+
+
+@pytest.mark.parametrize(
+    "topics",
+    [
+        [{**GOOD, "extra": "raw text"}],
+        [{k: v for k, v in GOOD.items() if k != "label"}],
+        [{**GOOD, "label": 5}],
+        [{**GOOD, "label": "  "}],
+        [{**GOOD, "threads": "3"}],
+        [{**GOOD, "comments": -1}],
+        [{**GOOD, "threads": True}],
+        [{**GOOD, "score": "9"}],
+        [{**GOOD, "label": "Asked by U/Someone"}],
+        "not a list",
+        ["not a dict"],
+    ],
+)
+def test_malformed_topics_are_refused(env, topics):
+    with pytest.raises(SystemExit) as exc:
+        env(topics=topics)
+    assert exc.value.code == 1
+    assert env.conn.executed == [] and env.sent == []
+
+
+def test_exactly_80_char_label_is_accepted(env):
+    env(topics=[{**GOOD, "label": "x" * 80, "score": 1.5}])
+    assert env.conn.executed[0][1][6].adapted == [{**GOOD, "label": "x" * 80, "score": 1.5}]
