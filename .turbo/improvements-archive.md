@@ -2174,3 +2174,25 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Why**: Since December 2026 SincSports team lists carry only Team | State (RUMBLEOTR, verified 2026-12-09). The `--from-bundle` path fills the missing club from captured team pages in `load_bundle_teams`, but the live `--tid` path fetches no team pages, so its records reach the matcher with `club_name` None and an unmatched team would be created with no club. Fetch the team page for each club-less record in the live path, or hold those records.
 - **Noted**: 2026-12-09
 - **Refs**: branch `fix/sincsports-live-club-names`
+
+### Stop the unknown-opponent job attaching one rec league's teams to one row
+
+- **Status**: done
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: the matching in `scripts/auto_match_unknown_opponents.py` (and the export it reads, `scripts/export_unknown_opponents.py`), run by `unknown-opponent-hygiene-weekly.yml`
+- **Why**: On 2026-11-10, 93 Texas rows held other teams' GotSport records and played themselves (197 games); 196 of the 251 aliases involved were created on Tuesdays, the job's only day then. Small rec leagues reuse generic names, so one row ended up holding `Aces`, `Mustangs`, `Diablos`, `Mambas` and `MP Cowboys`. A check that refuses a link when the candidate record has played the row's own record (or another record on it) would have stopped each one. 84 rows were split by hand; the cause is inferred from link timestamps, not traced in code.
+- **Noted**: 2026-11-10
+- **Update (2026-12-10)**: The match step (`scripts/auto_match_unknown_opponents.py`) no longer proposes a GotSport id for a team that has played a scored game this season under another GotSport id (`src/utils/second_squad_guard.py`); the refused id leaves the step as `no_match`, so discovery can give it its own team. It covers the check asked for here when the two records met this season in a scored GotSport game, since an id on the row then has a game this season. A meeting before Aug 1, or an unscored fixture, is not covered: in August a candidate whose only meeting with the row was last spring still links when the row has no scored game yet this season. `scripts/audit_second_squad_links.py` replays the rule as of each past link's date: of 694 automatic second-id GotSport links since 2026-08-01 it blocks 314, including 189 of the 234 whose two ids later played different opponents on one day; all 45 it misses were made before any other GotSport id on the team had a scored game that season, 39 of them in August and September.
+- **Refs**: branch `fix/unknown-opponent-second-squad-guard`
+
+### Find what links a second GotSport id onto an existing team, fusing two squads
+
+- **Status**: done
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: approved `team_alias_map` writers for GotSport — `GameHistoryMatcher._match_team` fuzzy auto-approve (`src/models/game_matcher.py`), `scripts/apply_unknown_opponent_matches.py`, and whatever bulk job ran in March 2026
+- **Why**: A read-only scan on 2026-11-18 found 181 rows whose GotSport ids both played on 2+ days this season at different events; GotSport's own team_details named every pair as two squads, and 156 were split that day (`splitting-fused-provider-ids`). Of the 226 extra ids, 143 aliases were created in bursts on 2026-03-05/06 and 03-16/18 and about 20 since August; none has a `team_link_audit` row, so none came through the website. `match_method` is rewritten to `direct_id`, so the alias cannot say which writer made it. Related: the self-play entry above, which suspects the same cause.
+- **Noted**: 2026-11-18
+- **Update (2026-12-10)**: Since 2026-08-01 the writer is the unknown-opponent job: of the 694 automatic second-id GotSport links still marked `fuzzy_auto` (`scripts/maintain_gotsport_direct_id_aliases.py` rewrites such aliases to `direct_id` when it runs), 686 carry confidence 1.0, the payload its write step (`scripts/apply_unknown_opponent_matches.py`) and the dashboard's Approve & Link button both store (the match step's own `--execute` also stores 1.0 for a perfect score), and their creation times line up with the job's run times. The other 8 are below 1.0 and none has the two ids on different opponents on one day. The bursts of 2026-03-05/06 and 03-16/18 (143 of the 226 ids) fall before that window and stay unattributed. The job's match step now refuses such a link when another GotSport id on the team already has a scored game this season (314 of the 694 in the replay); `scripts/audit_second_squad_links.py` is the measurement.
+- **Refs**: branch `fix/unknown-opponent-second-squad-guard`

@@ -324,3 +324,33 @@ jobs:
           echo "- Errors: **$DISCOVERY_ERRORS**" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Execution runs for all approved rows, even if some need review." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail the run when the second-squad check could not run
+        # Last, and run unless the run was cancelled: the write and discovery steps above are
+        # skipped once a step has failed, so failing here leaves the run's work done and the run
+        # red. The match step pipes its script into tee without pipefail, so a script that
+        # crashes leaves that step green; the script prints these two counts last, and without
+        # them it did not finish.
+        if: ${{ !cancelled() }}
+        run: |
+          LOG="logs/unknown_match.log"
+          BLOCKED="$(grep -E '^SECOND_SQUAD_BLOCKED=' "$LOG" 2>/dev/null | tail -n 1 | cut -d= -f2-)"
+          FAILED="$(grep -E '^SECOND_SQUAD_CHECK_FAILED=' "$LOG" 2>/dev/null | tail -n 1 | cut -d= -f2-)"
+
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Second-squad check" >> "$GITHUB_STEP_SUMMARY"
+          for COUNT in "$BLOCKED" "$FAILED"; do
+            case "$COUNT" in
+              ''|*[!0-9]*)
+                echo "- The match step did not report its counts, so it did not finish." >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::The match step did not report its second-squad counts, so it did not finish."
+                exit 1
+                ;;
+            esac
+          done
+          echo "- GotSport ids refused a link, left for discovery to give their own team: **$BLOCKED**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- GotSport ids held because the check could not run: **$FAILED**" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::error::The second-squad check could not run for $FAILED GotSport ids; they are held for the next run."
+            exit 1
+          fi
