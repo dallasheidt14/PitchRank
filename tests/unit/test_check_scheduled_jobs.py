@@ -158,12 +158,17 @@ def healthy_answers():
             completed_recently=True,
         ),
         job.REDDIT_PULSE_QUERY: row(
-            latest_week="2026-W49",
+            latest_week="2026-W48",
             latest_run_at="2026-11-24 15:00:00+00",
             latest_status="complete",
             latest_failed=0,
             latest_total=12,
             latest_balance=3.5,
+            role_config="idle_in_transaction_session_timeout=60s;statement_timeout=30s",
+            role_conn_limit=3,
+            role_can_login=True,
+            role_password_expired=False,
+            role_db_overrides=0,
         ),
     }
 
@@ -2021,22 +2026,29 @@ def test_a_stuck_processing_request_flags():
     assert line.text == "1 scrape request stuck in processing for over 6 hours; oldest stuck request claimed 2026-10-05"
 
 
-def pulse(**overrides):
+def pulse(now=NOW, **overrides):
     values = dict(
-        latest_week="2026-W49",
+        latest_week="2026-W48",
         latest_run_at=iso(NOW - timedelta(days=1)),
         latest_status="complete",
         latest_failed=0,
         latest_total=12,
         latest_balance=3.5,
+        role_config="idle_in_transaction_session_timeout=60s;statement_timeout=30s",
+        role_conn_limit=3,
+        role_can_login=True,
+        role_password_expired=False,
+        role_db_overrides=0,
     )
-    return job.reddit_pulse_findings({**values, **overrides}, NOW)
+    return job.reddit_pulse_findings({**values, **overrides}, now)
 
 
-def test_a_complete_funded_recent_week_is_ok():
-    (line,) = pulse()
+def test_a_complete_funded_recent_week_with_its_login_intact_has_nothing_to_report():
+    assert pulse() == []
 
-    assert (line.check, line.kind, line.text) == ("reddit_pulse", "ok", "Reddit Pulse ran 2026-W49")
+
+def test_the_alert_address_is_still_the_owners():
+    assert job.DEFAULT_ALERT_EMAIL == "pitchrankio@gmail.com"
 
 
 def test_an_empty_history_means_it_has_never_run():
@@ -2048,14 +2060,39 @@ def test_an_empty_history_means_it_has_never_run():
     assert [(f.kind, f.text) for f in findings] == [("problem", "Reddit Pulse has never run")]
 
 
+def test_the_age_limit_is_a_week_and_the_due_weeks_grace():
+    assert job.REDDIT_PULSE_MAX_AGE == timedelta(days=8, hours=12)
+
+
 @pytest.mark.parametrize(
     "age, flagged",
-    [(timedelta(days=8, minutes=1), True), (timedelta(days=8), False), (timedelta(days=7, hours=23, minutes=59), False)],
+    [
+        (timedelta(days=8, hours=12, minutes=1), True),
+        (timedelta(days=8, hours=12), False),
+        (timedelta(days=8, minutes=1), False),
+    ],
 )
-def test_a_readout_older_than_eight_days_is_missed(age, flagged):
+def test_a_readout_older_than_a_week_and_its_grace_is_missed(age, flagged):
     findings = pulse(latest_run_at=iso(NOW - age))
 
     assert any(f.kind == "problem" for f in findings) is flagged
+
+
+# The last readout came from Monday 2026-11-16's run (2026-W47). Monday 2026-11-23's run (W48) is due
+# until its grace ends at Wednesday 2026-11-25 01:00 UTC; until then nothing is missed, even though
+# the last readout is over eight days old by Tuesday evening.
+@pytest.mark.parametrize(
+    "now, expected",
+    [
+        (datetime(2026, 11, 24, 19, 0, tzinfo=UTC), []),
+        (datetime(2026, 11, 25, 0, 59, tzinfo=UTC), []),
+        (datetime(2026, 11, 25, 1, 0, tzinfo=UTC), ["Reddit Pulse missed week 2026-W48: last readout 2026-11-16"]),
+    ],
+)
+def test_last_weeks_readout_is_not_missed_before_this_weeks_grace_ends(now, expected):
+    findings = pulse(now=now, latest_week="2026-W47", latest_run_at="2026-11-16 13:15:00+00")
+
+    assert [f.text for f in findings] == expected
 
 
 def test_a_missed_week_names_the_last_readout_date():
@@ -2064,45 +2101,202 @@ def test_a_missed_week_names_the_last_readout_date():
     assert line.text == "Reddit Pulse missed this week: last readout 2026-11-09"
 
 
+# Monday 2026-11-23 13:00 UTC (06:00 Arizona) is 2026-W48's run, and its day and a half of grace ended at
+# 2026-11-25 01:00 UTC.
+@pytest.mark.parametrize(
+    "now, due",
+    [
+        (datetime(2026, 11, 25, 1, 0, tzinfo=UTC), "2026-W48"),
+        (datetime(2026, 11, 25, 0, 59, tzinfo=UTC), "2026-W47"),
+        (NOW, "2026-W48"),
+        (datetime(2026, 12, 2, 0, 59, tzinfo=UTC), "2026-W48"),
+        (datetime(2026, 12, 2, 1, 0, tzinfo=UTC), "2026-W49"),
+        (datetime(2027, 1, 6, 1, 0, tzinfo=UTC), "2027-W01"),
+        (datetime(2026, 12, 30, 1, 0, tzinfo=UTC), "2026-W53"),
+    ],
+)
+def test_the_due_week_is_the_latest_monday_run_past_its_grace(now, due):
+    assert job.reddit_pulse_due_week(now) == due
+
+
+def test_a_midweek_run_does_not_hide_a_missed_monday():
+    (line,) = pulse(latest_week="2026-W47", latest_run_at="2026-11-20 17:00:00+00")
+
+    assert (line.kind, line.text) == ("problem", "Reddit Pulse missed week 2026-W48: last readout 2026-11-20")
+
+
+@pytest.mark.parametrize(
+    "now, flagged",
+    [(datetime(2026, 11, 25, 1, 0, tzinfo=UTC), True), (datetime(2026, 11, 25, 0, 59, tzinfo=UTC), False)],
+)
+def test_a_missed_monday_is_reported_once_its_grace_ends(now, flagged):
+    findings = pulse(now=now, latest_week="2026-W47", latest_run_at="2026-11-20 17:00:00+00")
+
+    expected = ["Reddit Pulse missed week 2026-W48: last readout 2026-11-20"] if flagged else []
+    assert [f.text for f in findings] == expected
+
+
+def test_a_missed_week_that_is_also_old_is_one_line():
+    findings = pulse(latest_week="2026-W46", latest_run_at="2026-11-10 02:00:00+00")
+
+    assert [f.text for f in findings] == ["Reddit Pulse missed week 2026-W48: last readout 2026-11-09"]
+
+
+def test_a_malformed_week_makes_the_check_incomplete():
+    with pytest.raises(job.CHECK_ERRORS):
+        pulse(latest_week="next week")
+
+
 def test_an_incomplete_week_says_how_many_calls_failed():
     (line,) = pulse(latest_status="incomplete", latest_failed=3, latest_total=12)
 
-    assert line.text == "Reddit Pulse 2026-W49 was incomplete: 3 of 12 calls failed"
+    assert line.text == "Reddit Pulse 2026-W48 was incomplete: 3 of 12 calls failed"
+    assert line.link == job.own_run_link()
 
 
 def test_a_balance_below_a_quarter_dollar_asks_for_a_top_up():
     (line,) = pulse(latest_balance=0.1)
 
     assert line.text == "Monid balance is $0.10; top up at app.monid.ai"
+    assert line.link == "https://app.monid.ai"
 
 
 def test_a_balance_of_exactly_a_quarter_dollar_is_not_low():
-    (line,) = pulse(latest_balance=0.25)
-
-    assert line.kind == "ok"
+    assert pulse(latest_balance=0.25) == []
 
 
-def test_an_unknown_balance_is_neither_low_nor_a_crash():
+def test_a_balance_postgres_sends_as_text_is_read():
+    (line,) = pulse(latest_balance="0.1000")
+
+    assert line.text == "Monid balance is $0.10; top up at app.monid.ai"
+
+
+def test_a_balance_that_was_not_read_is_reported():
     (line,) = pulse(latest_balance=None)
 
-    assert (line.kind, line.text) == ("ok", "Reddit Pulse ran 2026-W49")
+    assert (line.kind, line.text, line.link) == (
+        "problem",
+        "Monid balance was not read for 2026-W48",
+        "https://app.monid.ai",
+    )
 
 
-def test_a_pulse_finding_links_to_the_checker_run():
-    (line,) = pulse(latest_balance=0.1)
+@pytest.mark.parametrize("balance", ["NaN", "inf", "-Infinity", "abc", True, [1], {"value": 1}])
+def test_a_balance_that_is_not_a_finite_amount_makes_the_check_incomplete(balance):
+    with pytest.raises(job.CHECK_ERRORS):
+        pulse(latest_balance=balance)
 
-    assert line.link == job.own_run_link()
+
+@pytest.mark.parametrize("value, amount", [(3, 3.0), (0.25, 0.25), ("1.5", 1.5), (" 2 ", 2.0), ("1e1", 10.0)])
+def test_amount_of_accepts_numbers_and_numeric_text(value, amount):
+    assert job.amount_of(value) == amount
+
+
+@pytest.mark.parametrize("value", [None, False, "nan", float("inf"), "", "1,5", object()])
+def test_amount_of_refuses_anything_else(value):
+    with pytest.raises(TypeError):
+        job.amount_of(value)
+
+
+def test_a_missing_login_is_reported():
+    findings = pulse(
+        role_config=None, role_conn_limit=None, role_can_login=None, role_password_expired=None, role_db_overrides=None
+    )
+
+    assert [f.text for f in findings] == ["The Reddit Pulse database login is missing"]
+
+
+@pytest.mark.parametrize(
+    "role_config, role_conn_limit, role_db_overrides",
+    [
+        ("idle_in_transaction_session_timeout=60s", 3, 0),
+        ("idle_in_transaction_session_timeout=60s;statement_timeout=0", 3, 0),
+        ("idle_in_transaction_session_timeout=60s;statement_timeout=30s;work_mem=1GB", 3, 0),
+        ("", 3, 0),
+        ("idle_in_transaction_session_timeout=60s;statement_timeout=30s", -1, 0),
+        ("idle_in_transaction_session_timeout=60s;statement_timeout=30s", 4, 0),
+        ("idle_in_transaction_session_timeout=60s;statement_timeout=30s", 3, 1),
+    ],
+)
+def test_a_login_whose_limits_changed_is_reported(role_config, role_conn_limit, role_db_overrides):
+    findings = pulse(role_config=role_config, role_conn_limit=role_conn_limit, role_db_overrides=role_db_overrides)
+
+    assert [f.text for f in findings] == ["The Reddit Pulse database login's limits were changed"]
+
+
+def test_a_login_that_cannot_log_in_is_reported():
+    findings = pulse(role_can_login=False)
+
+    assert [(f.kind, f.text) for f in findings] == [("problem", "The Reddit Pulse database login cannot log in")]
+
+
+def test_a_login_whose_password_has_expired_is_reported():
+    findings = pulse(role_password_expired=True)
+
+    assert [(f.kind, f.text, f.link) for f in findings] == [
+        ("problem", "The Reddit Pulse database login's password has expired", job.own_run_link())
+    ]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"role_can_login": None}, {"role_can_login": "t"}, {"role_db_overrides": None}, {"role_db_overrides": -1},
+     {"role_db_overrides": True}, {"role_password_expired": None}, {"role_password_expired": "true"}],
+)
+def test_unreadable_login_columns_make_the_check_incomplete(overrides):
+    with pytest.raises(job.CHECK_ERRORS):
+        pulse(**overrides)
+
+
+def test_the_login_settings_compare_as_a_set():
+    assert pulse(role_config="statement_timeout=30s;idle_in_transaction_session_timeout=60s") == []
+
+
+def test_a_login_check_runs_even_before_the_first_week():
+    findings = pulse(
+        latest_week=None, latest_run_at=None, latest_status=None, latest_failed=None, latest_total=None,
+        latest_balance=None, role_conn_limit=4,
+    )
+
+    assert [f.text for f in findings] == [
+        "Reddit Pulse has never run",
+        "The Reddit Pulse database login's limits were changed",
+    ]
+
+
+def test_the_weekly_email_says_the_pulse_ran(world, caplog, monkeypatch):
+    monkeypatch.setenv("WEEKLY", "true")
+
+    assert run_main(caplog=caplog) == 0
+    (email,) = world.post.calls["api.resend.com"]
+    assert "Reddit Pulse ran 2026-W48" in email["html"]
 
 
 def test_a_pulse_problem_reaches_the_daily_email(world, caplog):
     world.post.answers[job.REDDIT_PULSE_QUERY] = row(
-        latest_week="2026-W49", latest_run_at="2026-11-24 15:00:00+00", latest_status="incomplete",
-        latest_failed=3, latest_total=12, latest_balance=None,
+        latest_week="2026-W48", latest_run_at="2026-11-24 15:00:00+00", latest_status="incomplete",
+        latest_failed=3, latest_total=12, latest_balance=None, role_config="statement_timeout=30s",
+        role_conn_limit=3, role_can_login=False, role_password_expired=True, role_db_overrides=0,
     )
 
     assert run_main(caplog=caplog) == 0
     body = world.post.calls["api.resend.com"][0]["html"]
     assert "Reddit Pulse" in body and "3 of 12 calls failed" in body
+    assert "Monid balance was not read for 2026-W48" in body
+    assert "The Reddit Pulse database login cannot log in" in body
+    assert "The Reddit Pulse database login&#x27;s password has expired" in body
+    assert "The Reddit Pulse database login&#x27;s limits were changed" in body
+
+
+@pytest.mark.parametrize("missing", ["role_can_login", "role_password_expired", "role_db_overrides"])
+def test_a_pulse_answer_without_the_login_columns_is_incomplete(world, caplog, missing):
+    answer = dict(healthy_answers()[job.REDDIT_PULSE_QUERY][0])
+    del answer[missing]
+    world.post.answers[job.REDDIT_PULSE_QUERY] = [answer]
+
+    assert run_main(caplog=caplog) == 1
+    body = world.post.calls["api.resend.com"][0]["html"]
+    assert "Check incomplete: Reddit Pulse history could not be read" in body
 
 
 def test_an_unreadable_pulse_table_is_incomplete(world, caplog):

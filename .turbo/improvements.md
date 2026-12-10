@@ -3964,3 +3964,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `scripts/enqueue_yesterday_games.py` `load_active_requests` (with `ACTIVE_REQUEST_COLUMNS`, `ACTIVE_STATUSES`); caller `scripts/enqueue_opponent_frontier.py` `select_targets`
 - **Why**: Two producers now use it, but it lives in one producer's script while shared readers live in `scripts/enqueue_helpers.py`. It also calls `expand_to_aliases` itself, one `team_merge_map` read per 100 ids, so the opponent-frontier re-scrape check repeats the alias expansion `select_targets` already did for every candidate (its `group` map). Move it to the helpers and let it accept an expanded map. Left out of the daily re-scrape change to keep that change off the yesterday-games script.
 - **Noted**: 2026-12-07
+
+### Use the shared DEFAULT_ALERT_EMAIL in the three alert scripts that hard-code it
+
+- **ID**: IMP-442
+- **Status**: open
+- **Type**: direct
+- **Category**: refactor
+- **Where**: `ALERT_EMAIL` in `scripts/check_stuck_signups.py`, `scripts/investigate_missing_game_requests.py` and `scripts/reconcile_stripe_subscriptions.py`; shared constant `DEFAULT_ALERT_EMAIL` in `src/utils/resend_email.py`
+- **Why**: Each sets its default with the literal `"pitchrankio@gmail.com"`, while `DEFAULT_ALERT_EMAIL` in `src/utils/resend_email.py` is what `scripts/check_scheduled_jobs.py` and `scripts/reddit_pulse/finish.py` read. A change of alert address would miss three of five senders. Import the shared constant in all three. Owner chose to note it rather than widen the Reddit Pulse PR (2026-12-09).
+- **Noted**: 2026-12-09

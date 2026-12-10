@@ -14,8 +14,10 @@ and the GitHub run history, and emails ALERT_EMAIL only when something did not d
   4. unscored games: no provider left most of the games it played over a week ago, within the last
      four weeks, without a score
   5. scrape queue: nothing is stuck in processing, and the drainer is still completing requests
-  6. Reddit Pulse: the weekly readout ran within eight days, finished every call, and left the Monid
-     balance at or above $0.25
+  6. Reddit Pulse: the weekly readout ran for the latest week due a day and a half ago and within a week
+     and a day and a half, finished every call, read the Monid balance and left it at or above $0.25,
+     and its database login is still there, can log in with a password that has not expired, and
+     keeps its own limits, with no per-database override of them
   7. scheduled jobs: every daily-or-weekly workflow had a run that did its work since its latest due
      time, allowing a day and a half for GitHub's late starts, and no run failed since the last one
      that did. So a skipped run followed within the grace by one that did its work is not reported.
@@ -53,6 +55,7 @@ import argparse
 import html
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -70,12 +73,11 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.utils.resend_email import send_email  # noqa: E402
+from src.utils.resend_email import DEFAULT_ALERT_EMAIL, send_email  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
 
-DEFAULT_ALERT_EMAIL = "pitchrankio@gmail.com"
 REPO = os.environ.get("GITHUB_REPOSITORY", "dallasheidt14/PitchRank")
 CHECKER_WORKFLOW = "scheduled-jobs-check.yml"
 
@@ -109,8 +111,15 @@ UNSCORED_MIN_AGE_DAYS = 8
 UNSCORED_MAX_AGE_DAYS = 28
 STUCK_HOURS = 6
 PENDING_STALL = timedelta(hours=2)
-REDDIT_PULSE_MAX_AGE = timedelta(days=8)
+# A week plus the grace a due Monday gets, so the age line never fires before the due-week one would.
+REDDIT_PULSE_MAX_AGE = timedelta(days=7) + GRACE
+# The Monday routine starts at 06:00 Arizona, 13:00 UTC.
+REDDIT_PULSE_DUE_HOUR_UTC = 13
+REDDIT_PULSE_WEEK = re.compile(r"[0-9]{4}-W[0-9]{2}")
+REDDIT_PULSE_ROLE_CONFIG = frozenset({"statement_timeout=30s", "idle_in_transaction_session_timeout=60s"})
+REDDIT_PULSE_ROLE_CONN_LIMIT = 3
 MONID_LOW_BALANCE_USD = 0.25
+MONID_APP = "https://app.monid.ai"
 
 FAILED = frozenset({"failure", "cancelled", "timed_out"})
 # Frequent jobs end cancelled routinely.
@@ -210,7 +219,11 @@ SELECT current_setting('transaction_read_only') AS read_only,
                   AND completed_at >= now() - interval '{STUCK_HOURS} hours') AS completed_recently
 """
 
-# No row at all leaves every column NULL, which is how a table that never ran reads.
+# No row at all leaves every week column NULL, which is how a table that never ran reads; a missing
+# login leaves every role column NULL. A login with no settings reads as an empty role_config.
+# pg_roles.rolconfig holds only the role-wide settings; ALTER ROLE ... IN DATABASE ... SET overrides
+# them from pg_db_role_setting, so those rows are counted too. A password past its VALID UNTIL time
+# refuses every login while rolcanlogin stays true; NULL or infinity never expires.
 REDDIT_PULSE_QUERY = """
 SELECT current_setting('transaction_read_only') AS read_only,
        w.week AS latest_week,
@@ -218,10 +231,22 @@ SELECT current_setting('transaction_read_only') AS read_only,
        w.status AS latest_status,
        w.failed_calls AS latest_failed,
        w.total_calls AS latest_total,
-       w.monid_balance_usd AS latest_balance
+       w.monid_balance_usd AS latest_balance,
+       r.role_config,
+       r.role_conn_limit,
+       r.role_can_login,
+       r.role_password_expired,
+       r.role_db_overrides
   FROM (SELECT 1) one
   LEFT JOIN LATERAL (SELECT week, run_at, status, failed_calls, total_calls, monid_balance_usd
                        FROM public.reddit_pulse_weeks ORDER BY run_at DESC LIMIT 1) w ON true
+  LEFT JOIN LATERAL (SELECT array_to_string(ARRAY(SELECT s FROM unnest(pr.rolconfig) s ORDER BY s), ';') AS role_config,
+                            pr.rolconnlimit AS role_conn_limit,
+                            pr.rolcanlogin AS role_can_login,
+                            COALESCE(pr.rolvaliduntil < now(), false) AS role_password_expired,
+                            (SELECT count(*) FROM pg_catalog.pg_db_role_setting d
+                              WHERE d.setrole = pr.oid AND d.setdatabase <> 0) AS role_db_overrides
+                       FROM pg_catalog.pg_roles pr WHERE pr.rolname = 'reddit_pulse') r ON true
 """
 
 ENHANCED_IMPORT = re.compile(r"scripts/import_games_enhanced\.py\s+(\"[^\"]*\"|'[^']*'|\S+)\s+([a-z0-9_]+)(?=\s|$)")
@@ -342,6 +367,19 @@ def count_of(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise TypeError("expected a count")
     return value
+
+
+def amount_of(value) -> float:
+    """A finite number, from a JSON number or the text Postgres gives a numeric."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise TypeError("expected an amount")
+    try:
+        amount = float(value)
+    except ValueError:
+        raise TypeError("expected an amount") from None
+    if not math.isfinite(amount):
+        raise TypeError("expected an amount")
+    return amount
 
 
 def records_of(value) -> list:
@@ -1009,28 +1047,66 @@ def queue_findings(row: dict, now: datetime) -> list[Finding]:
     return findings
 
 
+def reddit_pulse_due_week(now: datetime) -> str:
+    """The Arizona ISO week of the latest Monday run that is at least GRACE old."""
+    cutoff = (now - GRACE).astimezone(UTC)
+    monday = (cutoff - timedelta(days=cutoff.weekday())).replace(
+        hour=REDDIT_PULSE_DUE_HOUR_UTC, minute=0, second=0, microsecond=0
+    )
+    if monday > cutoff:
+        monday -= timedelta(days=7)
+    year, week, _ = monday.astimezone(ARIZONA).isocalendar()
+    return f"{year}-W{week:02d}"
+
+
 def reddit_pulse_findings(row: dict, now: datetime) -> list[Finding]:
     link = own_run_link()
-    if row["latest_run_at"] is None:
-        return [Finding("reddit_pulse", "Reddit Pulse has never run", "", link)]
     findings = []
-    run_at, week = ts(row["latest_run_at"]), text_of(row["latest_week"])
-    if now - run_at > REDDIT_PULSE_MAX_AGE:
-        text = f"Reddit Pulse missed this week: last readout {az_date(run_at)}"
-        findings.append(Finding("reddit_pulse", text, "", link))
-    if row["latest_status"] == "incomplete":
-        failed, total = count_of(row["latest_failed"]), count_of(row["latest_total"])
-        text = f"Reddit Pulse {week} was incomplete: {failed} of {total} calls failed"
-        findings.append(Finding("reddit_pulse", text, "", link))
-    balance = row["latest_balance"]
-    if balance is not None:
-        if isinstance(balance, bool) or not isinstance(balance, (int, float, str)):
-            raise TypeError("expected a balance")
-        balance = float(balance)
-        if balance < MONID_LOW_BALANCE_USD:
-            text = f"Monid balance is ${balance:.2f}; top up at app.monid.ai"
+    if row["latest_run_at"] is None:
+        findings.append(Finding("reddit_pulse", "Reddit Pulse has never run", "", link))
+    else:
+        run_at, week = ts(row["latest_run_at"]), text_of(row["latest_week"])
+        if not REDDIT_PULSE_WEEK.fullmatch(week):
+            raise ValueError("expected an ISO week")
+        due = reddit_pulse_due_week(now)
+        if week < due:
+            text = f"Reddit Pulse missed week {due}: last readout {az_date(run_at)}"
             findings.append(Finding("reddit_pulse", text, "", link))
-    return findings or [Finding("reddit_pulse", f"Reddit Pulse ran {week}", "", link, "ok")]
+        elif now - run_at > REDDIT_PULSE_MAX_AGE:
+            text = f"Reddit Pulse missed this week: last readout {az_date(run_at)}"
+            findings.append(Finding("reddit_pulse", text, "", link))
+        if row["latest_status"] == "incomplete":
+            failed, total = count_of(row["latest_failed"]), count_of(row["latest_total"])
+            text = f"Reddit Pulse {week} was incomplete: {failed} of {total} calls failed"
+            findings.append(Finding("reddit_pulse", text, "", link))
+        if row["latest_balance"] is None:
+            findings.append(Finding("reddit_pulse", f"Monid balance was not read for {week}", "", MONID_APP))
+        else:
+            balance = amount_of(row["latest_balance"])
+            if balance < MONID_LOW_BALANCE_USD:
+                text = f"Monid balance is ${balance:.2f}; top up at app.monid.ai"
+                findings.append(Finding("reddit_pulse", text, "", MONID_APP))
+    limit, config = row["role_conn_limit"], row["role_config"]
+    if limit is None:
+        findings.append(Finding("reddit_pulse", "The Reddit Pulse database login is missing", "", link))
+    else:
+        # rolconnlimit is -1 for no limit, so it is not a count.
+        if isinstance(limit, bool) or not isinstance(limit, int) or not isinstance(config, str):
+            raise TypeError("expected the login's settings")
+        can_login, overrides = flag_of(row["role_can_login"]), count_of(row["role_db_overrides"])
+        expired = flag_of(row["role_password_expired"])
+        if not can_login:
+            findings.append(Finding("reddit_pulse", "The Reddit Pulse database login cannot log in", "", link))
+        if expired:
+            text = "The Reddit Pulse database login's password has expired"
+            findings.append(Finding("reddit_pulse", text, "", link))
+        if (
+            set(filter(None, config.split(";"))) != REDDIT_PULSE_ROLE_CONFIG
+            or limit != REDDIT_PULSE_ROLE_CONN_LIMIT
+            or overrides
+        ):
+            findings.append(Finding("reddit_pulse", "The Reddit Pulse database login's limits were changed", "", link))
+    return findings
 
 
 def incomplete_finding(what: str, now: datetime) -> Finding:
@@ -1192,11 +1268,14 @@ def collect(now: datetime) -> list[Finding]:
             source="the Reddit Pulse history",
             columns=(
                 "latest_week", "latest_run_at", "latest_status", "latest_failed", "latest_total", "latest_balance",
+                "role_config", "role_conn_limit", "role_can_login", "role_password_expired", "role_db_overrides",
             ),
         )
-        findings += reddit_pulse_findings(row, now)
+        lines = reddit_pulse_findings(row, now)
     except CHECK_ERRORS:
         incomplete("Reddit Pulse history could not be read")
+    else:
+        findings += lines or [Finding("reddit_pulse", f"Reddit Pulse ran {row['latest_week']}", kind="ok")]
     return findings
 
 

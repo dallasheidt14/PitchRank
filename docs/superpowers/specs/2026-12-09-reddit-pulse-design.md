@@ -67,8 +67,11 @@ fast, read-only Reddit access for about a penny a week.
 - Brand rules from `docs/marketing/trend-research-routine.md` apply to anything written for the
   public (pitchrank.io, no "Glicko-2", "group" not "cohort", no fabricated features or stats).
 - The repo is public: no Reddit text, usernames or thread links in committed files.
-- Email goes through the existing helper `src/utils/resend_email.send_email` (`RESEND_API_KEY`,
-  `ALERT_EMAIL`), as `scripts/check_scheduled_jobs.py` does.
+- Email goes through `src/utils/resend_email.send_email_outcome` (`RESEND_API_KEY`, `ALERT_EMAIL`),
+  as `scripts/check_scheduled_jobs.py` does, with a per-week idempotency key so a re-run cannot send
+  it twice. It is sent from `REDDIT_PULSE_FROM_EMAIL`, an address on its own Resend-verified domain
+  (for example `alerts.pitchrank.io`). Resend scopes keys by domain, so the cloud `RESEND_API_KEY`
+  is a sending-only key restricted to that domain (owner, 2026-12-09).
 
 ## Approaches considered
 
@@ -110,11 +113,11 @@ Two modes:
   check r/SoccerParents-style communities exist before adding).
 - Searches, past 7 days: broad terms ("youth soccer", "club soccer", "youth soccer rankings",
   "travel soccer", "tryouts soccer") plus named ones (ECNL, MLS NEXT, GA, NPL, "PitchRank",
-  GotSport rankings, other ranking sites).
+  GotSport rankings, other ranking sites); the live list is `scripts/reddit_pulse/terms.py`.
 - Comments only for shortlisted threads.
 - Each week also reads an unfiltered sample of new posts so unfamiliar concerns surface; search
-  terms that return mostly irrelevant results are dropped and new recurring terms proposed in
-  the email for the owner to approve.
+  terms that return mostly irrelevant results, and new recurring terms, are proposed in the
+  email for the owner to approve (nothing is dropped automatically).
 
 **Reply opportunities:** prefer recent, active threads (still being answered) with a question
 our data can answer. Check the subreddit's rules for self-promotion before recommending. Each
@@ -130,16 +133,17 @@ Ideas the owner approves are added to `brand/blog-topics.json`.
 score — used for recurrence scoring and as the alarm marker. No raw text, usernames or links.
 Stored in Supabase (private), not in the public repo.
 
-**Database access (builder-check call):** the routine's evidence queries run read-only. Only the
-collection helper script writes, and only the week's history row; the agent never holds a key
-that can write elsewhere. Reddit text is untrusted input (it can contain prompt injection), so
-the agent must treat it as data and the write path must be narrow (a dedicated insert-only path
-for the history table, or the helper script holding the write credential).
+**Database access (builder-check call):** a dedicated `reddit_pulse` login with SELECT on the
+evidence tables and INSERT on `reddit_pulse_weeks` only. The evidence queries run read-only; only
+`finish` writes, and only the week's row. Reddit text is untrusted input (it can contain prompt
+injection), so the agent treats it as data, and the table's CHECKs and trigger refuse any row an
+honest run would not write (owner, 2026-12-09).
 
-**Alarm:** `scripts/check_scheduled_jobs.py` (daily email) gains one check: the latest Reddit
-Pulse week in the history store is no older than ~8 days; otherwise it reports "Reddit Pulse
-missed this week". It also reports a Monid balance below $0.25, and a latest week whose status
-is not complete.
+**Alarm:** `scripts/check_scheduled_jobs.py` (daily email) gains one check. It reports "Reddit
+Pulse missed week <week>" 36 hours after a Monday with no row, "missed this week" once the latest
+row is 8.5 days old, "has never run" while the table is empty, a latest week that was incomplete,
+a Monid balance that was not read or is below $0.25, and the `reddit_pulse` login missing, unable
+to log in, past its password expiry, or with its limits changed.
 
 **Failure behaviour (builder-check call):** the week's history row carries a status
 (complete / incomplete). If Monid errors or returns empty, the routine still writes the row as

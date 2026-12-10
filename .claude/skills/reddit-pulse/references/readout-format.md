@@ -20,12 +20,14 @@ The weekly email the owner reads, and the `readout.json` that carries it to `fin
 - `subject`: the week (Arizona date of its Monday) and what is inside.
 - `html`: the four sections below, then the footer. Simple tags only (`h2`, `h3`, `p`, `ul`, `li`,
   `a`, `pre`, `small`), no styles beyond what is needed. Leave out the "collection incomplete"
-  banner: `finish` adds it.
+  banner and the calls-and-spend line: `finish` adds both.
 - `topics`: every theme you saw this week, not only the ones that made the email, so later weeks
-  can score recurrence. Exactly four keys each:
-  - `label`: a paraphrase of the theme, at most 80 characters, with no username, `u/`, link or
-    `reddit.com`. Reuse last week's label word for word when it is the same theme, so recurrence
-    matches.
+  can score recurrence; `finish` refuses a list of 12,000 bytes of JSON or more (about 85 topics),
+  so merge minor themes if it gets that long. Exactly four keys each:
+  - `label`: a paraphrase of the theme, at most 80 characters, with no username, subreddit name
+    or link (`finish` refuses u/, r/ before a name, `reddit.com`, `redd.it`, /comments/, `http`,
+    `www.` and control characters such as tabs and line breaks). Reuse last week's label word for
+    word when it is the same theme, so recurrence matches.
   - `threads`, `comments`: whole numbers for the relevant threads on that theme.
   - `score`: demand this week, `threads * 5 + comments + upvotes / 10`, rounded to one decimal.
     Keep the formula fixed so weeks compare.
@@ -93,5 +95,5 @@ the short explanation that would settle it, and where on the site it belongs.
 - **Blog backlog proposals**: `brand/blog-topics.json` entries parents asked about this week (in
   the first week, every match; later, recurring ones), with the questions that would go into their
   `parent_questions`. Proposals only.
-- **Collection**: posts read, posts kept after the relevance filter, calls made and failed (including any step-5 comment and rules calls that failed), and
-  spend this week.
+- **Collection**: posts read, and posts kept after the relevance filter. Leave out calls, failures
+  and spend: `finish` appends them.
