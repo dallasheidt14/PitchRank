@@ -3982,3 +3982,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `ALERT_EMAIL` in `scripts/check_stuck_signups.py`, `scripts/investigate_missing_game_requests.py` and `scripts/reconcile_stripe_subscriptions.py`; shared constant `DEFAULT_ALERT_EMAIL` in `src/utils/resend_email.py`
 - **Why**: Each sets its default with the literal `"pitchrankio@gmail.com"`, while `DEFAULT_ALERT_EMAIL` in `src/utils/resend_email.py` is what `scripts/check_scheduled_jobs.py` and `scripts/reddit_pulse/finish.py` read. A change of alert address would miss three of five senders. Import the shared constant in all three. Owner chose to note it rather than widen the Reddit Pulse PR (2026-12-09).
 - **Noted**: 2026-12-09
+
+### Re-enable the claude-code-review PR check now that its token was rotated
+
+- **ID**: IMP-443
+- **Status**: open
+- **Type**: direct
+- **Category**: dx
+- **Where**: the commented-out `pull_request` trigger in `.github/workflows/claude-code-review.yml` (job `claude-review`)
+- **Why**: IMP-104 switched the trigger off because every run was rejected on its first model call, and left rotating `CLAUDE_CODE_OAUTH_TOKEN` as the remaining non-repo work. The owner rotated it on 2026-12-10 (`claude setup-token`, GitHub secret updated that day) for `reddit-pulse-weekly.yml`. Dispatch the review once on a PR to confirm it now passes, and ask the owner whether a non-required Claude review on every PR is wanted before uncommenting the trigger.
+- **Noted**: 2026-12-10

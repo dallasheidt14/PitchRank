@@ -949,6 +949,8 @@ EXEMPT_SCRIPTS = {
 # A script a workflow step runs, by path or as a module (python -m scripts.<name>).
 SCRIPT_IN_RUN = re.compile(r"scripts/(?:[\w-]+/)*(\w+\.py)|-m\s*scripts\.(?:\w+\.)*(\w+)")
 NOT_A_WRITER = {
+    "reddit-pulse-weekly.yml": "writes only its own reddit_pulse_weeks row through a login that can "
+    "insert nowhere else; never writes teams, states, ages or games",
     "compare-forecast-catchup.yml": "dispatches private forecast collectors and reads coverage; no team writes",
     "compare-winner-study.yml": "writes only private winner forecasts and research reports; "
     "never writes teams, states, ages or games, and publishes no rankings",

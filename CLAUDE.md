@@ -758,6 +758,7 @@ two-line edit in `.github/workflows/claude-code-review.yml`.
 | `smoke-infographics.yml` | Daily 1:17 PM UTC | Smoke-test the infographic OG routes |
 | `check-stuck-signups.yml` | Every 6 hours | Flag signups stuck mid-flow, and send a fresh set-password link at 24h and 72h to new guest buyers who never signed in |
 | `reconcile-stripe-daily.yml` | Every 6 hours | Reconcile Stripe subscriptions against `user_profiles` |
+| `reddit-pulse-weekly.yml` | Mon 1:17 PM UTC (6:17 AM Arizona) | Run the `/reddit-pulse` skill's weekly mode in a locked-down headless Claude Code session: email the owner a youth-soccer Reddit readout and record the week in `reddit_pulse_weeks`. Red when the week was not recorded. A manual run is a real run; in a week already recorded it stops before spending |
 
 **A step that exits non-zero skips every later step whose `if:` has no status function**, because
 GitHub adds `success()` to it. In a scrape-and-import workflow, a write the import does not need

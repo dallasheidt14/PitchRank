@@ -113,7 +113,7 @@ STUCK_HOURS = 6
 PENDING_STALL = timedelta(hours=2)
 # A week plus the grace a due Monday gets, so the age line never fires before the due-week one would.
 REDDIT_PULSE_MAX_AGE = timedelta(days=7) + GRACE
-# The Monday routine starts at 06:00 Arizona, 13:00 UTC.
+# The UTC hour of reddit-pulse-weekly.yml's Monday cron (13:17 UTC, 06:17 Arizona).
 REDDIT_PULSE_DUE_HOUR_UTC = 13
 REDDIT_PULSE_WEEK = re.compile(r"[0-9]{4}-W[0-9]{2}")
 REDDIT_PULSE_ROLE_CONFIG = frozenset({"statement_timeout=30s", "idle_in_transaction_session_timeout=60s"})
