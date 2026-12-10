@@ -100,15 +100,25 @@ class TournamentGame:
 def _parse_team_block(team_div: Optional[Tag]) -> tuple[Optional[str], Optional[str]]:
     if not team_div:
         return (None, None)
-    team_link = team_div.find("a", href=re.compile(r"/team/team\.aspx.*teamid=", re.IGNORECASE))
-    name_link = team_div.find("a", href=re.compile(r"schedule2?\.aspx.*team="))
+    team_link, team_url = _link(team_div, re.compile(r"/team/team\.aspx.*teamid=", re.IGNORECASE))
+    name_link, _ = _link(team_div, re.compile(r"schedule2?\.aspx.*team="))
     team_id = None
     if team_link:
-        m = _TEAMID_HREF_RE.search(team_link.get("href", "") or "")
+        m = _TEAMID_HREF_RE.search(team_url)
         if m:
             team_id = m.group(1).upper()
     name = name_link.get_text(strip=True) if name_link else None
     return (team_id, name)
+
+
+def _link(block: Tag, url_re: re.Pattern) -> tuple[Optional[Tag], str]:
+    """The first link whose ``href``, else whose ``data-nav`` (where SincSports has put team links
+    since December 2026), matches ``url_re``, with that matching URL."""
+    for attr in ("href", "data-nav"):
+        link = block.find("a", attrs={attr: url_re})
+        if link:
+            return (link, link[attr])
+    return (None, "")
 
 
 def _parse_score_col(card: Tag) -> tuple[Optional[int], Optional[int]]:
@@ -231,13 +241,9 @@ def _sched2_day_date(day: Tag, event_year: int) -> Optional[str]:
 
 
 def _sched2_event_year(soup: BeautifulSoup) -> Optional[int]:
-    """The event year from the first team link carrying it in ``href``, else the first carrying it in
-    ``data-nav``, where SincSports has put team links since December 2026."""
-    for attr in ("href", "data-nav"):
-        link = soup.find("a", attrs={attr: _SCHED2_YEAR_RE})
-        if link:
-            return int(_SCHED2_YEAR_RE.search(link[attr]).group(1))
-    return None
+    """The event year from the first team link carrying it."""
+    link, url = _link(soup, _SCHED2_YEAR_RE)
+    return int(_SCHED2_YEAR_RE.search(url).group(1)) if link else None
 
 
 def _parse_sched2_games(soup: BeautifulSoup, tournament_id: str, division_code: str) -> List[TournamentGame]:

@@ -4,11 +4,13 @@ Full club name analysis - finds BOTH caps issues AND naming variations.
 Scans every state for both genders, gives teams with no state the canonical overrides
 alone, and writes every fix as SQL.
 
-A second pass, for SincSports and PlayMetrics teams only, lists club names carrying
-age or gender text, strips a trailing tag naming the team's own state, and re-cases
-ALL-CAPS names from how each word is written across the database. It writes per team
-under --execute (not when --dry-run is also given) and reports to
-logs/club_name_provider_changes.csv and logs/club_name_review.csv.
+Two per-team passes follow. The first, for any provider, moves a team filed under an
+umbrella club (UMBRELLA_CLUB_BRANCHES) to the branch club its name opens with. The second,
+for the providers in PROVIDER_RULE_CODES only, lists club names carrying age or gender text,
+strips a trailing tag naming the team's own state, and re-cases ALL-CAPS names from how
+each word is written across the database. Both write per team under --execute (not when
+--dry-run is also given) and report to logs/club_name_provider_changes.csv; the second
+also lists names for review in logs/club_name_review.csv.
 """
 
 import csv
@@ -3303,7 +3305,38 @@ US_STATE_CODES = frozenset(STATE_CODE_TO_NAME)
 # SC is South Carolina's code too, but in a club name it abbreviates Soccer Club.
 _CLUB_ACRONYMS = frozenset(ACRONYMS) - (US_STATE_CODES - {"SC"})
 
-_OVERRIDE_OUTPUTS = frozenset(canonical for _, _, _, canonical in CLUB_CANONICAL_OVERRIDES)
+
+
+def _branch_code(code):
+    """Pattern for a team name opening with `code`, after an optional "Sporting" or "Sporting SA"."""
+    return re.compile(r"^(?:Sporting\s+(?:SA\s+)?)?" + code + r"\b", re.IGNORECASE | re.ASCII)
+
+
+# GotSport registers the North Florida Sporting branches under one parent club, "Sporting SA", and TGS
+# writes that parent into their names; the branch is only the code or place name a team name opens with.
+# The owner ruled on 2026-12-10 that Sporting SA is not Sporting Jax, so each team goes to its branch's
+# club. A name opening with none of these (BSO, the coach-named squads) stays under the parent. Keys are
+# the state and the lowercased parent club; each branch club is an output the casing passes leave alone.
+UMBRELLA_CLUB_BRANCHES = {
+    ("FL", "sporting sa"): (
+        (_branch_code("JAX"), "Sporting Jax Soccer Academy"),
+        (_branch_code("GNV"), "Sporting Gainesville Soccer Academy"),
+        (_branch_code("TLH"), "Sporting Tallahassee Soccer Academy"),
+        (_branch_code("OAK"), "Sporting Oakleaf (OAK)"),
+        (
+            re.compile(r"^(?:Sporting\s+Palm\s+Coast\b|(?:Sporting\s+(?:SA\s+)?)?PC\b)", re.IGNORECASE | re.ASCII),
+            "SPORTING PALM COAST (PC)",
+        ),
+        (re.compile(r"^Sporting\s+West\s+Florida\b", re.IGNORECASE | re.ASCII), "Sporting West Florida"),
+    ),
+}
+
+_BRANCH_OUTPUTS = frozenset(
+    (state, club) for (state, _), branches in UMBRELLA_CLUB_BRANCHES.items() for _, club in branches
+)
+_OVERRIDE_OUTPUTS = frozenset(canonical for _, _, _, canonical in CLUB_CANONICAL_OVERRIDES) | frozenset(
+    club for _, club in _BRANCH_OUTPUTS
+)
 _OVERRIDE_OUTPUTS_LOWER = frozenset(canonical.lower() for canonical in _OVERRIDE_OUTPUTS)
 
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
@@ -3470,6 +3503,9 @@ def caps_winner(variants, club_counts, state_code, vocabulary):
     """Pick the spelling a group of case variants should share, or None to leave the group alone."""
     lowered = variants[0].lower()
     for state, _, _, canonical in CLUB_CANONICAL_OVERRIDES:
+        if state == state_code and canonical.lower() == lowered:
+            return canonical
+    for state, canonical in _BRANCH_OUTPUTS:
         if state == state_code and canonical.lower() == lowered:
             return canonical
     mixed = [v for v in variants if any(c.islower() for c in v)]
@@ -3893,6 +3929,29 @@ def trailing_tag(club):
     return (m.group(1), m.group(2)) if m else None
 
 
+def apply_umbrella_branches(teams, provider_codes):
+    """Move each team filed under an umbrella club to the branch its name opens with; returns the changes."""
+    changes = []
+    for team in teams:
+        club = (team.get("club_name") or "").strip().lower()
+        branches = UMBRELLA_CLUB_BRANCHES.get(((team.get("state_code") or "").upper(), club))
+        name = (team.get("team_name") or "").lstrip()
+        branch = next((club for pattern, club in branches or () if pattern.search(name)), None)
+        if branch:
+            changes.append(
+                {
+                    "team_id_master": team["team_id_master"],
+                    "team_name": team.get("team_name"),
+                    "provider": provider_codes.get(team.get("provider_id")),
+                    "state": team.get("state_code"),
+                    "before": team["club_name"],
+                    "after": branch,
+                    "rule": "branch",
+                }
+            )
+    return changes
+
+
 def apply_provider_rules(teams, provider_codes, vocabulary):
     """Decide the SincSports/PlayMetrics-only changes over overlaid teams; returns (changes, listed)."""
     changes, listed = [], []
@@ -4130,12 +4189,18 @@ def main():
     elif args.dry_run:
         execute_fixes(client, all_fixes, dry_run=True)
 
-    # Provider pass: each write's predicate is the club the fixes above leave behind.
+    # Branch and provider passes: each write's predicate is the club the fixes above leave behind.
     overlaid = overlay_fixes(every_team, all_fixes)
+    branch_changes = apply_umbrella_branches(overlaid, provider_codes)
+    branch_of = {c["team_id_master"]: c["after"] for c in branch_changes}
+    for team in overlaid:  # overlay_fixes returned copies
+        team["club_name"] = branch_of.get(team["team_id_master"], team.get("club_name"))
     changes, provider_listed = apply_provider_rules(overlaid, provider_codes, vocabulary)
     listed.extend(provider_listed)
 
     changes.sort(key=lambda c: (c["provider"], c["state"] or "", c["before"], c["team_id_master"]))
+    branch_changes.sort(key=lambda c: (c["state"] or "", c["after"], c["team_id_master"]))
+    changes = branch_changes + changes
     review = sorted(
         (
             {
@@ -4159,7 +4224,12 @@ def main():
 
     tagged = sum(1 for c in changes if "tag" in c["rule"].split("+"))
     recased = sum(1 for c in changes if "caps" in c["rule"].split("+"))
-    print(f"\nPROVIDER RULES: {len(changes)} changes ({tagged} tag + {recased} caps); {len(review)} listed for review")
+    provider_count = len(changes) - len(branch_changes)
+    if branch_changes:
+        print(f"\nBRANCH MOVES: {len(branch_changes)} teams moved from an umbrella club to their branch club")
+    print(
+        f"\nPROVIDER RULES: {provider_count} changes ({tagged} tag + {recased} caps); {len(review)} listed for review"
+    )
     print(f"Provider rule lists: {PROVIDER_CHANGES_PATH} and {REVIEW_PATH}")
 
     if execute:

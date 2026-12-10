@@ -3983,6 +3983,14 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: Each sets its default with the literal `"pitchrankio@gmail.com"`, while `DEFAULT_ALERT_EMAIL` in `src/utils/resend_email.py` is what `scripts/check_scheduled_jobs.py` and `scripts/reddit_pulse/finish.py` read. A change of alert address would miss three of five senders. Import the shared constant in all three. Owner chose to note it rather than widen the Reddit Pulse PR (2026-12-09).
 - **Noted**: 2026-12-09
 
+### Decide what replaces the SincSports team games page, now SincVIP-only
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `src/scrapers/sincsports.py` `SincSportsScraper.scrape_team_games` / `_parse_games_from_html` (`games.aspx?teamid=`), called by `scripts/discover_u12_teams.py`; `scripts/import_sincsports_teams.py` loads the same page for `SincSportsScraper._extract_team_info` (the team header) only
+- **Why**: On 2026-12-10 a browser load of `https://soccer.sincsports.com/team/games.aspx?teamid=GAF170010A` showed no `#eventTbl` and the text "Become a SincVIP for full access to rankings, team results", so `_parse_games_from_html` returns no games ("No event table found"). The tournament schedule imports do not use this page. The gated page still shows the team header, so the import script's header read is unaffected. Decide whether `discover_u12_teams.py` is retired, moved to tournament schedule pages, or made to fail loudly when it reads zero games.
+- **Noted**: 2026-12-10
+
 ### Re-enable the claude-code-review PR check now that its token was rotated
 
 - **ID**: IMP-443
