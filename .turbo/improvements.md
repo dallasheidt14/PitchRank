@@ -3972,3 +3972,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `src/scrapers/sincsports_schedule.py` `SincSportsScheduleScraper.fetch_division_codes` and `_fetch_division_page`
 - **Why**: Both `raise_for_status` on the first response. On 2026-12-09 a live `scrape_sincsports_tournament_schedule.py --tid RUMBLEOTR --via-proxy` run stopped on its first request, a 403 from SincSports through ZenRows. The same day SincSports refused about 1 in 4 team-page loads at random through ZenRows, which `SincSportsEventsScraper.fetch_team_page` now retries (`_RETRIED_STATUSES`). Only the live `--tid` schedule path is affected; `--from-bundle` makes no requests.
 - **Noted**: 2026-12-09
+
+### Use the shared DEFAULT_ALERT_EMAIL in the three alert scripts that hard-code it
+
+- **ID**: IMP-442
+- **Status**: open
+- **Type**: direct
+- **Category**: refactor
+- **Where**: `ALERT_EMAIL` in `scripts/check_stuck_signups.py`, `scripts/investigate_missing_game_requests.py` and `scripts/reconcile_stripe_subscriptions.py`; shared constant `DEFAULT_ALERT_EMAIL` in `src/utils/resend_email.py`
+- **Why**: Each sets its default with the literal `"pitchrankio@gmail.com"`, while `DEFAULT_ALERT_EMAIL` in `src/utils/resend_email.py` is what `scripts/check_scheduled_jobs.py` and `scripts/reddit_pulse/finish.py` read. A change of alert address would miss three of five senders. Import the shared constant in all three. Owner chose to note it rather than widen the Reddit Pulse PR (2026-12-09).
+- **Noted**: 2026-12-09

@@ -49,7 +49,7 @@ SERVICE_READS = {
 }
 
 
-SERVER_ONLY_TABLES = ("team_link_audit", "team_merge_audit", "scheduled_games")
+SERVER_ONLY_TABLES = ("team_link_audit", "team_merge_audit", "scheduled_games", "reddit_pulse_weeks")
 OWNER_RUN_VIEWS = ("games_with_resolved_teams", "recent_merge_activity")
 
 # Receivers whose `.from(...)` is not a Supabase table read.

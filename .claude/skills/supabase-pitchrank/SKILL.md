@@ -1,6 +1,6 @@
 ---
 name: supabase-pitchrank
-description: Safe Supabase patterns for PitchRank - table schemas, query limits, timeouts, grants, and what NOT to do. Use when writing or reviewing a Supabase query, RPC, migration or a test double for supabase-py, tracing where a team_alias_map row came from, reading quarantine_games, bulk-updating games (including is_excluded), diagnosing a statement timeout, answering a Supabase security-advisor email such as "table publicly accessible", or uploading to or downloading from Supabase Storage (storage3) in Python, including threaded transfers and deciding which storage errors to retry.
+description: Safe Supabase patterns for PitchRank - table schemas, query limits, timeouts, grants, and what NOT to do. Use when writing or reviewing a Supabase query, RPC, migration or a test double for supabase-py, tracing where a team_alias_map row came from, reading quarantine_games, bulk-updating games (including is_excluded), diagnosing a statement timeout, answering a Supabase security-advisor email such as "table publicly accessible", connecting a dedicated Postgres login role through the pooler or guarding a table an automated session writes, or uploading to or downloading from Supabase Storage (storage3) in Python, including threaded transfers and deciding which storage errors to retry.
 ---
 
 # Supabase Safety Skill for PitchRank
@@ -30,6 +30,11 @@ instead: RLS shows them approved handles only, so a count of `needs_review`
 or `rejected` rows reads 0 with no error. `team_instagram_review_queue` refuses them outright.
 Read both with the service key. Keys live in root `.env` (or its `.env.local`
 override), both gitignored.
+
+Connect a dedicated Postgres login role (one with `LOGIN` and a password, such as `reddit_pulse`)
+through the transaction pooler as user `<role>.<project-ref>` at
+`aws-1-us-west-1.pooler.supabase.com:6543`; the `aws-0-*` pooler hosts answer "tenant or user not
+found" for this project.
 
 ## Core Tables
 
@@ -1095,7 +1100,8 @@ form.
 
 ### Smoke a migration locally before handing it over
 
-No direct Postgres connection reaches the hosted database, so DDL cannot be tried there. On the
+No connection that can run DDL reaches the hosted database (the pooler logins under Connection are
+limited roles), so DDL cannot be tried there. On the
 owner's Windows machine PostgreSQL 16 and 17 are installed under C:\Program Files\PostgreSQL\<version>\bin
 (not on PATH; no Docker, so no `supabase start`). Run a throwaway cluster in the scratchpad, never
 against the hosted project:
@@ -1155,6 +1161,39 @@ only what a reader relies on:
 - Reference the user who acted (a reviewer, an approver) as
   `<x>_user_id UUID REFERENCES auth.users (id) ON DELETE SET NULL`; a user's own rows keep
   `NOT NULL … ON DELETE CASCADE`.
+
+### Guard triggers for a login an automated session uses
+
+When a login role goes to an unattended or AI session that reads untrusted text, assume that
+session runs arbitrary SQL as the role. An ordinary role can `SET` its own session settings and
+`ALTER ROLE self SET …` (including `IN DATABASE …`), so a role-level timeout is a default, not a
+cap; it can also change its own password and create `pg_temp` objects through PUBLIC's TEMP grant.
+Put the limits in the table's CHECKs and a trigger instead, and write that trigger so session state
+cannot steer it:
+
+- Pin the function's settings in its `SET` clause: `search_path = pg_catalog, pg_temp` (list
+  `pg_temp` explicitly and last; left out, it is searched first, so a `pg_temp` type shadows an
+  unqualified name such as `::date`), `"TimeZone" = 'UTC'` (a crafted POSIX zone moves any
+  date → timestamptz cast, including the one inside `to_char(date, …)`), and
+  `standard_conforming_strings = on` (off, a backslash in a plain literal is a string escape, so a
+  regex like `'\m…'` changes meaning).
+- Format a timestamp directly (`to_char(statement_timestamp() AT TIME ZONE '<zone>', …)`) rather
+  than casting through `date`, and use `statement_timestamp()`, not `now()`, for "current" checks:
+  `now()` is the transaction's start, which a transaction held open keeps stale.
+- Bound a jsonb column by `octet_length(col::text)`. `pg_column_size` can see a compressed datum
+  arriving through `INSERT … SELECT`.
+- numeric `NaN` passes `>= 0`, and an unbounded `numeric` or a float also accepts `'Infinity'`; add
+  `col <> 'NaN'` and bound the column above.
+- To watch the role for drift, read `pg_db_role_setting` as well as `pg_roles.rolconfig` (which
+  shows only role-wide settings), plus `rolcanlogin` and `rolvaliduntil`.
+- A Python check meant to refuse what the table refuses must measure what Postgres stores: jsonb
+  prints numbers without exponents and refuses `\u0000`.
+
+Prove the trigger by executing it: an integration test that applies the migrations and inserts as
+the role, including a crafted time zone and `standard_conforming_strings = off`. A test that pins the
+function body as text passes while the trigger is bypassable.
+`supabase/migrations/20261210130000_reddit_pulse_weeks_guards.sql` and
+`tests/integration/test_reddit_pulse_guards_sql.py` are the worked example.
 
 ## Environment Variables
 
