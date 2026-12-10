@@ -155,6 +155,45 @@ class TestParseDivision:
         (g,) = parse_division(html, "ECSA", "U16M01")
         assert (g.home_name, g.away_name) == ("EDSC PANTHERS", "SWSC STALLIONS")
 
+    def test_team_id_and_name_read_from_data_nav_links(self):
+        """ROCKYTOP (Dec 2026): old-layout team links carry the URL in data-nav and have no href."""
+
+        def team(side: str, team_id: str, name: str) -> str:
+            return (
+                f"<div class='{side}'><a class='s2-team-lnk' role='link' tabindex='0'"
+                f" data-nav='/team/team.aspx?tid=ROCKYTOP&amp;year=2026&amp;teamid={team_id}'>"
+                "<div class='hora'>H:</div></a>"
+                "<a class='s2-team-lnk' role='link' tabindex='0'"
+                f" data-nav='schedule2.aspx?tid=ROCKYTOP&amp;year=2026&amp;team={team_id}&amp;div=U10F01'>"
+                f"{name}</a></div>"
+            )
+
+        html = (
+            "<div class='form-row game-row'>"
+            "<div class='col-md-3 d-cell'><span>12/6/2026</span><span>9:00 AM</span><span>#00012</span></div>"
+            f"<div class='col-md-5'>{team('hometeam', 'GAF170010A', 'GA Impact U10G Premier')}"
+            f"{team('awayteam', 'TNF170020B', 'TN Rush U10G')}</div>"
+            "</div>"
+        )
+        (g,) = parse_division(html, "ROCKYTOP", "U10F01")
+        assert (g.home_id, g.home_name) == ("GAF170010A", "GA Impact U10G Premier")
+        assert (g.away_id, g.away_name) == ("TNF170020B", "TN Rush U10G")
+
+    def test_href_team_link_wins_over_a_data_nav_one(self):
+        def team(side: str, href_id: str, nav_id: str) -> str:
+            return (
+                f"<div class='{side}'><a data-nav='/team/team.aspx?teamid={nav_id}'>H:</a>"
+                f"<a href='/team/team.aspx?teamid={href_id}'>H:</a>"
+                f"<a href='schedule2.aspx?team={href_id}'>{href_id}</a></div>"
+            )
+
+        html = (
+            "<div class='form-row game-row'><div class='col-md-3'><span>12/6/2026</span><span>#1</span></div>"
+            f"<div class='col-md-5'>{team('hometeam', 'NCM1', 'NCM9')}{team('awayteam', 'NCM2', 'NCM8')}</div></div>"
+        )
+        (g,) = parse_division(html, "T", "U12M01")
+        assert (g.home_id, g.away_id) == ("NCM1", "NCM2")
+
 
 def _sched2_page(*days: str, year: str = "2026") -> str:
     """Minimal sched2 games page carrying the event year in a team link."""
