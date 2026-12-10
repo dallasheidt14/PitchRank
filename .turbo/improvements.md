@@ -4000,3 +4000,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: the commented-out `pull_request` trigger in `.github/workflows/claude-code-review.yml` (job `claude-review`)
 - **Why**: IMP-104 switched the trigger off because every run was rejected on its first model call, and left rotating `CLAUDE_CODE_OAUTH_TOKEN` as the remaining non-repo work. The owner rotated it on 2026-12-10 (`claude setup-token`, GitHub secret updated that day) for `reddit-pulse-weekly.yml`. Dispatch the review once on a PR to confirm it now passes, and ask the owner whether a non-required Claude review on every PR is wanted before uncommenting the trigger.
 - **Noted**: 2026-12-10
+
+### Check the MLS NEXT Kitman club-state table against each club's league opponents
+
+- **ID**: IMP-444
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `club_state_or_blank` in `src/models/mlsnext_kitman_keys.py` (reads `config/mlsnext_kitman_club_states.json`), and the weekly `mlsnext-kitman-scraper.yml` run whose `games.csv` gives each squad's opponents
+- **Why**: The table is filled once (`prepare_mlsnext_kitman_club_states.py` never revisits an entry) and nothing re-checks it. "Skyline Soccer Association" sat at PA while every opponent of its U13/U14 AD squads was a Colorado or New Mexico club, so the two teams the importer created landed on the Pennsylvania board until the owner caught it on 2026-12-10. A report-only list of clubs whose table state matches none of their opponents' clubs would surface this before a team is created. Separate from IMP-434, which is about renames.
+- **Noted**: 2026-12-10
