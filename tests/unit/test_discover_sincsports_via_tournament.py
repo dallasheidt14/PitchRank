@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
+from rich.console import Console
 
 import scripts.discover_sincsports_via_tournament as driver
 from src.models.sincsports_matcher import SincSportsGameMatcher
@@ -147,6 +150,28 @@ class TestLoadBundleTeams:
             "NC",
         )
 
+    def test_team_pages_fill_the_club_a_team_state_list_lacks(self, tmp_path):
+        """RUMBLEOTR (Dec 2026): the list names the team and state; its team page names the club."""
+        path = _bundle(tmp_path, "Oct 3")
+        bundle = json.loads(path.read_text(encoding="utf-8"))
+        bundle["teamlists"][0]["html"] = (
+            "<h2>Under 09 Boys Black Division</h2><table><tr class='header'><td>Team</td><td>State</td></tr>"
+            "<tr class='tblrow'><td><a href='#' onclick=\"tlOpenTeam(this, 'NCM18002CD'); return false;\">"
+            "PISA Hurricanes 9UB</a></td><td>SC</td></tr></table>"
+        )
+        pages = json.loads((FIXTURES / "teampages_sample.json").read_text(encoding="utf-8"))
+        bundle["teampages"] = [dict(p, tid="VELOSC") for p in pages if p["teamid"] == "NCM18002CD"]
+        path.write_text(json.dumps(bundle), encoding="utf-8")
+
+        (record,) = [r for r, _ in driver.load_bundle_teams(path)]
+
+        assert (record.team_name, record.club_name, record.state_code) == (
+            "PISA Hurricanes 9UB",
+            "Pleasure Island Soccer Assn (PISA)",
+            "SC",
+        )
+        assert record.division_ages == (9, 9)
+
     def test_team_list_for_an_event_without_games_stops(self, tmp_path):
         path = _bundle(tmp_path, "Oct 3")
         bundle = json.loads(path.read_text(encoding="utf-8"))
@@ -264,6 +289,118 @@ class TestDryRun:
         assert driver.main() == 0
         (matcher,) = _FakeMatcher.instances
         assert [(m["provider_team_id"], m["age_group"]) for m in matcher.matched] == [("NCM15006D6", "u12")]
+
+    def _patch_driver(self, monkeypatch, tmp_path, argv, scraper=None):
+        """Stub the database and matcher; returns the console's output buffer, wide enough to keep table rows whole."""
+        _FakeMatcher.instances = []
+        out = io.StringIO()
+        monkeypatch.setattr(driver, "console", Console(file=out, width=400))
+        monkeypatch.setattr(driver, "_soccer_season_year", lambda today=None: SEASON)
+        monkeypatch.setenv("SUPABASE_URL", "http://supabase.test")
+        monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-role")
+        monkeypatch.setattr(driver, "EXPORTS_DIR", tmp_path / "exports")
+        monkeypatch.setattr(driver, "create_client", lambda url, key: _Db())
+        monkeypatch.setattr(driver, "ensure_provider_exists", lambda supabase, dry_run: "pid")
+        monkeypatch.setattr(driver, "bulk_existing_aliases", lambda supabase, pid, ids: {})
+        monkeypatch.setattr(driver, "SincSportsGameMatcher", _FakeMatcher)
+        if scraper is not None:
+            monkeypatch.setattr(driver, "SincSportsEventsScraper", scraper)
+        monkeypatch.setattr(sys, "argv", ["discover_sincsports_via_tournament.py", *argv, "--dry-run"])
+        return out
+
+    def _run_tid(self, monkeypatch, tmp_path, listed, pages):
+        """Run ``--tid RUMBLEOTR``; ``pages`` maps a team id to its page record, or to the error its load raises."""
+        fetched_pages = []
+
+        class _Scraper:
+            def fetch_teamlist(self, tid, include_ages=None):
+                return listed
+
+            def fetch_team_page(self, tid, teamid):
+                fetched_pages.append((tid, teamid))
+                page = pages[teamid]
+                if isinstance(page, Exception):
+                    raise page
+                return page
+
+        out = self._patch_driver(monkeypatch, tmp_path, ["--tid", "RUMBLEOTR"], _Scraper)
+        assert driver.main() == 0
+        (matcher,) = _FakeMatcher.instances
+        return {m["provider_team_id"]: m for m in matcher.matched}, fetched_pages, out.getvalue()
+
+    @staticmethod
+    def _held_rows(output: str) -> dict:
+        """Each held team's id and the reason its table row gives."""
+        rows = {}
+        for line in output.splitlines():
+            cells = [cell.strip() for cell in line.split("│")]
+            if len(cells) == 6 and cells[1] and cells[1] != "Team id":
+                rows[cells[1]] = cells[4]
+        return rows
+
+    def test_tid_fetch_takes_a_team_state_lists_club_from_the_team_page(self, monkeypatch, tmp_path):
+        """A Team | State list names no club, so only the team page does."""
+        listed = [
+            TeamRecord("ALM1", "Baldwin Rush 12/13B Blue", None, "u14", "Male", "AL", (14, 14)),
+            TeamRecord("ALM2", "Opelika Crush 12/13 Boys", "Opelika Crush SC", "u14", "Male", "AL", (14, 14)),
+        ]
+        page = TeamRecord("ALM1", "Baldwin Rush 12/13B Blue", "Baldwin County Rush", "u14", "Male", "AL")
+
+        matched, fetched_pages, _ = self._run_tid(monkeypatch, tmp_path, listed, {"ALM1": page})
+
+        assert fetched_pages == [("RUMBLEOTR", "ALM1")]
+        assert matched["ALM1"]["club_name"] == "Baldwin County Rush"
+        assert matched["ALM2"]["club_name"] == "Opelika Crush SC"
+
+    def test_tid_fetch_takes_only_the_missing_state_from_the_team_page(self, monkeypatch, tmp_path):
+        """A row that names its club but leaves State blank keeps its own club and takes the page's state."""
+        listed = [TeamRecord("ALM1", "Baldwin Rush 12/13B Blue", "Baldwin Rush", "u14", "Male", None, (14, 14))]
+        page = TeamRecord("ALM1", "Baldwin Rush 12/13B Blue", "Baldwin County Rush", "u14", "Male", "AL")
+
+        matched, fetched_pages, _ = self._run_tid(monkeypatch, tmp_path, listed, {"ALM1": page})
+
+        assert fetched_pages == [("RUMBLEOTR", "ALM1")]
+        assert (matched["ALM1"]["club_name"], matched["ALM1"]["state_code"]) == ("Baldwin Rush", "AL")
+
+    def test_tid_fetch_loads_no_page_for_a_team_below_the_boards(self, monkeypatch, tmp_path):
+        """An Under 7 team is dropped whatever its club, so its page is not worth a proxy request."""
+        listed = [TeamRecord("ALM7", "Auburn Strikes U7 Black", None, "u7", "Male", "AL", (7, 7))]
+
+        matched, fetched_pages, output = self._run_tid(monkeypatch, tmp_path, listed, {})
+
+        assert (matched, fetched_pages) == ({}, [])
+        assert self._held_rows(output) == {}
+
+    def test_tid_fetch_holds_a_team_whose_page_fails_or_names_no_club(self, monkeypatch, tmp_path):
+        listed = [
+            TeamRecord("ALM1", "Baldwin Rush 12/13B Blue", None, "u14", "Male", "AL", (14, 14)),
+            TeamRecord("ALM3", "Dothan Shockers 2013", None, "u14", "Male", "AL", (14, 14)),
+        ]
+        pages = {"ALM1": requests.HTTPError("403 Client Error: Forbidden"), "ALM3": None}
+
+        matched, fetched_pages, output = self._run_tid(monkeypatch, tmp_path, listed, pages)
+
+        assert matched == {}
+        assert fetched_pages == [("RUMBLEOTR", "ALM1"), ("RUMBLEOTR", "ALM3")]
+        assert self._held_rows(output) == {"ALM1": driver.NO_CLUB, "ALM3": driver.NO_CLUB}
+
+    def test_bundle_team_without_a_club_is_held(self, monkeypatch, tmp_path):
+        """A Team | State list row whose team page was not captured has no club to create with."""
+        path = _bundle(tmp_path, "Oct 3")
+        bundle = json.loads(path.read_text(encoding="utf-8"))
+        bundle["teamlists"][0]["html"] = (
+            "<h2>Under 13 Boys</h2><table><tr class='header'><td>Team</td><td>State</td></tr>"
+            "<tr class='tblrow'><td><a href='#' onclick=\"tlOpenTeam(this, 'NCM1300A73'); return false;\">"
+            "VA Velocity FC N1 B2012/13 Academy</a></td><td>NC</td></tr></table>"
+        )
+        bundle["teampages"] = []
+        path.write_text(json.dumps(bundle), encoding="utf-8")
+        out = self._patch_driver(monkeypatch, tmp_path, ["--from-bundle", str(path)])
+
+        assert driver.main() == 0
+        (matcher,) = _FakeMatcher.instances
+        assert matcher.matched == []
+        assert self._held_rows(out.getvalue()) == {"NCM1300A73": driver.NO_CLUB}
 
 
 class _Query:

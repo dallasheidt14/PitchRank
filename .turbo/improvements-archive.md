@@ -2164,3 +2164,13 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-11-30
 - **Update (2026-12-04)**: `find_topup_teams` (`20261205120000`) now also admits a team we last scraped ourselves before the cutoff once a sighting is more than a day newer than that scrape, and never while any own `team_scrape_log` attempt since the cutoff is logged (owner, 2026-12-04). Teams with no own scrape keep the old rule. The drainers log which picks only this rule admitted, for the re-measure about 2026-12-12.
 - **Refs**: branch `feat/queue-catchup`
+
+### Stop the live SincSports team-list fetch creating club-less teams from Team | State lists
+
+- **Status**: done
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `scripts/discover_sincsports_via_tournament.py` `main` (the live `fetch_teamlist` branch); `SincSportsEventsScraper.parse_teamlist` in `src/scrapers/sincsports_events.py`
+- **Why**: Since December 2026 SincSports team lists carry only Team | State (RUMBLEOTR, verified 2026-12-09). The `--from-bundle` path fills the missing club from captured team pages in `load_bundle_teams`, but the live `--tid` path fetches no team pages, so its records reach the matcher with `club_name` None and an unmatched team would be created with no club. Fetch the team page for each club-less record in the live path, or hold those records.
+- **Noted**: 2026-12-09
+- **Refs**: branch `fix/sincsports-live-club-names`

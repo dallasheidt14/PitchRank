@@ -555,10 +555,11 @@ folder that already exists. Per-team game histories are gated behind SincVIP.
 ### Tournament teams: link before importing games
 
 Game records carry no club, state or per-team age, so the game import can link a team only by
-its SincSports id; an unlinked team's games would import one-sided. A `divisions` capture also
-saves the event's `teamlist.aspx` and, for every scheduled team that list gives no club and state
-for, the team's own page header. A host can hide the list's Club and State columns or publish no
-list at all; the header names the club and links `sicClub.aspx?id=NC337` or `?id=NCB54`, whose
+its SincSports id; an unlinked team would be created by the game importer with its team name as
+its club. A `divisions` capture also saves the event's `teamlist.aspx` and, for every scheduled
+team that list gives no club and state for, the team's own page header. Since December 2026 every
+team list shows only Team | State (and a host can publish no list at all), so the club is on the
+team page alone; the header names the club and links `sicClub.aspx?id=NC337` or `?id=NCB54`, whose
 first two letters are the state. So link teams first:
 
 1. `python scripts/discover_sincsports_via_tournament.py --from-bundle <bundle> --dry-run`, then
@@ -572,8 +573,8 @@ first two letters are the state. So link teams first:
    instead has timed out. The RPC raises a JSON serialization error even when it commits, so read
    `"success": true` from the error text as `scripts/apply_vetted_team_merges.py` does.
 2. `python scripts/scrape_sincsports_tournament_schedule.py --from-bundle <bundle> --dry-run`.
-   With a bundle it checks links by default (`--no-check-aliases` turns that off) and lists any
-   team still unlinked instead of importing its games.
+   It checks links by default on both `--from-bundle` and `--tid` (`--no-check-aliases` turns
+   that off) and lists any team still unlinked instead of importing its games.
 
 A team's age comes from its own name only, on both `--from-bundle` and `--tid`. A bundle reads the
 name against its event's season, taken from the event's game dates; `--tid` has no game dates, so it
@@ -582,6 +583,13 @@ up: `13U`, `9UB`, `UN16B` and `Under 12G` are U-ages, and a bare year is a birth
 `'10`). A U-age wins over a bare year (`14 (12U)` is U12). A name stating no age, two conflicting
 U-ages or bands, or an odd year span is held for review rather than created. The SincSports team id does not
 settle an age either: its digits track the age a team registered under, not its birth year.
+
+`--tid` loads the page of each team its list gives no club or state for, once its age keeps it,
+so no page load is spent on a team that would be dropped. It retries a 403, 422 or 429, up to
+`SINCSPORTS_MAX_RETRIES` attempts in all, `SINCSPORTS_RETRY_DELAY` seconds apart: SincSports
+refuses page loads at random even through ZenRows (about one in four on RUMBLEOTR, 2026-12-09),
+and ZenRows answers a load it could not complete with a 422. On both paths a team that neither
+the list nor its page names a club for is held, never created club-less.
 
 Games already imported for the same event under a longer competition name are renamed in place
 with a plain update of `competition`: `prevent_game_updates` lets a locked game change any column

@@ -2,7 +2,7 @@
 
 Parses `teamlist.aspx?tid=X&tab=6&sub=0` — a single HTML page listing every
 team participating in a tournament, grouped into per-division tables with
-``Team | Club | State`` columns. Complementary to
+``Team | Club | State`` (Dec 2026 layout: ``Team | State``) columns. Complementary to
 ``src/scrapers/sincsports_clubs.py`` (which uses the clubs directory search);
 empirically the teamlist page surfaces teams the clubs search misses.
 
@@ -14,8 +14,9 @@ clubs search is missing 99% of teams registered for this one tournament.
 **Wire format** — a regular HTML page, not the EO callback envelope the
 clubs search uses. The ``provider_team_id`` is embedded in the anchor's
 ``onclick="eo_Callback('cpTeamSummary', 'ILF17086'); return false;"``
-attribute (second callback argument), or, in the newer ``tl-div-card``
-layout, in its ``href`` (``/team/team.aspx?tid=X&teamid=NCM1300A73``). Age +
+attribute (second callback argument), in the ``tl-div-card`` layout's ``href``
+(``/team/team.aspx?tid=X&teamid=NCM1300A73``), or, in the Dec 2026 layout, in a
+``tlOpenTeam(this, 'ALM200001E')`` onclick. Age +
 gender come from the division heading text immediately preceding each table:
 
 - ``"Under 14 Girls First Division"`` → ``u14``, ``"Female"``
@@ -41,14 +42,22 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://soccer.sincsports.com"
 TEAMLIST_PATH = "/teamlist.aspx"
+TEAM_PAGE_PATH = "/team/team.aspx"
+# A team page SincSports refused at random, even through ZenRows (403), throttled (429),
+# or ZenRows could not complete (422).
+_RETRIED_STATUSES = (403, 422, 429)
 
 # `onclick="eo_Callback('cpTeamSummary', 'ILF17086'); return false;"` → "ILF17086"
 _TEAMID_RE = re.compile(
     r"eo_Callback\(\s*['\"]cpTeamSummary['\"]\s*,\s*['\"]([A-Z0-9]+)['\"]",
     re.IGNORECASE,
 )
+# `onclick="tlOpenTeam(this, 'ALM200001E'); return false;"` → "ALM200001E" (Dec 2026 layout)
+_TLOPENTEAM_RE = re.compile(r"tlOpenTeam\(\s*this\s*,\s*['\"]([A-Z0-9]+)['\"]", re.IGNORECASE)
 # `href='/team/team.aspx?tid=VELOSC&year=2026&teamid=NCM1300A73'` → "NCM1300A73"
 _TEAMID_HREF_RE = re.compile(r"[?&]teamid=([A-Z0-9]+)", re.IGNORECASE)
+# The Dec 2026 layout has no Club column.
+_TEAMLIST_HEADERS = (["Team", "Club", "State"], ["Team", "State"])
 
 # "Under 14 Girls First Division" → (14, None, "Girls"). Also matches the compact
 # birth-year form some tournaments use, e.g. "2016 - U10 Girls Mendota 7v7"
@@ -85,7 +94,7 @@ from src.scrapers._age_normalization import normalize_age as _normalize_age  # n
 
 
 class SincSportsEventsScraper:
-    """Scraper for tournament team lists (``teamlist.aspx``).
+    """Scraper for tournament team lists (``teamlist.aspx``) and team pages (``team/team.aspx``).
 
     Reuses ``SincSportsClubsScraper``'s HTTP session (UA, retry adapter,
     throttle env vars) so both scrapers share the SINCSPORTS_* knobs and
@@ -109,6 +118,8 @@ class SincSportsEventsScraper:
         self.delay_min: float = self._http.delay_min
         self.delay_max: float = self._http.delay_max
         self.timeout: int = self._http.timeout
+        self.max_retries: int = self._http.max_retries
+        self.retry_delay: float = self._http.retry_delay
         self.errors: List[dict] = []
 
     def fetch_teamlist(
@@ -131,6 +142,24 @@ class SincSportsEventsScraper:
         time.sleep(random.uniform(self.delay_min, self.delay_max))
         return self.parse_teamlist(resp.text, include_ages=include_ages)
 
+    def fetch_team_page(self, tid: str, teamid: str) -> Optional[TeamRecord]:
+        """Fetch one team's page in a tournament and return its header as a ``TeamRecord``, else None.
+
+        A load answered with one of ``_RETRIED_STATUSES`` is tried up to ``max_retries``
+        times in all, ``retry_delay`` apart. Any other error, and the last refusal, is raised.
+        """
+        url = f"{BASE_URL}{TEAM_PAGE_PATH}?teamid={teamid}&sinc=N&tid={tid}"
+        logger.info(f"Fetching team page: {url}")
+        for attempt in range(1, self.max_retries + 1):
+            resp = self.session.get(url, timeout=self.timeout)
+            if resp.status_code not in _RETRIED_STATUSES or attempt == self.max_retries:
+                break
+            logger.warning(f"HTTP {resp.status_code} for team page {teamid} on attempt {attempt}/{self.max_retries}")
+            time.sleep(self.retry_delay)
+        resp.raise_for_status()
+        time.sleep(random.uniform(self.delay_min, self.delay_max))
+        return self.parse_team_page(teamid, resp.text)
+
     @staticmethod
     def parse_teamlist(
         html: str,
@@ -152,8 +181,10 @@ class SincSportsEventsScraper:
             if not first_row:
                 continue
             header_cells = [c.get_text(strip=True) for c in first_row.find_all(["th", "td"])]
-            if header_cells != ["Team", "Club", "State"]:
+            if header_cells not in _TEAMLIST_HEADERS:
                 continue
+            club_col = header_cells.index("Club") if "Club" in header_cells else None
+            state_col = header_cells.index("State")
 
             heading_el = table.find_previous(["h1", "h2", "h3", "h4"])
             if not heading_el:
@@ -172,7 +203,7 @@ class SincSportsEventsScraper:
 
             for tr in table.find_all("tr")[1:]:
                 cells = tr.find_all(["th", "td"])
-                if len(cells) < 3:
+                if len(cells) < len(header_cells):
                     continue
                 anchor = cells[0].find("a")
                 if not anchor:
@@ -181,14 +212,18 @@ class SincSportsEventsScraper:
                 if not team_name:
                     continue
                 onclick = anchor.get("onclick", "") or ""
-                id_match = _TEAMID_RE.search(onclick) or _TEAMID_HREF_RE.search(anchor.get("href", "") or "")
+                id_match = (
+                    _TEAMID_RE.search(onclick)
+                    or _TLOPENTEAM_RE.search(onclick)
+                    or _TEAMID_HREF_RE.search(anchor.get("href", "") or "")
+                )
                 if not id_match:
                     continue
                 provider_team_id = id_match.group(1).upper()
                 if provider_team_id in seen:
                     continue
-                club_name = cells[1].get_text(strip=True) or None
-                state_code = cells[2].get_text(strip=True) or None
+                club_name = (cells[club_col].get_text(strip=True) or None) if club_col is not None else None
+                state_code = cells[state_col].get_text(strip=True) or None
                 seen[provider_team_id] = TeamRecord(
                     provider_team_id=provider_team_id,
                     team_name=team_name,
