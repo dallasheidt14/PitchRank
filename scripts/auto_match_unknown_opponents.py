@@ -24,8 +24,9 @@ import csv
 import os
 import sys
 import time
+from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -50,8 +51,15 @@ from find_queue_matches import (
 from src.utils.age_group import normalize_age_group
 from src.utils.gotsport_team_details import TeamDetailsPacer
 from src.utils.placeholder_team_names import PLACEHOLDER_TEAM_NAME
+from src.utils.provider_ids import is_blank_provider_id
+from src.utils.second_squad_guard import second_squad_block
 from src.utils.team_association_map import to_state_code
 from src.utils.team_name_utils import squad_labels_differ, u19_shared_year_ambiguous
+
+# A report row's block_reason: the second-squad rule that refused or held its id.
+SECOND_SQUAD = "second_squad"
+SECOND_SQUAD_SAME_RUN = "second_squad_same_run"
+SECOND_SQUAD_CHECK_FAILED = "second_squad_check_failed"
 
 
 def _execute_with_retry(query_func, max_retries: int = 3, base_delay: float = 1.0):
@@ -272,6 +280,15 @@ def fetch_candidates(
     return candidates
 
 
+def guarded_row(provider_id: str, unknown_provider_team_id: str, guard_provider_id: Optional[str]) -> bool:
+    """Whether the second-squad check covers a row."""
+    return (
+        bool(guard_provider_id)
+        and provider_id == guard_provider_id
+        and not is_blank_provider_id(unknown_provider_team_id)
+    )
+
+
 def match_row(
     row: Dict[str, str],
     supabase,
@@ -281,7 +298,12 @@ def match_row(
     auto_threshold: float,
     review_threshold: float,
     candidate_cache: Dict[Tuple, List[Dict]],
+    provider_id: str = "",
+    guard_provider_id: Optional[str] = None,
+    decision_day: Optional[date] = None,
 ) -> Dict[str, object]:
+    """Classify one export row. A row of `guard_provider_id` is not proposed for a team that
+    is playing this season, as of `decision_day`, under another id of that provider."""
     profile = build_unknown_profile(row, resolver)
 
     if has_protected_division(profile.team_name):
@@ -291,6 +313,7 @@ def match_row(
             "best_match": None,
             "profile": profile,
             "candidate_count": 0,
+            "block_reason": "",
         }
 
     candidates = fetch_candidates(
@@ -329,13 +352,72 @@ def match_row(
     if action == "auto_link" and u19_shared_year_ambiguous(profile.team_name, best["team_name"], best["age_group"]):
         action = "review"
 
+    block_reason = ""
+    unknown_pid = (row.get("unknown_provider_team_id") or "").strip()
+    if action == "auto_link" and guarded_row(provider_id, unknown_pid, guard_provider_id):
+        # no_match, not the next-best candidate: a team already playing under another id is
+        # this squad's best match, so the id is its own team, which discovery creates.
+        try:
+            other_id = second_squad_block(
+                supabase,
+                best["team_id_master"],
+                provider_id,
+                unknown_pid,
+                decision_day,
+                execute=_execute_with_retry,
+            )
+        except Exception as exc:
+            # Held, not linked: the next run's export proposes the id again.
+            print(f"  Second-squad check could not run ({type(exc).__name__}); row held for the next run")
+            action, block_reason = "review", SECOND_SQUAD_CHECK_FAILED
+        else:
+            if other_id:
+                action, block_reason = "no_match", SECOND_SQUAD
+
     return {
         "action": action,
         "best_score": best_score,
         "best_match": best,
         "profile": profile,
         "candidate_count": len(candidates),
+        "block_reason": block_reason,
     }
+
+
+def settle_second_squads(report_rows: List[Dict[str, object]], guard_provider_id: str) -> None:
+    """Give each id the second-squad check refused or held one answer across its report rows.
+
+    The export writes a row per id per missing side, and a field the provider left blank is
+    borrowed from each row's own known opponent, so an id's rows can reach different teams.
+    Due diligence reads the auto_link rows and discovery the no_match rows, so a refusal on
+    one row would not otherwise stop the id being linked, or given a team, through another.
+    """
+    rows = [r for r in report_rows if guarded_row(r["provider_id"], r["unknown_provider_team_id"], guard_provider_id)]
+
+    # Neither id's games are filed under the team yet, so the per-row check cannot see the
+    # other, and at most one of them is that team's own new id, so each is refused. A row
+    # whose check could not run is still a proposal for its team.
+    proposed_for = defaultdict(set)
+    for r in rows:
+        if r["action"] == "auto_link" or r["block_reason"] == SECOND_SQUAD_CHECK_FAILED:
+            proposed_for[r["matched_team_id_master"]].add(r["unknown_provider_team_id"])
+    for r in rows:
+        if r["action"] == "auto_link" and len(proposed_for[r["matched_team_id_master"]]) > 1:
+            r["action"], r["block_reason"] = "no_match", SECOND_SQUAD_SAME_RUN
+
+    rows_of = defaultdict(list)
+    for r in rows:
+        rows_of[r["unknown_provider_team_id"]].append(r)
+    for id_rows in rows_of.values():
+        reasons = [r["block_reason"] for r in id_rows if r["block_reason"]]
+        if SECOND_SQUAD_CHECK_FAILED in reasons:
+            # review on every row, a plain no_match included, or discovery would create the team.
+            for r in id_rows:
+                r["action"], r["block_reason"] = "review", SECOND_SQUAD_CHECK_FAILED
+        elif reasons:
+            for r in id_rows:
+                if r["action"] == "auto_link":
+                    r["action"], r["block_reason"] = "no_match", reasons[0]
 
 
 def execute_auto_link(
@@ -392,7 +474,6 @@ def execute_auto_link(
                 .eq("provider_id", provider_id)
                 .eq("home_provider_id", unknown_provider_team_id)
                 .is_("home_team_master_id", "null")
-                .select("id")
                 .execute()
             )
         )
@@ -404,7 +485,6 @@ def execute_auto_link(
                 .eq("provider_id", provider_id)
                 .eq("away_provider_id", unknown_provider_team_id)
                 .is_("away_team_master_id", "null")
-                .select("id")
                 .execute()
             )
         )
@@ -440,6 +520,9 @@ def main() -> None:
 
     providers = _execute_with_retry(lambda: supabase.table("providers").select("id,code,name").execute()).data or []
     code_to_id = {p["code"]: p["id"] for p in providers}
+    guard_provider_id = code_to_id.get("gotsport")
+    if not guard_provider_id:
+        raise ValueError("providers has no gotsport row, so the second-squad check cannot run")
 
     provider_filter = args.provider.lower() if args.provider else None
     if provider_filter and provider_filter not in code_to_id:
@@ -457,6 +540,7 @@ def main() -> None:
 
     resolver = GotSportResolver() if args.resolve_gotsport_details else None
     candidate_cache: Dict[Tuple, List[Dict]] = {}
+    decision_day = date.today()
 
     report_rows: List[Dict[str, object]] = []
     stats = {
@@ -485,6 +569,9 @@ def main() -> None:
             auto_threshold=args.auto_threshold,
             review_threshold=args.review_threshold,
             candidate_cache=candidate_cache,
+            provider_id=provider_id,
+            guard_provider_id=guard_provider_id,
+            decision_day=decision_day,
         )
 
         action = result["action"]
@@ -549,11 +636,18 @@ def main() -> None:
                 "matched_team_state": best_match["state_code"] if best_match else "",
                 "execute_status": exec_status,
                 "games_backfilled": updated_rows,
+                "block_reason": result["block_reason"],
             }
         )
 
         if idx % 200 == 0:
             print(f"Processed {idx}/{len(rows)} rows...")
+
+    # Under --execute each row was acted on as it was decided, so the report stands as it is.
+    if not args.execute:
+        settle_second_squads(report_rows, guard_provider_id)
+        for action in ("auto_link", "review", "no_match"):
+            stats[action] = sum(r["action"] == action for r in report_rows)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_path = Path(args.output or f"data/exports/unknown_opponent_match_report_{timestamp}.csv")
@@ -587,6 +681,20 @@ def main() -> None:
             f"-> {row['matched_team_name']} ({row['matched_team_id_master']}) "
             f"score={row['best_score']}"
         )
+
+    # Printed last, as counts: a log missing either line means the script did not finish.
+    blocked = len(
+        {
+            r["unknown_provider_team_id"]
+            for r in report_rows
+            if r["block_reason"] in (SECOND_SQUAD, SECOND_SQUAD_SAME_RUN)
+        }
+    )
+    check_failed = len(
+        {r["unknown_provider_team_id"] for r in report_rows if r["block_reason"] == SECOND_SQUAD_CHECK_FAILED}
+    )
+    print(f"SECOND_SQUAD_BLOCKED={blocked}")
+    print(f"SECOND_SQUAD_CHECK_FAILED={check_failed}")
 
 
 if __name__ == "__main__":

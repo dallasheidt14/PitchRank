@@ -1570,6 +1570,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `src/models/game_matcher.py` `GameHistoryMatcher._match_team` (writes `match_method="fuzzy_auto"` aliases)
 - **Why**: The California Doorway D run on 2026-09-30 found team rows holding a second squad's provider id through a fuzzy auto-link, so one row plays different opponents on the same days (HB U13 White, alias 707685, linked 2026-09-29; Beach FC ECNL RL B2010/11 Black holding a Virginia-coded SincSports id, linked 2026-09-13). Each such row blocks merges and misattributes games, and the California fix lists were dominated by this shape. Reported by reviewers; which matcher wrote each alias is unverified.
 - **Noted**: 2026-09-30
+- **Update (2026-12-10)**: `scripts/audit_second_squad_links.py` counts 694 automatic second-id GotSport links since 2026-08-01. 8 carry a confidence below 1.0, which is what the importer's `_create_alias`, the event intake and the match step's own `--execute` write, and none of the 8 has the two ids on different opponents on one day. The other 686 carry 1.0, which the unknown-opponent job's write step and the dashboard's Approve & Link store. That job's match step now refuses such a link when another GotSport id on the team has a scored game this season; the replay says that would have stopped 314 of the 694 (branch `fix/unknown-opponent-second-squad-guard`). The importer's `_match_team`, this entry's Where, has no such check.
 
 ### Decide whether league-only Pre-ECNL and ECNL rows should pair in the squad-key scanner
 
@@ -2408,6 +2409,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `src/utils/team_name_utils.py` `squad_labels_differ` / `_squad_reading`
 - **Why**: The squad check from IMP-368 (#1324) reads a label only after a birth year, so names carrying only a U-age are left to `score_team_pair`: `squad_labels_differ("Cincy SC U12 Elite", "Cincy SC U12 Premier", ...)` returns False where the B2014 spelling returns True (checked 2026-10-17). The scorer can rate such a pair 1.0, so the unknown-opponent job can still auto-link two squads of one U-age. Count such pairs in the saved Tuesday aggregates and the approved merges before extending it.
 - **Noted**: 2026-10-17
+- **Update (2026-12-10)**: A U-age anchor in `_squad_reading` (read the label after the first U-age when the name states no birth year) was probed in memory and not shipped. It made `… U8 Boys Navy I` / `… 2016 Boys Navy II` and `Cincy SC U12 Elite` / `… Premier` read as two squads with the 174 tests in `test_auto_match_squad_words.py` and `test_birth_years_guard.py` passing. It also refused same-squad pairs where one side adds a word after the age (a coach's name, Grey against Gray, an accented name, a spaced range such as `U18 / 19`), and still missed squads written before the age (`Navy I U12` against `Navy II U12`). A retry can reuse `age_token_span` and `_UAGE_RUN`, which already read whole U-age ranges. The owner kept this check out of the second-squad change that day. A name check could catch some links the second-squad guard cannot, those made before the team has a scored GotSport game this season: 39 of the guard's 45 missed clashing links since 2026-08-01 were made in August and September.
 
 ### Stop the age review counting tournament flights as league division reads
 
@@ -2827,14 +2829,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: reliability
 - **Where**: `normalize_team_name` in `scripts/normalize_team_names.py` (its docstring: "Gender words stripped EVERYWHERE (B/G in age tokens normalized, standalone words removed)")
 - **Why**: Rewriting `17G`/`18B` to `2017`/`2018` deletes the only gender marker many names carry, so every name-based gender check (`src/utils/team_gender.name_gender`, the weekly gate) goes blind to the row. On 2026-11-10, 33 Texas rows stored the wrong gender while `team_name_original` still held the letter (`FC Dallas Garcia 17G` -> `FC Dallas Garcia 2017`, stored Male, all 15 opponents girls).
-- **Noted**: 2026-11-10
-
-### Stop the unknown-opponent job attaching one rec league's teams to one row
-
-- **Type**: investigate
-- **Category**: reliability
-- **Where**: the matching in `scripts/auto_match_unknown_opponents.py` (and the export it reads, `scripts/export_unknown_opponents.py`), run by `unknown-opponent-hygiene-weekly.yml`
-- **Why**: On 2026-11-10, 93 Texas rows held other teams' GotSport records and played themselves (197 games); 196 of the 251 aliases involved were created on Tuesdays, the job's only day then. Small rec leagues reuse generic names, so one row ended up holding `Aces`, `Mustangs`, `Diablos`, `Mambas` and `MP Cowboys`. A check that refuses a link when the candidate record has played the row's own record (or another record on it) would have stopped each one. 84 rows were split by hand; the cause is inferred from link timestamps, not traced in code.
 - **Noted**: 2026-11-10
 
 ### Ship a batch runner for fused-row splits with the splitting skill
@@ -3289,14 +3283,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: Any one club page naming another season stops the whole weekly run. The script then exits 0 ("Nothing registered or imported until it rolls over"), and in season only the workflow's zero-games check turns the run red. A club with no teams in a new term keeps showing its last one (2026-11-18: Goros FC on "Fall 2026 Teams" beside 119 clubs on Spring 2027, the same season, so harmless then); a page still on "Spring 2026 Teams" after Aug 1 names last season. The 10-12, 10-19 and 11-09 `yssl-scraper.yml` runs stopped on "yssl.org lists the 2025 season's teams" (logs checked; 10-26 and 11-02 also failed, unchecked), and no YSSL game was stored after 2026-10-11. That a straggler page caused those stops is inferred: the pages have since changed. Leave out a page of another season and judge by the latest term listed, as the `--archive` branch of `collect_league` does.
 - **Noted**: 2026-11-18
 
-### Find what links a second GotSport id onto an existing team, fusing two squads
-
-- **Type**: investigate
-- **Category**: reliability
-- **Where**: approved `team_alias_map` writers for GotSport — `GameHistoryMatcher._match_team` fuzzy auto-approve (`src/models/game_matcher.py`), `scripts/apply_unknown_opponent_matches.py`, and whatever bulk job ran in March 2026
-- **Why**: A read-only scan on 2026-11-18 found 181 rows whose GotSport ids both played on 2+ days this season at different events; GotSport's own team_details named every pair as two squads, and 156 were split that day (`splitting-fused-provider-ids`). Of the 226 extra ids, 143 aliases were created in bursts on 2026-03-05/06 and 03-16/18 and about 20 since August; none has a `team_link_audit` row, so none came through the website. `match_method` is rewritten to `direct_id`, so the alias cannot say which writer made it. Related: the self-play entry above, which suspects the same cause.
-- **Noted**: 2026-11-18
-
 ### Promote the bulk fused-row tooling into the splitting-fused-provider-ids skill
 
 - **Type**: plan
@@ -3370,6 +3356,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: This repo is public, and its run logs and artifacts carry GotSport team ids beside our team ids, which the database hides from the public key. The owner chose one repo-wide fix over trimming single workflows.
 - **Noted**: 2026-11-20
 - **Update (2026-12-03)**: Kitman ids leak the same way. `mlsnext-kitman-scraper.yml`'s "Upload MLS NEXT output" step (`if: always()`) uploads all of `data/mlsnext_kitman/` on every run, and that folder includes `match_report.csv` (`provider_team_id` and `key` beside `candidate_ids`) and `handback.csv` (`provider_team_id` beside `pitchrank_team_id`). Checked against a guarded dry run's output files that day. Include this workflow in the repo-wide fix.
+- **Update (2026-12-10)**: The unknown-opponent job's export, match and discovery scripts each print a per-team preview with GotSport ids in `main()`; found by the second-squad guard's peer review and added to the call sites.
 
 ### Name National 1 and EA in the cohort boards' "Which leagues are tracked" answer
 
@@ -3932,6 +3919,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `scripts/apply_unknown_opponent_matches.py`, and the alias writes in `scripts/auto_match_unknown_opponents.py` and `scripts/discover_teams_from_opponents.py`
 - **Why**: The cleanup runs daily, so it also runs while the team-cleanup autopilot applies merges (Wednesday to Sunday). Between due diligence reading a match and the apply step writing it (about 1-20 minutes in run 46908591918), a merge can retire the target team. The link then stays on the retired id, and later imports through it put games there, because none of these writers reads `team_merge_map`. Rankings resolve merges, so the effect is small. Resolve the target through `team_merge_map` before writing.
 - **Noted**: 2026-12-04
+- **Update (2026-12-10)**: Still open after the second-squad guard: its check resolves the candidate through `team_merge_map` before reading games (`src/utils/second_squad_guard.py`), but writes nothing, and `scripts/apply_unknown_opponent_matches.py` still writes the approved list's target as given, without reading the team.
 
 ### Stop an older import moving a team's last_scraped_at backward
 
@@ -3989,4 +3977,28 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: reliability
 - **Where**: `src/scrapers/sincsports.py` `SincSportsScraper.scrape_team_games` / `_parse_games_from_html` (`games.aspx?teamid=`), called by `scripts/discover_u12_teams.py`; `scripts/import_sincsports_teams.py` loads the same page for `SincSportsScraper._extract_team_info` (the team header) only
 - **Why**: On 2026-12-10 a browser load of `https://soccer.sincsports.com/team/games.aspx?teamid=GAF170010A` showed no `#eventTbl` and the text "Become a SincVIP for full access to rankings, team results", so `_parse_games_from_html` returns no games ("No event table found"). The tournament schedule imports do not use this page. The gated page still shows the team header, so the import script's header read is unaffected. Decide whether `discover_u12_teams.py` is retired, moved to tournament schedule pages, or made to fail loudly when it reads zero games.
+- **Noted**: 2026-12-10
+
+### Re-check a provider id's link when the provider hands the id to another squad
+
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `src/models/tgs_matcher.py` `_match_by_provider_id` (skips the age check on an id match); `src/models/game_matcher.py` `_match_by_provider_id` / `_validate_team_age_group`; the approved rows of `team_alias_map`
+- **Why**: An approved alias is trusted for as long as it exists, so when a provider reuses an id for a different squad this season's games file onto last season's team. Measured 2026-12-09: 916 of 10,045 TGS ids seen this season point at a record one age band away from the name TGS now gives the id, and a GotSport id handed to a younger squad kept an older squad's games on a U10 board. TGS's override accepts an id match without an age check, the base check compares only the age group and gender a game row carries, and nothing compares the name the provider now gives the id with the linked record. Hold such a game side for review rather than filing it, TGS first. Related: "Re-check a provider link when GotSport hands the record to a squad of the other gender" (the same function, for a squad of the other gender) and IMP-225 (Modular11 reuses a team by provider id without an age check).
+- **Noted**: 2026-12-10
+
+### Decide whether the unknown-opponent write step repeats the second-squad check
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `scripts/apply_unknown_opponent_matches.py` `main`; the Approve & Link button of the Due Diligence Review tab in `dashboard.py`
+- **Why**: The match step refuses a GotSport link to a team playing this season under another GotSport id, and the write step applies whatever approved list it is given, so a list built or edited by hand links without that check, and approving a held row on the dashboard links it without re-checking, days after the match step checked it (or never, for a run from before the guard). The owner kept the check in the match step alone on 2026-12-10; a copy in the write step needs its own rule for an id already linked to the team. Count the links both paths make past the match step before adding one.
+- **Noted**: 2026-12-10
+
+### Make the unknown-opponent job's other steps fail when their script crashes
+
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `.github/workflows/unknown-opponent-hygiene-weekly.yml`, the "Export unknown opponents", "Due diligence gate", "Execute approved matches" and "Discover new teams from no_match opponents" steps
+- **Why**: Each pipes its script into `tee` with no `pipefail`, so the step's status is `tee`'s and a script that crashes leaves it green; the due-diligence and discovery steps then parse counts that default to zero. The job's last step turns the run red for the match step alone, by reading the counts that script prints last. Give each of the four the same treatment, or set `pipefail` in them.
 - **Noted**: 2026-12-10
