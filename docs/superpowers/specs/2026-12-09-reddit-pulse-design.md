@@ -46,9 +46,9 @@ fast, read-only Reddit access for about a penny a week.
 
 ## Anti-goals (failure even if it technically works)
 
-- **A wrong number in a reply.** Every figure in a draft must come from a query the routine ran
-  this week and shows beside the draft. If our data cannot answer what the parent actually asked
-  (a development question is not a win-rate question), the routine skips that thread.
+- **A wrong number in a reply.** Every figure in a draft must come from a query run this week
+  and shows beside the draft. If our data cannot answer what the parent actually asked (a
+  development question is not a win-rate question), the readout skips that thread.
 - **Silent death.** A missing readout must raise an alert.
 - **Reddit content kept around.** Raw post text, usernames and thread bodies are not stored past
   the week's run, not committed to the (public) repo, and not logged in Actions.
@@ -56,8 +56,8 @@ fast, read-only Reddit access for about a penny a week.
 
 ## Constraints
 
-- Monid paid route, key `MONID_API_KEY` (owner's root `.env`; must be added to the routine's
-  cloud environment). Free route rejected: ~5 min per call and thin results.
+- Monid paid route, key `MONID_API_KEY` (owner's root `.env`; a GitHub Actions secret for the
+  Monday job). Free route rejected: ~5 min per call and thin results.
   Endpoints found 2026-12-09 (prices per call): anyapi `/reddit.subreddit_posts` (~$0.00034),
   `/reddit.subreddit_search` (~$0.00034), `/reddit.post_comments` (~$0.0006),
   `/reddit.post`; litescrape/everyinfra alternatives exist. REST: `POST /v1/run`
@@ -70,8 +70,9 @@ fast, read-only Reddit access for about a penny a week.
 - Email goes through `src/utils/resend_email.send_email_outcome` (`RESEND_API_KEY`, `ALERT_EMAIL`),
   as `scripts/check_scheduled_jobs.py` does, with a per-week idempotency key so a re-run cannot send
   it twice. It is sent from `REDDIT_PULSE_FROM_EMAIL`, an address on its own Resend-verified domain
-  (for example `alerts.pitchrank.io`). Resend scopes keys by domain, so the cloud `RESEND_API_KEY`
-  is a sending-only key restricted to that domain (owner, 2026-12-09).
+  (`pulse@alerts.pitchrank.io` in the Monday job). Resend scopes keys by domain, so the job's
+  `RESEND_API_KEY` (the `REDDIT_PULSE_RESEND_API_KEY` secret) is a sending-only key restricted
+  to that domain (owner, 2026-12-09).
 
 ## Approaches considered
 
@@ -86,12 +87,15 @@ fast, read-only Reddit access for about a penny a week.
 ## Design (as decided)
 
 **Runs as:** a project skill, `.claude/skills/reddit-pulse/`, invokable by the owner as
-`/reddit-pulse`, and run on a schedule by a Claude Code cloud routine (`/schedule`) whose prompt
-just invokes that skill — so the weekly run and an on-demand run follow one set of instructions.
-Mondays early morning Arizona time, in the PitchRank repo.
+`/reddit-pulse`, and run on a schedule by a GitHub Actions workflow (`reddit-pulse-weekly.yml`)
+that runs Claude Code headless, locked down, with a prompt that points it at that skill — so the
+weekly run and an on-demand run follow one set of instructions. A Claude Code cloud routine was
+the first choice; cloud sessions reach the internet only through an HTTPS proxy, so they cannot
+open the Postgres connection the evidence queries need (found 2026-12-10).
+Mondays early morning Arizona time.
 
 Two modes:
-- `/reddit-pulse` — the full weekly readout (the scheduled routine uses this).
+- `/reddit-pulse` — the full weekly readout (the Monday job uses this).
 - `/reddit-pulse <topic>` — a focused, on-demand dig (e.g. "MLS NEXT vs ECNL", "tryouts"):
   what parents are asking about that topic now, the questions in their words, and which our data
   can answer. Used when writing a blog post or before replying to a thread. It reads only; it does
@@ -146,14 +150,14 @@ a Monid balance that was not read or is below $0.25, and the `reddit_pulse` logi
 to log in, past its password expiry, or with its limits changed.
 
 **Failure behaviour (builder-check call):** the week's history row carries a status
-(complete / incomplete). If Monid errors or returns empty, the routine still writes the row as
+(complete / incomplete). If Monid errors or returns empty, `finish` still writes the row as
 incomplete and the email says so plainly ("collection incomplete: N of M calls failed"); the
 daily job check then reports it too, so a broken week is flagged in two places and never reads
 as a quiet week.
 
 **Owner approvals (builder-check call):** manual. The owner says which blog ideas or new search
 terms to keep in an ordinary Claude session, which edits `brand/blog-topics.json` or the term
-list through a normal PR. The routine itself never commits. The search-term list lives in the
+list through a normal PR. The weekly run never commits. The search-term list lives in the
 repo with the helper script (it reveals only what we monitor, which is not sensitive).
 
 ## Left to the builder
@@ -163,8 +167,6 @@ repo with the helper script (it reveals only what we monitor, which is not sensi
   spend cap.
 - Shape of the Supabase history table and the migration for it.
 - Email layout (plain, scannable; Arizona dates).
-- How the cloud environment gets its secrets (`MONID_API_KEY`, database read access,
-  `RESEND_API_KEY`, `ALERT_EMAIL`).
 - The exact new optional fields in `brand/blog-topics.json` (they must stay optional so the
   dormant `scripts/marketing_pipeline.py` reader still parses the file).
 - Whether a small helper script (e.g. `scripts/reddit_pulse_collect.py`) does the Monid calls

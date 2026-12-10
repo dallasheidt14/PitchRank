@@ -81,6 +81,12 @@ def test_details_fetches_comments_and_rules_on_the_pinned_routes(env):
     assert saved(env)["rules"] == {"youthsoccer": [{"shortName": "No self-promotion"}]}
 
 
+def test_details_are_written_one_field_per_line(env):
+    """The locked-down Monday session can run nothing that parses JSON, so it pages the file with Read."""
+    details.main(["--out", str(env.dir)])
+    assert (env.dir / "details.json").read_text(encoding="utf-8").startswith('{\n "')
+
+
 def test_comments_keep_no_usernames(env):
     details.main(["--out", str(env.dir)])
     assert saved(env)["comments"]["t1"] == [

@@ -388,6 +388,17 @@ So a club that a same-state override outputs takes that override's casing: chang
 casing rule in `merge_case_variants`, or in `apply_provider_rules` for the provider pass, and
 test it on a group holding two spellings of one club.
 
+Every override above renames a club string, so none can split one club among several. When a provider
+files a club's branches under their parent (GotSport registers the North Florida Sporting branches as
+"Sporting SA", and only the code opening each team name says which branch; the owner ruled them separate
+clubs on 2026-12-10), add the parent to
+`UMBRELLA_CLUB_BRANCHES`, keyed by state and stored club, with one name pattern per branch.
+`apply_umbrella_branches` moves each team before the provider pass reads it, written through the
+provider pass's writer so each write is guarded on the live team and the club it read, and leaves a team
+whose name matches no pattern under the parent. Each branch club counts as an override output, so neither
+casing pass re-cases it. The moves print as `BRANCH MOVES`, outside the `PROVIDER RULES` count the
+workflow summary reads, so read them in the step-3 log.
+
 ## Settling leftover spelling groups
 
 `scripts/scan_club_name_variants.py` lists the spelling groups each state still holds once the

@@ -4002,3 +4002,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `.github/workflows/unknown-opponent-hygiene-weekly.yml`, the "Export unknown opponents", "Due diligence gate", "Execute approved matches" and "Discover new teams from no_match opponents" steps
 - **Why**: Each pipes its script into `tee` with no `pipefail`, so the step's status is `tee`'s and a script that crashes leaves it green; the due-diligence and discovery steps then parse counts that default to zero. The job's last step turns the run red for the match step alone, by reading the counts that script prints last. Give each of the four the same treatment, or set `pipefail` in them.
 - **Noted**: 2026-12-10
+
+### Re-enable the claude-code-review PR check now that its token was rotated
+
+- **ID**: IMP-443
+- **Status**: open
+- **Type**: direct
+- **Category**: dx
+- **Where**: the commented-out `pull_request` trigger in `.github/workflows/claude-code-review.yml` (job `claude-review`)
+- **Why**: IMP-104 switched the trigger off because every run was rejected on its first model call, and left rotating `CLAUDE_CODE_OAUTH_TOKEN` as the remaining non-repo work. The owner rotated it on 2026-12-10 (`claude setup-token`, GitHub secret updated that day) for `reddit-pulse-weekly.yml`. Dispatch the review once on a PR to confirm it now passes, and ask the owner whether a non-required Claude review on every PR is wanted before uncommenting the trigger.
+- **Noted**: 2026-12-10

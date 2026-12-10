@@ -719,6 +719,13 @@ def test_collect_prints_counts_not_text(fake_monid, tmp_path, capsys):
     assert out.out == "4 posts, 3 calls, 0 failed, spent $0.0009\n"
 
 
+def test_collection_is_written_one_field_per_line(fake_monid, tmp_path):
+    """The locked-down Monday session can run nothing that parses JSON, so it pages the file with Read."""
+    collect.main(["--out", str(tmp_path)])
+    text = (tmp_path / "collection.json").read_text(encoding="utf-8")
+    assert text.startswith('{\n "posts": [\n  {\n')
+
+
 def test_collect_topic_writes_topic_json_under_its_own_cap(fake_monid, tmp_path, capsys):
     collect.main(["--out", str(tmp_path), "--topic", "travel ball"])
     saved = json.loads((tmp_path / "topic.json").read_text(encoding="utf-8"))
