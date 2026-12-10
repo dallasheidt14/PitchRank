@@ -478,6 +478,14 @@ def test_the_ranking_start_the_sql_assumes_is_the_ranking_schedule(real):
     assert job.RANKINGS_DEADLINE == timedelta(hours=30)
 
 
+def test_the_reddit_pulse_due_hour_is_the_workflow_schedule(real):
+    """A week counts as due from Monday REDDIT_PULSE_DUE_HOUR_UTC:00 UTC, so the job has to start in that hour."""
+    assert [cron.text for cron in real["reddit-pulse-weekly.yml"].series.crons] == ["17 13 * * 1"], (
+        "reddit-pulse-weekly.yml moved: update REDDIT_PULSE_DUE_HOUR_UTC in scripts/check_scheduled_jobs.py"
+    )
+    assert job.REDDIT_PULSE_DUE_HOUR_UTC == 13
+
+
 def test_only_the_tgs_scrape_is_a_chain(real):
     assert sorted(f for f, wf in real.items() if wf.chain) == ["tgs-event-scrape-import.yml"]
 

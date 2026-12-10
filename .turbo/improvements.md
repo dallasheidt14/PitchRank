@@ -3990,3 +3990,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `src/scrapers/sincsports.py` `SincSportsScraper.scrape_team_games` / `_parse_games_from_html` (`games.aspx?teamid=`), called by `scripts/discover_u12_teams.py`; `scripts/import_sincsports_teams.py` loads the same page for `SincSportsScraper._extract_team_info` (the team header) only
 - **Why**: On 2026-12-10 a browser load of `https://soccer.sincsports.com/team/games.aspx?teamid=GAF170010A` showed no `#eventTbl` and the text "Become a SincVIP for full access to rankings, team results", so `_parse_games_from_html` returns no games ("No event table found"). The tournament schedule imports do not use this page. The gated page still shows the team header, so the import script's header read is unaffected. Decide whether `discover_u12_teams.py` is retired, moved to tournament schedule pages, or made to fail loudly when it reads zero games.
 - **Noted**: 2026-12-10
+
+### Re-enable the claude-code-review PR check now that its token was rotated
+
+- **ID**: IMP-443
+- **Status**: open
+- **Type**: direct
+- **Category**: dx
+- **Where**: the commented-out `pull_request` trigger in `.github/workflows/claude-code-review.yml` (job `claude-review`)
+- **Why**: IMP-104 switched the trigger off because every run was rejected on its first model call, and left rotating `CLAUDE_CODE_OAUTH_TOKEN` as the remaining non-repo work. The owner rotated it on 2026-12-10 (`claude setup-token`, GitHub secret updated that day) for `reddit-pulse-weekly.yml`. Dispatch the review once on a PR to confirm it now passes, and ask the owner whether a non-required Claude review on every PR is wanted before uncommenting the trigger.
+- **Noted**: 2026-12-10

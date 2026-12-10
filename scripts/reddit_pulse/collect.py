@@ -192,7 +192,7 @@ def main(argv=None):
     result["spend_usd"] = round(client.spent_usd, 6)
     saved = out_dir / name
     tmp = saved.with_name(saved.name + ".tmp")
-    tmp.write_text(json.dumps(result), encoding="utf-8")
+    tmp.write_text(json.dumps(result, indent=1), encoding="utf-8")
     os.replace(tmp, saved)
     print(
         f"{len(result['posts'])} posts, {result['total_calls']} calls, "

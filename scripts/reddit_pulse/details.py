@@ -81,7 +81,7 @@ def load(path):
 
 def save(path, found):
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(found), encoding="utf-8")
+    tmp.write_text(json.dumps(found, indent=1), encoding="utf-8")
     os.replace(tmp, path)
 
 
