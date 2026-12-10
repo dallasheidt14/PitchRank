@@ -33,6 +33,11 @@ def database(postgres_database):
                 CREATE TABLE public.scrape_requests (
                   status text, processed_at timestamptz, requested_at timestamptz, completed_at timestamptz
                 );
+                CREATE TABLE public.reddit_pulse_weeks (
+                  week text PRIMARY KEY, run_at timestamptz NOT NULL DEFAULT now(), status text NOT NULL,
+                  total_calls int NOT NULL, failed_calls int NOT NULL, spend_usd numeric(8,5) NOT NULL,
+                  monid_balance_usd numeric(8,4), topics jsonb NOT NULL DEFAULT '[]'
+                );
             """)
         yield connection
 
@@ -323,3 +328,162 @@ def test_the_oldest_pending_request_is_reported(database):
         cursor.execute("SELECT now()")
         (now,) = cursor.fetchone()
     assert now - timedelta(hours=6) < result["oldest_pending_requested"] < now - timedelta(hours=4)
+
+
+def reddit_pulse_role(cursor, *settings, limit=3, login=True):
+    """The login, created inside the case's transaction when this cluster has none, so the rollback
+    removes it; role changes are transactional."""
+    cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = 'reddit_pulse'")
+    if not cursor.fetchone():
+        cursor.execute("CREATE ROLE reddit_pulse NOLOGIN")
+    cursor.execute("ALTER ROLE reddit_pulse RESET ALL")
+    for setting in settings:
+        cursor.execute(f"ALTER ROLE reddit_pulse SET {setting}")
+    cursor.execute(f"ALTER ROLE reddit_pulse CONNECTION LIMIT {limit}")
+    cursor.execute(f"ALTER ROLE reddit_pulse {'LOGIN' if login else 'NOLOGIN'}")
+
+
+HEALTHY_SETTINGS = ("statement_timeout = '30s'", "idle_in_transaction_session_timeout = '60s'")
+PULSE_NOW = datetime(2026, 11, 25, 15, 0, tzinfo=UTC)
+
+
+def test_an_empty_pulse_table_reads_as_one_row_of_nulls(database):
+    result = run_case(
+        database,
+        lambda cursor: reddit_pulse_role(
+            cursor, "statement_timeout = '30s'", "idle_in_transaction_session_timeout = '60s'"
+        ),
+        job.REDDIT_PULSE_QUERY,
+        start=None,
+    )
+
+    assert result == {
+        "read_only": "off",
+        "latest_week": None,
+        "latest_run_at": None,
+        "latest_status": None,
+        "latest_failed": None,
+        "latest_total": None,
+        "latest_balance": None,
+        "role_config": "idle_in_transaction_session_timeout=60s;statement_timeout=30s",
+        "role_conn_limit": 3,
+        "role_can_login": True,
+        "role_password_expired": False,
+        "role_db_overrides": 0,
+    }
+    assert job.reddit_pulse_findings(result, PULSE_NOW) == [
+        job.Finding("reddit_pulse", "Reddit Pulse has never run", "", job.own_run_link())
+    ]
+
+
+def test_the_newest_pulse_week_by_run_time_wins(database):
+    def setup(cursor):
+        reddit_pulse_role(cursor)
+        cursor.execute(
+            "INSERT INTO public.reddit_pulse_weeks (week, run_at, status, total_calls, failed_calls, spend_usd,"
+            " monid_balance_usd) VALUES"
+            " ('2026-W51', now() - interval '3 days', 'complete', 15, 0, 0.004, 9.5),"
+            " ('2026-W50', now() - interval '1 day', 'incomplete', 16, 2, 0.0052, NULL)"
+        )
+
+    result = run_case(database, setup, job.REDDIT_PULSE_QUERY, start=None)
+
+    with database.cursor() as cursor:
+        cursor.execute("SELECT now()")
+        (now,) = cursor.fetchone()
+    assert (result["latest_week"], result["latest_status"], result["latest_failed"], result["latest_total"]) == (
+        "2026-W50",
+        "incomplete",
+        2,
+        16,
+    )
+    assert result["latest_balance"] is None
+    assert now - timedelta(days=2) < result["latest_run_at"] < now
+    assert (result["role_config"], result["role_conn_limit"], result["role_can_login"]) == ("", 3, True)
+
+
+def pulse_login_texts(result):
+    return [f.text for f in job.reddit_pulse_findings(result, PULSE_NOW) if "login" in f.text]
+
+
+def test_a_changed_connection_limit_is_read_and_reported(database):
+    result = run_case(
+        database, lambda cursor: reddit_pulse_role(cursor, *HEALTHY_SETTINGS, limit=10), job.REDDIT_PULSE_QUERY,
+        start=None,
+    )
+
+    assert result["role_conn_limit"] == 10
+    assert pulse_login_texts(result) == ["The Reddit Pulse database login's limits were changed"]
+
+
+def test_a_per_database_override_of_the_login_is_read_and_reported(database):
+    def setup(cursor):
+        reddit_pulse_role(cursor, *HEALTHY_SETTINGS)
+        cursor.execute("SELECT quote_ident(current_database())")
+        (name,) = cursor.fetchone()
+        cursor.execute(f"ALTER ROLE reddit_pulse IN DATABASE {name} SET statement_timeout = 0")
+
+    result = run_case(database, setup, job.REDDIT_PULSE_QUERY, start=None)
+
+    assert result["role_config"] == "idle_in_transaction_session_timeout=60s;statement_timeout=30s"
+    assert result["role_db_overrides"] == 1
+    assert pulse_login_texts(result) == ["The Reddit Pulse database login's limits were changed"]
+
+
+def test_a_database_wide_setting_is_not_counted_as_an_override_of_the_login(database):
+    """ALTER DATABASE ... SET is stored in pg_db_role_setting too, with setrole 0; it binds every
+    login, so it is not this login's limits changing."""
+
+    def setup(cursor):
+        reddit_pulse_role(cursor, *HEALTHY_SETTINGS)
+        cursor.execute("SELECT quote_ident(current_database())")
+        (name,) = cursor.fetchone()
+        cursor.execute(f"ALTER DATABASE {name} SET work_mem = '8MB'")
+
+    result = run_case(database, setup, job.REDDIT_PULSE_QUERY, start=None)
+
+    assert result["role_db_overrides"] == 0
+    assert pulse_login_texts(result) == []
+
+
+@pytest.mark.parametrize(
+    "valid_until, expired",
+    [("2000-01-01 00:00+00", True), ("infinity", False), ("2999-01-01 00:00+00", False), (None, False)],
+)
+def test_a_password_past_its_valid_until_time_is_read_and_reported(database, valid_until, expired):
+    def setup(cursor):
+        reddit_pulse_role(cursor, *HEALTHY_SETTINGS)
+        if valid_until is not None:
+            cursor.execute("ALTER ROLE reddit_pulse VALID UNTIL %s", (valid_until,))
+            return
+        cursor.execute("SELECT rolvaliduntil FROM pg_roles WHERE rolname = 'reddit_pulse'")
+        if cursor.fetchone()[0] is not None:
+            pytest.skip("this cluster's reddit_pulse role has a VALID UNTIL time, which SQL cannot clear")
+
+    result = run_case(database, setup, job.REDDIT_PULSE_QUERY, start=None)
+
+    assert result["role_password_expired"] is expired
+    texts = ["The Reddit Pulse database login's password has expired"] if expired else []
+    assert pulse_login_texts(result) == texts
+
+
+def test_a_login_that_cannot_log_in_is_read_and_reported(database):
+    result = run_case(
+        database, lambda cursor: reddit_pulse_role(cursor, *HEALTHY_SETTINGS, login=False), job.REDDIT_PULSE_QUERY,
+        start=None,
+    )
+
+    assert result["role_can_login"] is False
+    assert pulse_login_texts(result) == ["The Reddit Pulse database login cannot log in"]
+
+
+def test_a_missing_pulse_login_reads_as_null_role_columns(database):
+    with database.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = 'reddit_pulse'")
+        if cursor.fetchone():
+            pytest.skip("this cluster has a reddit_pulse role")
+
+    result = run_case(database, lambda cursor: None, job.REDDIT_PULSE_QUERY, start=None)
+
+    role = ("role_config", "role_conn_limit", "role_can_login", "role_password_expired", "role_db_overrides")
+    assert [result[column] for column in role] == [None, None, None, None, None]
