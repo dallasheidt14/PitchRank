@@ -552,6 +552,15 @@ real browser with `scripts/sincsports_capture_bundle.js` through the Playwright 
 trailing semicolon after the function, and its `filename` must sit under the checkout root in a
 folder that already exists. Per-team game histories are gated behind SincVIP.
 
+Since December 2026 SincSports writes team-link URLs in `data-nav` with no `href`, on both the sched2
+layout and the older `form-row game-row` one; `_link` in `src/scrapers/sincsports_schedule.py` reads
+either. When one SincSports reader comes back empty, check every reader against a fresh capture, not
+only the one that failed: the two layouts broke separately. A division page reading "The schedule for
+this division is not available yet" is unpublished, yet `--from-bundle` reports it as "hold no games (a
+challenge or error page was captured)" and refuses the whole event. Search the capture for that text
+before re-capturing: a re-capture cannot help, and the event can be imported only once it posts those
+divisions, or with those pages dropped from the bundle, which loses no games.
+
 ### Tournament teams: link before importing games
 
 Game records carry no club, state or per-team age, so the game import can link a team only by

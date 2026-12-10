@@ -3972,3 +3972,11 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `src/scrapers/sincsports_schedule.py` `SincSportsScheduleScraper.fetch_division_codes` and `_fetch_division_page`
 - **Why**: Both `raise_for_status` on the first response. On 2026-12-09 a live `scrape_sincsports_tournament_schedule.py --tid RUMBLEOTR --via-proxy` run stopped on its first request, a 403 from SincSports through ZenRows. The same day SincSports refused about 1 in 4 team-page loads at random through ZenRows, which `SincSportsEventsScraper.fetch_team_page` now retries (`_RETRIED_STATUSES`). Only the live `--tid` schedule path is affected; `--from-bundle` makes no requests.
 - **Noted**: 2026-12-09
+
+### Decide what replaces the SincSports team games page, now SincVIP-only
+
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `src/scrapers/sincsports.py` `SincSportsScraper.scrape_team_games` / `_parse_games_from_html` (`games.aspx?teamid=`), called by `scripts/discover_u12_teams.py`; `scripts/import_sincsports_teams.py` loads the same page for `SincSportsScraper._extract_team_info` (the team header) only
+- **Why**: On 2026-12-10 a browser load of `https://soccer.sincsports.com/team/games.aspx?teamid=GAF170010A` showed no `#eventTbl` and the text "Become a SincVIP for full access to rankings, team results", so `_parse_games_from_html` returns no games ("No event table found"). The tournament schedule imports do not use this page. The gated page still shows the team header, so the import script's header read is unaffected. Decide whether `discover_u12_teams.py` is retired, moved to tournament schedule pages, or made to fail loudly when it reads zero games.
+- **Noted**: 2026-12-10
