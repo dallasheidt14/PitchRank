@@ -30,6 +30,7 @@ from scripts.full_club_analysis import (
     analyze_no_state_teams,
     analyze_state,
     apply_provider_rules,
+    apply_umbrella_branches,
     csv_safe,
     execute_fixes,
     fetch_all_teams,
@@ -1651,3 +1652,136 @@ def test_every_override_declares_a_match_type_the_matcher_implements():
     implemented = {"exact", "norm", "prefix", "regex"}
     declared = {mtype for _, mtype, _, _ in fca.CLUB_CANONICAL_OVERRIDES}
     assert declared <= implemented, sorted(declared - implemented)
+
+
+# --- umbrella clubs split by branch -----------------------------------------------------------
+
+
+def _named(team_id, name, club="Sporting SA", state="FL", provider=GS, deprecated=False):
+    return dict(_team(team_id, club, state, provider, deprecated), team_name=name)
+
+
+@pytest.mark.parametrize(
+    "name, branch",
+    [
+        ("JAX N1 B2012/13 PREMIER (FL)", "Sporting Jax Soccer Academy"),
+        ("Sporting SA JAX Pre-ECNL 2 B2015/16", "Sporting Jax Soccer Academy"),
+        ("jax nfpl b2015/16 select", "Sporting Jax Soccer Academy"),
+        ("  JAX N1 B2013/14 PREMIER", "Sporting Jax Soccer Academy"),
+        ("GNV NFPL B2016/17 ELITE", "Sporting Gainesville Soccer Academy"),
+        ("Sporting SA TLH ECNL RL B2009/10", "Sporting Tallahassee Soccer Academy"),
+        ("OAK NFPL G2014/15 ELITE", "Sporting Oakleaf (OAK)"),
+        ("PC NFPL B2017/18 Dev 1 (FL)", "SPORTING PALM COAST (PC)"),
+        ("Sporting PC 2012B Elite", "SPORTING PALM COAST (PC)"),
+        ("Sporting SA PC NFPL B2016/17", "SPORTING PALM COAST (PC)"),
+        ("Sporting Palm Coast 2017 Boys Premier", "SPORTING PALM COAST (PC)"),
+        ("Sporting West Florida N1 Boys 2012-13 U14 (FL)", "Sporting West Florida"),
+    ],
+)
+def test_a_sporting_sa_team_moves_to_the_branch_its_name_opens_with(name, branch):
+    (change,) = apply_umbrella_branches([_named("t1", name)], PROVIDER_CODES)
+    assert (change["before"], change["after"], change["rule"]) == ("Sporting SA", branch, "branch")
+
+
+def test_the_branch_lookup_ignores_the_case_of_the_club_and_state_and_logs_the_team():
+    team = _named("t1", "JAX N1 B2012/13", club="SPORTING SA", state="fl", provider=SINC)
+    assert apply_umbrella_branches([team], PROVIDER_CODES) == [
+        {
+            "team_id_master": "t1",
+            "team_name": "JAX N1 B2012/13",
+            "provider": "sincsports",
+            "state": "fl",
+            "before": "SPORTING SA",
+            "after": "Sporting Jax Soccer Academy",
+            "rule": "branch",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "team",
+    [
+        _named("bso", "BSO NFPL B2012/13"),
+        _named("coach", "U14 Boys Central Longhi"),
+        _named("word", "JAXSON United B2012"),
+        _named("mid", "Coastal JAX N1 B2012/13"),
+        _named("pca", "PCA United B2012"),
+        _named("palm", "Sporting Palm Coaster B2012"),
+        _named("mid-wf", "Coastal Sporting West Florida 2012"),
+        _named("other-state", "JAX N1 B2012/13 PREMIER", state="GA"),
+        _named("other-club", "JAX N1 B2012/13 PREMIER", club="Sporting SA Inc"),
+        _named("no-state", "JAX N1 B2012/13 PREMIER", state=None),
+    ],
+)
+def test_a_team_without_a_listed_branch_code_stays_under_its_club(team):
+    assert apply_umbrella_branches([team], PROVIDER_CODES) == []
+
+
+@pytest.mark.parametrize("club", ["SPORTING PALM COAST (PC)", "Sporting Oakleaf (OAK)"])
+def test_the_casing_passes_leave_a_branch_club_as_written(club):
+    assert _provider_pass(_named("t1", "PC NFPL B2017/18", club=club, provider=SINC)) == ({}, [])
+    variant = club.swapcase()
+    assert fca.caps_winner([variant, club], {variant: 5, club: 1}, "FL", VOCAB) == club
+
+
+def test_a_dry_run_lists_the_branch_moves_and_execute_writes_exactly_those(monkeypatch, tmp_path, capsys):
+    teams = (
+        _named("gnv", "GNV N1 B2010/11 (FL)"),
+        _named("jax", "JAX N1 B2012/13 PREMIER (FL)"),
+        _named("sinc-pc", "PC NFPL B2017/18 Dev 1", provider=SINC),
+        _named("sinc-caps", "OAK NFPL B2012/13", club="SPORTING SA", provider=SINC),
+        _named("bso", "BSO NFPL B2012/13"),
+        _named("dead", "JAX N1 B2011/12 PREMIER (FL)", deprecated=True),
+    )
+    dry_dir, live_dir = tmp_path / "dry", tmp_path / "live"
+    dry_dir.mkdir()
+    live_dir.mkdir()
+
+    dry_db = _db(*teams)
+    _run_main(monkeypatch, dry_dir, dry_db, "--dry-run")
+    assert _updates(dry_db) == []
+    assert {t["team_id_master"]: t["club_name"] for t in dry_db.tables["teams"]} == dict.fromkeys(
+        ("gnv", "jax", "sinc-pc", "bso", "dead"), "Sporting SA"
+    ) | {"sinc-caps": "SPORTING SA"}
+    rows = _read_csv(dry_dir / "logs" / "club_name_provider_changes.csv")
+    assert [(r["team_id_master"], r["before"], r["after"], r["rule"]) for r in rows] == [
+        ("sinc-pc", "Sporting SA", "SPORTING PALM COAST (PC)", "branch"),
+        ("gnv", "Sporting SA", "Sporting Gainesville Soccer Academy", "branch"),
+        ("jax", "Sporting SA", "Sporting Jax Soccer Academy", "branch"),
+        # the state pass first merges the all-caps spelling into the majority one; the move reads that
+        ("sinc-caps", "Sporting SA", "Sporting Oakleaf (OAK)", "branch"),
+    ]
+    assert _read_csv(dry_dir / "logs" / "club_name_review.csv") == []
+    out = capsys.readouterr().out
+    assert "BRANCH MOVES: 4 teams moved" in out
+    assert "PROVIDER RULES: 0 changes (0 tag + 0 caps); 0 listed for review" in out
+
+    db = _db(*teams)
+    _run_main(monkeypatch, live_dir, db, "--execute")
+    writes = [u for u in _updates(db) if u["filters"][0][1] == "team_id_master"]
+    assert [(u["filters"][0][2], u["payload"]["club_name"]) for u in writes] == [
+        ("sinc-pc", "SPORTING PALM COAST (PC)"),
+        ("gnv", "Sporting Gainesville Soccer Academy"),
+        ("jax", "Sporting Jax Soccer Academy"),
+        ("sinc-caps", "Sporting Oakleaf (OAK)"),
+    ]
+    assert next(u for u in writes if u["filters"][0][2] == "jax")["filters"] == [
+        ("eq", "team_id_master", "jax"),
+        ("eq", "is_deprecated", False),
+        ("eq", "club_name", "Sporting SA"),
+    ]
+    assert {t["team_id_master"]: t["club_name"] for t in db.tables["teams"]} == {
+        "gnv": "Sporting Gainesville Soccer Academy",
+        "jax": "Sporting Jax Soccer Academy",
+        "sinc-pc": "SPORTING PALM COAST (PC)",
+        "sinc-caps": "Sporting Oakleaf (OAK)",
+        "bso": "Sporting SA",
+        "dead": "Sporting SA",
+    }
+
+
+def test_a_moved_team_gets_no_further_provider_change_for_the_club_it_left(monkeypatch, tmp_path):
+    db = _db(_named("sinc-caps", "OAK NFPL B2012/13", club="SPORTING SA", provider=SINC))
+    _run_main(monkeypatch, tmp_path, db, "--dry-run")
+    rows = _read_csv(tmp_path / "logs" / "club_name_provider_changes.csv")
+    assert [(r["before"], r["after"], r["rule"]) for r in rows] == [("SPORTING SA", "Sporting Oakleaf (OAK)", "branch")]
