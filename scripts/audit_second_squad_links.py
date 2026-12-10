@@ -261,11 +261,12 @@ def scan(sb, provider_code: str, since: date, today: date):
         and clean_provider_id(a["provider_team_id"]) not in ("", own_id(team))
     ]
     linked_teams = {a["team_id_master"] for a in second_ids}
-    merged_rows = fetch_teams({old for team_id in linked_teams for old in absorbed[team_id]})
+    # Keyed on the survivor: a live row can itself carry a merge entry, as resolve_target allows.
+    merged_rows = fetch_teams({old for team_id in linked_teams for old in absorbed[canonical(team_id)]})
     merged_in_at = {
         team_id: {
             own_id(merged_rows[old]): merged_at
-            for old, merged_at in absorbed[team_id].items()
+            for old, merged_at in absorbed[canonical(team_id)].items()
             if old in merged_rows and own_id(merged_rows[old])
         }
         for team_id in linked_teams
@@ -289,8 +290,9 @@ def scan(sb, provider_code: str, since: date, today: date):
             if created and (pid not in known or created < known[pid]):
                 known[pid] = created
 
-    cluster = linked_teams | {old for team_id in linked_teams for old in absorbed[team_id]}
-    played = sides_played(fetch_games(sb, sorted(cluster), columns=GAME_COLS), provider_id, canonical, linked_teams)
+    survivors = {canonical(team_id) for team_id in linked_teams}
+    cluster = linked_teams | survivors | {old for team_id in survivors for old in absorbed[team_id]}
+    played = sides_played(fetch_games(sb, sorted(cluster), columns=GAME_COLS), provider_id, canonical, survivors)
 
     families = {}
     records = []
@@ -310,8 +312,8 @@ def scan(sb, provider_code: str, since: date, today: date):
         }
 
         season_last = min(today, date(season_start.year + 1, 7, 31))
-        mine = played[team_id][linked_id]
-        others = [sides for other, sides in played[team_id].items() if other != linked_id]
+        mine = played[canonical(team_id)][linked_id]
+        others = [sides for other, sides in played[canonical(team_id)].items() if other != linked_id]
         reference_days = max(
             (len(clash_days(mine, theirs, season_start, season_last, reference=True)) for theirs in others), default=0
         )

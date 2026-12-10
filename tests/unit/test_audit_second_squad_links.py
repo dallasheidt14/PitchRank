@@ -299,6 +299,34 @@ def test_another_provider_s_games_are_no_part_of_a_clash():
     assert truth(games) == (0, 0, "no_clash")
 
 
+def test_a_live_team_carrying_a_merge_entry_keeps_its_clash():
+    """The linked row is live but also recorded as merged into another row, as resolve_target allows."""
+    games = clash_day("2026-09-05") + clash_day("2026-09-12")
+
+    assert truth(games, [merge(T1, "team-1-survivor")]) == (2, 2, "reference_clash")
+
+
+def test_a_sibling_row_merged_into_the_same_survivor_supplies_games_and_arrival():
+    """T1 and R both carry merge entries into one survivor; R's own id played before the link, once
+    filed under R and once under the survivor."""
+    sibling, sibling_id, survivor = "team-r", "440009", "team-1-survivor"
+    games = [
+        game(team=team_id, pid=pid, day=day, opponent=f"opp-{pid}-{day}", event=event, home_score=score)
+        for day, filed_under in (("2026-09-05", sibling), ("2026-09-12", survivor))
+        for team_id, pid, event, score in ((filed_under, sibling_id, "League", 2), (T1, LINKED, "Cup", 0))
+    ]
+    db = build(
+        teams=[team(T1, OWN), team(sibling, sibling_id, deprecated=True)],
+        aliases=[alias("a1", T1, LINKED)],
+        games=games,
+        merges=[merge(T1, survivor), merge(sibling, survivor, "2026-09-01T00:00:00+00:00")],
+    )
+    record = scan(db)[0]["a1"]
+
+    assert (record["blocking_ids"], record["blocked_at_link_time"]) == (sibling_id, "yes")
+    assert (record["reference_clash_days"], record["truth"]) == (2, "reference_clash")
+
+
 def test_one_opponent_under_two_merged_rows_is_no_clash():
     """Both ids played the same opponent, recorded once under a row since merged into the other."""
     days = ["2026-09-05", "2026-09-12"]
