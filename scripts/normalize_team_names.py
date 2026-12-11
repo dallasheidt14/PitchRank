@@ -183,6 +183,17 @@ _BAND_RE = re.compile(rf"(?<![\w'‘’/–-]){_BAND_SIDE}\s*[/\-–]\s*{_BAND_S
 # A four-digit birth year standing on its own in the name.
 _YEAR_RE = re.compile(r"(?<![A-Za-z0-9])(20[0-2]\d)(?![A-Za-z0-9])")
 
+# A U-age written with a space ("U 17", "GU 12", "U 14G", "GU 18/19") is joined before
+# any band is read, so it reads as its unspaced spelling: split on the space, its number
+# is a bare two digits read as a birth year, and a range after it a birth-year band. Only
+# a B or G may lead it (the rule src/utils/team_name_utils._UAGE_TOKEN keeps), so "MK MU 12
+# Boys" still reads as 2012, and one outside U6-U19 ("Man U 25") is no age and stays as written.
+_SPACED_UAGE_RE = re.compile(r"(?<![A-Za-z0-9])([BG]?U)\s+([0-9]{1,2})([BGMF]?)(?![0-9A-Za-z])", re.I)
+
+
+def _join_spaced_u_age(match: re.Match) -> str:
+    return "".join(match.groups()) if 6 <= int(match.group(2)) <= 19 else match.group(0)
+
 
 def _column_contradicted(name: str, cohort_label: str) -> bool:
     """Whether a birth year in the name disagrees with teams.age_group.
@@ -226,7 +237,8 @@ def _resolve_band(name: str):
     write the band with spaces often enough ("2013 - 2014") that a per-token scan
     sees two separate years and consumes the first one as the age.
 
-    Returns (name, label): EVERY current band replaced, and label the cohort of the
+    Returns (name, label): each spaced U-age joined first ("GU 18/19" -> "GU18/19"), so its
+    range is never read as a band, EVERY current band replaced, and label the cohort of the
     last band read, or None if the name holds no band. Every band, not just the
     first: "Cape Coral Soccer - 2007/2008 Cyclone RL B07/08" states the cohort twice,
     and collapsing only the leading one leaves a band behind for the next run to
@@ -280,7 +292,7 @@ def _resolve_band_with_placeholders(name: str):
         kept.append(match.group(0))
         return f"\x00{len(kept) - 1}\x00"
 
-    return _BAND_RE.sub(_replace, name), label_seen, kept
+    return _BAND_RE.sub(_replace, _SPACED_UAGE_RE.sub(_join_spaced_u_age, name)), label_seen, kept
 
 
 def normalize_team_name(

@@ -110,6 +110,14 @@ def test_a_u_age_range_without_a_second_u_counts_as_a_band():
     assert judge("Rush 2018 Red", "Rush U9/10 Red", age_group="u9") == ("REVIEW", ONE_SIDED)
 
 
+def test_a_spaced_u_age_range_with_a_boys_letter_counts_as_a_band():
+    assert judge("Rush 2018 Red", "Rush BU 9/10 Red", age_group="u9") == ("REVIEW", ONE_SIDED)
+
+
+def test_a_spaced_u_age_range_with_a_girls_letter_counts_as_a_band():
+    assert judge("Rush 2018 Red", "Rush GU 9/10 Red", age_group="u9") == ("REVIEW", ONE_SIDED)
+
+
 def test_a_season_tag_does_not_cancel_a_band():
     assert judge("Rush B2008/2009 Red", "Rush U19 Red (26/27)") == ("REVIEW", ONE_SIDED)
 

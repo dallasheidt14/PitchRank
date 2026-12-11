@@ -81,12 +81,16 @@ ROOT = Path(__file__).resolve().parents[2]
         ("Century United Under 10 Boys Gold", set()),
         ("Erie FC Under 14/15 Girls", set()),
         ("Radnor Soccer Club U 17 Girls Black", set()),
+        ("Lakes FC GU 15 Girls", set()),
+        ("Lakes FC BU 12 Boys", set()),
         ("GSA U13/14B Grey", set()),
         # The spelled-out and spaced forms are the two that can swallow an
         # ordinary word: "Thunder 12" ends in "under", and a club initial ending
-        # in U ("MK MU") reads as a U-age unless the token must start a word.
+        # in U ("MK MU", "Fremont FU") would read as a U-age if the token could
+        # start mid-word or take an M or F before its U.
         ("Thunder 12 Boys", {2012}),
         ("MK MU 12 Boys", {2012}),
+        ("Fremont FU 12 Boys", {2012}),
         # A birth-year band standing beside a U-age is still a birth-year band.
         ("Seacoast United - U14G -12/13 Nal", {2012, 2013}),
         ("MK MU U15/16G Blue 2010/11", {2010, 2011}),
