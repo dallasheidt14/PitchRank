@@ -26,7 +26,13 @@ export const FORMULA_ARMS = [
 ] as const;
 export type FormulaArm = (typeof FORMULA_ARMS)[number];
 type Weights = { POWER_SCORE: number; SOS: number; RECENT_FORM: number; MATCHUP: number };
-type Controls = { sosMultiplier?: number; weights?: Weights; sosCoefficient?: number; recordCoefficient?: number };
+type Controls = {
+  sosMultiplier?: number;
+  weights?: Weights;
+  sosCoefficient?: number;
+  recordCoefficient?: number;
+  goalsPerTeam?: number;
+};
 export const FORMULA_CONTROLS: Record<FormulaArm, Controls> = {
   baseline: {},
   sos_x0: { sosMultiplier: 0 },
@@ -38,6 +44,8 @@ export const FORMULA_CONTROLS: Record<FormulaArm, Controls> = {
   extra_record_off: { recordCoefficient: 0 },
 };
 export interface FormulaTrace {
+  effectiveAge?: number | null;
+  goalsPerTeam?: number;
   weights: Weights;
   terms: Record<string, number>;
   strengthSignal: number;
@@ -163,7 +171,8 @@ export function validateFormulaPrediction(p: MatchPrediction) {
 /** Compiles the actual pinned source in memory: default CLI mode creates no temporary files. */
 export async function createFormulaRuntime(
   calibration: NonNullable<MatchPredictionShadowContext['calibration']>,
-  frontendRoot: string
+  frontendRoot: string,
+  options: { traceGoalBaseline?: boolean } = {}
 ) {
   if (
     !calibration ||
@@ -181,7 +190,19 @@ export async function createFormulaRuntime(
       return [name, source];
     })
   );
-  const generated = instrumentFormula(sources['matchPredictor.ts']);
+  let generated = instrumentFormula(sources['matchPredictor.ts']);
+  if (options.traceGoalBaseline) {
+    generated = replaceOnce(
+      generated,
+      'const leagueAvgGoals = getLeagueAverageGoals(effectiveAge);',
+      'const leagueAvgGoals = researchControls.goalsPerTeam ?? getLeagueAverageGoals(effectiveAge);'
+    );
+    generated = replaceOnce(
+      generated,
+      'researchTrace = {\n    weights,',
+      'researchTrace = {\n    effectiveAge, goalsPerTeam: leagueAvgGoals, weights,'
+    );
+  }
   const snapshots = Object.fromEntries(
     Object.entries(PREDICTOR_CALIBRATION_FILES).map(([key, name]) => [
       name,
