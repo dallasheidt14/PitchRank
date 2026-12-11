@@ -4022,3 +4022,23 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `club_state_or_blank` in `src/models/mlsnext_kitman_keys.py` (reads `config/mlsnext_kitman_club_states.json`), and the weekly `mlsnext-kitman-scraper.yml` run whose `games.csv` gives each squad's opponents
 - **Why**: The table is filled once (`prepare_mlsnext_kitman_club_states.py` never revisits an entry) and nothing re-checks it. "Skyline Soccer Association" sat at PA while every opponent of its U13/U14 AD squads was a Colorado or New Mexico club, so the two teams the importer created landed on the Pennsylvania board until the owner caught it on 2026-12-10. A report-only list of clubs whose table state matches none of their opponents' clubs would surface this before a team is created. Separate from IMP-434, which is about renames.
 - **Noted**: 2026-12-10
+
+### Give each game-import process its own build_logs row
+
+- **ID**: IMP-445
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `BUILD_ID` in `config/settings.py` and `EnhancedETLPipeline._log_build_metrics` in `src/etl/enhanced_pipeline.py`
+- **Why**: `BUILD_ID` is the process start time to the second, and `_log_build_metrics` looks its row up and updates it by `build_id` and `stage`. Two imports that start in the same second (a Help Clear Queue import and a Process Missing Games import, say) therefore share one row, and the later write replaces the other's counts and its `github_workflow`/`github_run_id` tags, so the dashboard's per-run tables (`_load_queue_run_imports` in `dashboard.py`) lose that run. Rare. A microsecond or uuid suffix would make the row unique; `scripts/diagnose_puri_cup_buckets.py` prints `build_id`, so check it still reads. Raised by peer review on 2026-12-11; the collision is from the code, not observed in data.
+- **Noted**: 2026-12-11
+
+### Replace the deprecated use_container_width across dashboard.py
+
+- **ID**: IMP-446
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: every `use_container_width=True` argument in `dashboard.py` (about 50 calls, mostly `st.dataframe`), and the `streamlit>=1.29.0` floor in `requirements.txt`
+- **Why**: The locked Streamlit 1.50.0 logs a deprecation warning on every render and names 2025-12-31 for removal; once a release drops it, each call raises `TypeError`, which the sections' `try`/`except` blocks turn into error boxes. The replacement `width='stretch'` needs the floor raised in the same change, since 1.29's `width` takes only an integer. Raised by the API-usage review on 2026-12-11.
+- **Noted**: 2026-12-11
