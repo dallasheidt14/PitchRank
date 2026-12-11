@@ -1,0 +1,222 @@
+[
+  {
+    "age": null,
+    "fixtures": 2572,
+    "gender": null,
+    "goals": 12485,
+    "ordinary_fixtures": 2539,
+    "ordinary_goals": 11875,
+    "records": "3408",
+    "status": "ambiguous pair and day"
+  },
+  {
+    "age": "u10",
+    "fixtures": 39026,
+    "gender": "Female",
+    "goals": 208220,
+    "ordinary_fixtures": 38780,
+    "ordinary_goals": 203785,
+    "records": "39026",
+    "status": "eligible"
+  },
+  {
+    "age": "u10",
+    "fixtures": 72469,
+    "gender": "Male",
+    "goals": 476105,
+    "ordinary_fixtures": 71561,
+    "ordinary_goals": 459763,
+    "records": "72469",
+    "status": "eligible"
+  },
+  {
+    "age": "u11",
+    "fixtures": 39113,
+    "gender": "Female",
+    "goals": 169170,
+    "ordinary_fixtures": 39036,
+    "ordinary_goals": 167793,
+    "records": "39113",
+    "status": "eligible"
+  },
+  {
+    "age": "u11",
+    "fixtures": 73935,
+    "gender": "Male",
+    "goals": 418518,
+    "ordinary_fixtures": 73551,
+    "ordinary_goals": 411800,
+    "records": "73935",
+    "status": "eligible"
+  },
+  {
+    "age": "u12",
+    "fixtures": 43252,
+    "gender": "Female",
+    "goals": 176641,
+    "ordinary_fixtures": 43202,
+    "ordinary_goals": 175757,
+    "records": "43252",
+    "status": "eligible"
+  },
+  {
+    "age": "u12",
+    "fixtures": 78852,
+    "gender": "Male",
+    "goals": 416183,
+    "ordinary_fixtures": 78535,
+    "ordinary_goals": 410551,
+    "records": "78852",
+    "status": "eligible"
+  },
+  {
+    "age": "u13",
+    "fixtures": 35447,
+    "gender": "Female",
+    "goals": 125487,
+    "ordinary_fixtures": 35417,
+    "ordinary_goals": 124968,
+    "records": "35447",
+    "status": "eligible"
+  },
+  {
+    "age": "u13",
+    "fixtures": 63405,
+    "gender": "Male",
+    "goals": 292639,
+    "ordinary_fixtures": 63248,
+    "ordinary_goals": 289794,
+    "records": "63405",
+    "status": "eligible"
+  },
+  {
+    "age": "u14",
+    "fixtures": 36679,
+    "gender": "Female",
+    "goals": 128949,
+    "ordinary_fixtures": 36646,
+    "ordinary_goals": 128368,
+    "records": "36679",
+    "status": "eligible"
+  },
+  {
+    "age": "u14",
+    "fixtures": 62916,
+    "gender": "Male",
+    "goals": 276665,
+    "ordinary_fixtures": 62745,
+    "ordinary_goals": 273599,
+    "records": "62916",
+    "status": "eligible"
+  },
+  {
+    "age": "u15",
+    "fixtures": 25676,
+    "gender": "Female",
+    "goals": 92656,
+    "ordinary_fixtures": 25647,
+    "ordinary_goals": 92154,
+    "records": "25676",
+    "status": "eligible"
+  },
+  {
+    "age": "u15",
+    "fixtures": 44063,
+    "gender": "Male",
+    "goals": 183919,
+    "ordinary_fixtures": 43966,
+    "ordinary_goals": 182188,
+    "records": "44063",
+    "status": "eligible"
+  },
+  {
+    "age": "u16",
+    "fixtures": 18648,
+    "gender": "Female",
+    "goals": 64468,
+    "ordinary_fixtures": 18638,
+    "ordinary_goals": 64296,
+    "records": "18648",
+    "status": "eligible"
+  },
+  {
+    "age": "u16",
+    "fixtures": 32886,
+    "gender": "Male",
+    "goals": 128114,
+    "ordinary_fixtures": 32840,
+    "ordinary_goals": 127316,
+    "records": "32886",
+    "status": "eligible"
+  },
+  {
+    "age": "u17",
+    "fixtures": 14716,
+    "gender": "Female",
+    "goals": 51395,
+    "ordinary_fixtures": 14703,
+    "ordinary_goals": 51166,
+    "records": "14716",
+    "status": "eligible"
+  },
+  {
+    "age": "u17",
+    "fixtures": 25908,
+    "gender": "Male",
+    "goals": 104038,
+    "ordinary_fixtures": 25868,
+    "ordinary_goals": 103302,
+    "records": "25908",
+    "status": "eligible"
+  },
+  {
+    "age": "u19",
+    "fixtures": 13392,
+    "gender": "Female",
+    "goals": 50984,
+    "ordinary_fixtures": 13381,
+    "ordinary_goals": 50783,
+    "records": "13392",
+    "status": "eligible"
+  },
+  {
+    "age": "u19",
+    "fixtures": 17385,
+    "gender": "Male",
+    "goals": 72677,
+    "ordinary_fixtures": 17340,
+    "ordinary_goals": 71804,
+    "records": "17385",
+    "status": "eligible"
+  },
+  {
+    "age": null,
+    "fixtures": 3858,
+    "gender": null,
+    "goals": 24549,
+    "ordinary_fixtures": 3769,
+    "ordinary_goals": 22830,
+    "records": "3858",
+    "status": "unknown or mixed gender"
+  },
+  {
+    "age": null,
+    "fixtures": 157284,
+    "gender": null,
+    "goals": 844315,
+    "ordinary_fixtures": 155788,
+    "ordinary_goals": 817361,
+    "records": "157284",
+    "status": "unknown, mixed or unsupported age"
+  },
+  {
+    "age": null,
+    "fixtures": 1038,
+    "gender": null,
+    "goals": 5359,
+    "ordinary_fixtures": 1027,
+    "ordinary_goals": 5148,
+    "records": "1038",
+    "status": "unresolved or same team"
+  }
+]

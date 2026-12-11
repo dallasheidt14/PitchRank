@@ -1,0 +1,55 @@
+name: Compare Goal Calibration Study
+on:
+  schedule:
+    - cron: '35 16 * * *'
+  workflow_run:
+    workflows: [Compare Live Monitoring]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      execute:
+        type: boolean
+        default: false
+        description: Save immutable forecasts to the private study archive
+permissions:
+  contents: read
+concurrency:
+  group: compare-goal-calibration-study
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: >-
+      vars.COMPARE_GOAL_STUDY_REVISION != '' && vars.COMPARE_GOAL_MONITOR_SIGNATURE != '' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       github.event_name == 'schedule' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      COMPARE_GOAL_MONITOR_SIGNATURE: ${{ vars.COMPARE_GOAL_MONITOR_SIGNATURE }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ vars.COMPARE_GOAL_STUDY_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -r requirements.lock
+      - run: npm ci --ignore-scripts
+        working-directory: frontend
+      - name: Capture pairs or verify settlement
+        env:
+          EXECUTE: ${{ github.event_name != 'workflow_dispatch' || inputs.execute }}
+        run: |
+          mode=()
+          if [ "$EXECUTE" = 'true' ]; then mode+=(--execute); fi
+          python scripts/run_compare_goal_study.py "${mode[@]}"
