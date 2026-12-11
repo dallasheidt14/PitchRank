@@ -4063,3 +4063,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `_match_team` and `_fuzzy_match_team` in `src/models/affinity_wa_matcher.py`
 - **Why**: On 2026-09-14 a WA club's 2026-27 RCL registrations became new team rows instead of matching the club's existing squad rows, which already held those squads' Affinity WA aliases from 2025-26, so each squad's new season sat on a row apart from its history. Six such pairs in one club were merged by hand on 2026-12-11. Find the step that refused the match, and measure how many WA teams the September import split, before fixing it. A transient read error is one candidate ("Stop provider matchers turning a failed search read into a new team").
 - **Noted**: 2026-12-11
+
+### Drop the unused get_scrape_eligibility_counts database function
+
+- **ID**: IMP-449
+- **Status**: open
+- **Type**: direct
+- **Category**: refactor
+- **Where**: `public.get_scrape_eligibility_counts` (newest definition in `supabase/migrations/20261121000400_scrape_eligibility_reads_placeholder_team_name.sql`) and `PLACEHOLDER_FUNCTIONS` in `tests/unit/test_scrape_activity_predicate.py`
+- **Why**: The dashboard's Team Scraping Status section was its only caller, and that section is gone, so nothing in Python, TypeScript or a workflow calls it. The guard test still lists it in `PLACEHOLDER_FUNCTIONS`, so any change to the placeholder-name clause has to redefine it too, as `20261121000400` did, and its `COMMENT ON FUNCTION` from `20260423000000` still says it serves dashboard KPIs. Fix: a hand-applied `DROP FUNCTION IF EXISTS public.get_scrape_eligibility_counts(uuid)` migration with a ledger repair, and taking it off `PLACEHOLDER_FUNCTIONS`; `_newest_definition` picks the latest file holding a body, so it would still find the old CREATE after a drop. Wait until the owner's local dashboard checkout no longer calls it, or that section shows an error. Related: IMP-130.
+- **Noted**: 2026-12-11

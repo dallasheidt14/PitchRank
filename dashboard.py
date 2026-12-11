@@ -10,8 +10,6 @@ import pandas as pd
 import streamlit as st
 
 from config.settings import AGE_GROUPS, PROJECT_NAME, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL, VERSION
-from src.utils.placeholder_team_names import is_placeholder_team_name
-from src.utils.team_utils import scrape_excluded_birth_years
 from supabase import create_client
 
 # Optional Stripe SDK for account reconciliation
@@ -193,33 +191,6 @@ def _load_queue_run_imports():
         'clear_queue': _imports_per_run(clear_queue.data or [])[:5],
         'missing_games': _imports_per_run(missing_games.data or []),
     }
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def _load_scrape_eligibility(provider_id):
-    db = get_database()
-    if not db:
-        return {'recent': 0, 'stale': 0, 'never': 0}
-    res = execute_with_retry(
-        lambda: db.rpc(
-            'get_scrape_eligibility_counts',
-            {'p_provider_id': provider_id},
-        )
-    )
-    row = (res.data or [{}])[0]
-    return {
-        'recent': int(row.get('recent_count') or 0),
-        'stale': int(row.get('stale_count') or 0),
-        'never': int(row.get('never_count') or 0),
-    }
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def _load_providers():
-    db = get_database()
-    if not db:
-        return []
-    return (db.table('providers').select('id, name, code').execute().data) or []
 
 
 @st.cache_data(ttl=180, show_spinner=False)
@@ -934,144 +905,6 @@ elif section == "📈 Database Import Stats":
                         st.caption("No runs recorded yet")
         except Exception as e:
             st.error(f"Error loading queue run imports: {e}")
-
-        st.divider()
-
-        # Team Scraping Status
-        st.subheader("Team Scraping Status")
-        st.caption(
-            "Counts below include only **scrape-eligible** teams (U10-U19, excluding "
-            "placeholder-named rows). Matches the exact filters applied by the scrape workflow, so the "
-            "\"needs scraping\" totals reflect what the workflow will actually pick up."
-        )
-
-        try:
-            providers_list = _load_providers()
-
-            # Build provider filter options: "All Providers" + each provider
-            provider_filter_options = ["All Providers"] + [p['name'] for p in providers_list]
-            selected_provider = st.selectbox(
-                "Filter by Provider",
-                options=provider_filter_options,
-                key="scrape_status_provider"
-            )
-
-            # Resolve selected provider's UUID (None = all providers)
-            selected_provider_id = None
-            if selected_provider != "All Providers":
-                selected_provider_id = next(
-                    (p['id'] for p in providers_list if p['name'] == selected_provider),
-                    None,
-                )
-
-            counts = _load_scrape_eligibility(selected_provider_id)
-            recent_count = counts['recent']
-            stale_count = counts['stale']
-            never_count = counts['never']
-
-            # Total teams for percentage calculation
-            total_teams = recent_count + stale_count + never_count
-
-            provider_label = selected_provider if selected_provider != "All Providers" else "all providers"
-
-            col1, col2, col3, col4 = st.columns(4)
-
-            with col1:
-                pct = (recent_count / total_teams * 100) if total_teams > 0 else 0
-                st.metric("Recently Scraped (<7d)", f"{recent_count:,}",
-                         help=f"{pct:.1f}% of {provider_label} teams")
-            with col2:
-                pct = (stale_count / total_teams * 100) if total_teams > 0 else 0
-                st.metric("Stale (>7d)", f"{stale_count:,}",
-                         help=f"{pct:.1f}% of {provider_label} teams - need re-scraping")
-            with col3:
-                pct = (never_count / total_teams * 100) if total_teams > 0 else 0
-                st.metric("Never Scraped", f"{never_count:,}",
-                         help=f"{pct:.1f}% of {provider_label} teams")
-            with col4:
-                up_to_date_pct = (recent_count / total_teams * 100) if total_teams > 0 else 0
-                st.metric("Coverage", f"{up_to_date_pct:.1f}%",
-                         help=f"Percentage of {provider_label} teams scraped within 7 days")
-
-            # Per-provider summary table (always shown below the metrics).
-            # Same eligibility RPC, once per provider.
-            if selected_provider == "All Providers" and len(providers_list) > 1:
-                with st.expander("Per-Provider Breakdown", expanded=True):
-                    provider_rows = []
-                    for prov in providers_list:
-                        try:
-                            p_counts = _load_scrape_eligibility(prov['id'])
-                            p_recent_ct = p_counts['recent']
-                            p_stale_ct = p_counts['stale']
-                            p_never_ct = p_counts['never']
-                            p_total = p_recent_ct + p_stale_ct + p_never_ct
-                            p_coverage = (p_recent_ct / p_total * 100) if p_total > 0 else 0
-                            provider_rows.append({
-                                'Provider': prov['name'],
-                                'Recent (<7d)': p_recent_ct,
-                                'Stale (>7d)': p_stale_ct,
-                                'Never Scraped': p_never_ct,
-                                'Total': p_total,
-                                'Coverage': f"{p_coverage:.1f}%",
-                            })
-                        except Exception as prov_err:
-                            provider_rows.append({
-                                'Provider': prov['name'],
-                                'Recent (<7d)': '?',
-                                'Stale (>7d)': '?',
-                                'Never Scraped': '?',
-                                'Total': '?',
-                                'Coverage': f"Error: {prov_err}",
-                            })
-                    if provider_rows:
-                        st.dataframe(pd.DataFrame(provider_rows), use_container_width=True, hide_index=True)
-
-            # Show list of stale teams in expander. Applies the same eligibility
-            # filters as the counts above so operators don't see U8/U9 or
-            # placeholder teams in a list claiming "teams needing scraping."
-            if stale_count > 0 or never_count > 0:
-                with st.expander(f"View Teams Needing Scraping ({stale_count + never_count:,} teams)"):
-                    excluded_birth_years = scrape_excluded_birth_years()
-                    # Case variants on age_group cover stored 'u8' vs 'U8'.
-                    excluded_age_groups = ['U8', 'U-8', 'U9', 'U-9', 'u8', 'u-8', 'u9', 'u-9']
-
-                    seven_days_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
-
-                    stale_query = db.table('teams').select(
-                        'team_name, age_group, gender, state_code, last_scraped_at, birth_year, provider_team_id'
-                    ).or_(
-                        f'last_scraped_at.lt.{seven_days_ago},last_scraped_at.is.null'
-                    ).not_.in_(
-                        'age_group', excluded_age_groups
-                    ).not_.in_(
-                        'birth_year', excluded_birth_years
-                    )
-                    if selected_provider_id:
-                        stale_query = stale_query.eq('provider_id', selected_provider_id)
-                    # Over-fetch a bit so we can drop placeholder-named
-                    # rows in Python (the PostgREST client can't express the
-                    # legacy form's cross-column predicate).
-                    stale_teams = stale_query.order('last_scraped_at', desc=False, nullsfirst=True).limit(200).execute()
-
-                    display_rows = [
-                        t for t in (stale_teams.data or [])
-                        if not is_placeholder_team_name(t.get('team_name'), str(t.get('provider_team_id') or ''))
-                    ][:100]
-
-                    if display_rows:
-                        df = pd.DataFrame(display_rows)[
-                            ['team_name', 'age_group', 'gender', 'state_code', 'last_scraped_at']
-                        ]
-                        df['last_scraped_at'] = df['last_scraped_at'].apply(
-                            lambda x: format_az(x, '%Y-%m-%d') if x else 'Never'
-                        )
-                        df.columns = ['Team Name', 'Age Group', 'Gender', 'State', 'Last Scraped']
-                        st.dataframe(df, use_container_width=True, hide_index=True)
-                        if len(display_rows) == 100:
-                            st.caption("Showing first 100 eligible teams. More may need scraping.")
-
-        except Exception as e:
-            st.error(f"Error loading scraping status: {e}")
 
         st.divider()
 
