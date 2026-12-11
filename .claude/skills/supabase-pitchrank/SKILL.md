@@ -1,6 +1,6 @@
 ---
 name: supabase-pitchrank
-description: Safe Supabase patterns for PitchRank - table schemas, query limits, timeouts, grants, and what NOT to do. Use when writing or reviewing a Supabase query, RPC, migration or a test double for supabase-py, tracing where a team_alias_map row came from, reading quarantine_games, bulk-updating games (including is_excluded), diagnosing a statement timeout, answering a Supabase security-advisor email such as "table publicly accessible", connecting a dedicated Postgres login role through the pooler or guarding a table an automated session writes, or uploading to or downloading from Supabase Storage (storage3) in Python, including threaded transfers and deciding which storage errors to retry.
+description: Safe Supabase patterns for PitchRank - table schemas, query limits, timeouts, grants, and what NOT to do. Use when writing or reviewing a Supabase query, RPC, migration or a test double for supabase-py, tracing where a team_alias_map row came from, reading quarantine_games or build_logs import counts, bulk-updating games (including is_excluded), diagnosing a statement timeout, answering a Supabase security-advisor email such as "table publicly accessible", connecting a dedicated Postgres login role through the pooler or guarding a table an automated session writes, or uploading to or downloading from Supabase Storage (storage3) in Python, including threaded transfers and deciding which storage errors to retry.
 ---
 
 # Supabase Safety Skill for PitchRank
@@ -327,6 +327,23 @@ created_at     TIMESTAMPTZ
 Every provider's rejected games land here under the same messages. TGS logs
 `Missing required field: opponent_id` routinely, for instance. Filter
 `raw_data->>'provider'` before reading a count as evidence about one provider's import.
+
+### `build_logs`
+
+One row per game-import process (two started in the same second share one, IMP-445):
+`EnhancedETLPipeline._log_build_metrics` finds it by `build_id` (`BUILD_ID`, the process start to the
+second) and `stage = 'game_import'` and rewrites it in place, so `started_at` holds the last write's time.
+`records_succeeded` counts new games inserted; `records_failed` is quarantined plus duplicates found
+(games already stored). It writes after batch 1, every 50th batch and a failed batch.
+
+A row whose `parameters` has a `github_workflow` key (null outside Actions) comes from code that also
+writes once when the import finishes, unless it is a dry run or the run died first; `github_workflow` is
+the workflow file (`clear-queue.yml`) and `github_run_id` the run, so filter with
+`.eq('parameters->>github_workflow', ...)`. A row without the key holds the last checkpoint, not the
+total, for any import over one batch (Help Clear Queue streams 1,000 a batch): the 2026-12-11 Clear
+Queue run added 260 games and its row said 12. Read such a run's total from the `IMPORT_RESULT:` line of
+`gh run view <id> --log`. Dry runs write rows too (IMP-393); select them with
+`.eq('parameters->>dry_run', 'true')`.
 
 ### `team_match_review_queue`
 ```sql
