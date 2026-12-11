@@ -2069,6 +2069,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `src/utils/team_utils.py` `_BAND_RUN_RE`; `scripts/normalize_team_names.py` `_BAND_RE`
 - **Why**: Both band readers check only the character right before a run, so a space defeats the U-age guard: on main "Club GU 18/19 Red" reads as a 2018/19 band (U8) and "Club U 13/14" as U13. The apostrophe forms ("Club GU '18/'19 Red") read the same way as their bare twins (raised in review, 2026-10-12). Two saved names have a spaced U before a band ("BU 16/15", read U11). Wanted: refuse a run after a U prefix plus optional spaces or a hyphen, in both readers; measure the live renames and band changes first.
 - **Noted**: 2026-10-12
+- **Update (2026-12-11)**: `normalize_team_names._resolve_band_with_placeholders` now joins a spaced U-age (B or G prefix, U6-U19) before reading bands (branch `fix/gendered-spaced-u-age`). The rewrite, its `original_name` veto, `fix_band_cohorts.band_of`/`single_band` and the audit's `_has_band` therefore no longer read "Club GU 18/19 Red" or "Fairhope Select U 14/15 Boys White" as birth-year bands. Still open: `team_utils._BAND_RUN_RE` (`extract_band_birth_year("Club GU 18/19 Red")` is 2019); a range with a spaced separator, which the rewrite reads as one U-age plus a stray number ("U 13 - 14" on a u14 row becomes "U14 - 14", as "U13 - 14" does); the apostrophe forms ("Club GU '18/'19 Red"); and 18 live rows the old normalizer already rewrote from a spaced U-age to a birth year ("BU 12 Green" to "BU 2012 Green", visible in `team_name_original`). A rerun leaves those 18 as they are, and 16 of them are filed in their false year's age group (a "U 14" name filed u13), so check their age groups before any rename.
 
 ### Remove fuse.js with the next MatchBalance sample refresh
 
@@ -4041,4 +4042,24 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: reliability
 - **Where**: every `use_container_width=True` argument in `dashboard.py` (about 50 calls, mostly `st.dataframe`), and the `streamlit>=1.29.0` floor in `requirements.txt`
 - **Why**: The locked Streamlit 1.50.0 logs a deprecation warning on every render and names 2025-12-31 for removal; once a release drops it, each call raises `TypeError`, which the sections' `try`/`except` blocks turn into error boxes. The replacement `width='stretch'` needs the floor raised in the same change, since 1.29's `width` takes only an integer. Raised by the API-usage review on 2026-12-11.
+- **Noted**: 2026-12-11
+
+### Read a spaced gendered U-age ("GU 12") in the gender screen and the tournament label reader
+
+- **ID**: IMP-447
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `stated_gender` in `scripts/find_cross_provider_duplicates.py` (built on `AFFIX_B`/`AFFIX_G` in `scripts/fix_gender_from_registered_name.py`); `_affix` in `src/utils/team_gender.py`; `_SPACED_U` in `src/tournaments/cohort_labels.py`
+- **Why**: `_UAGE_TOKEN` and the normalizer read "GU 12" as a U-age since branch `fix/gendered-spaced-u-age`, but these readers do not (checked 2026-12-11): `stated_gender("EDGE GU 12 Gold")` is None, so the squad-key scan's gender screen cannot refuse "GU 12" against "BU 12" when both rows carry the same stored gender, and `_SPACED_U` (`\b(?:under|u)\s+`) has no B/G prefix, so `read_label` finds no cohort in "GU 12". No live row reaches the gender gap today: the one spaced GU/BU name whose stored gender disagrees is "BU 2007 Pink-PR", a four-digit year. `fix_gender_from_registered_name.py` writes genders, so take a dry-run diff before widening its affix. The broader gender-reader consolidation is the "Read a team's gender with one grammar instead of seven" entry.
+- **Noted**: 2026-12-11
+
+### Find why the Affinity WA import made a new row for a squad the club already had
+
+- **ID**: IMP-448
+- **Status**: open
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `_match_team` and `_fuzzy_match_team` in `src/models/affinity_wa_matcher.py`
+- **Why**: On 2026-09-14 the 2026-27 RCL registration "Whatcom FC Rangers GU 12 Gold" became a new team instead of matching the club's squad row "WFC Rangers GU12 Gold", which already held two Affinity WA aliases from 2025-26. The split left a customer's watched page at last season's record while the new row went 10-0-0; it was merged by hand on 2026-12-11. A read-only squad-key scan that day found five more Whatcom pairs of the same shape (U12 Silver, BU12 Blue, three in U13). Find the step that refused the match, and measure how many WA teams the September import split, before fixing it. A transient read error is one candidate ("Stop provider matchers turning a failed search read into a new team").
 - **Noted**: 2026-12-11
