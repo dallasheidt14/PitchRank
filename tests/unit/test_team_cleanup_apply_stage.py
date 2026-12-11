@@ -952,6 +952,7 @@ NOT_A_WRITER = {
     "reddit-pulse-weekly.yml": "writes only its own reddit_pulse_weeks row through a login that can "
     "insert nowhere else; never writes teams, states, ages or games",
     "compare-forecast-catchup.yml": "dispatches private forecast collectors and reads coverage; no team writes",
+    "compare-goal-study.yml": "reads fixture and team data and writes only its private study archive",
     "compare-winner-study.yml": "writes only private winner forecasts and research reports; "
     "never writes teams, states, ages or games, and publishes no rankings",
     "compare-score-study.yml": "writes only private score forecasts and research reports; "
