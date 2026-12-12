@@ -1,0 +1,168 @@
+{
+  "schema": 1,
+  "seasonStart": "2025-08-01",
+  "seasonEnd": "2026-07-31",
+  "sourceRecords": 903356,
+  "sqlSha256": "c8a43c1726eeb606ec31fda099aaadda16947067b75fa25875f4bca066ffbaeb",
+  "aggregateSha256": "6c6fdca44901b717ee7cbd9ba45adc743f28a60acffbaae2156ffa5ed76c6176",
+  "overall": {
+    "games": 737768,
+    "goals": 3436828,
+    "perTeam": 2.3292064714110667
+  },
+  "ages": {
+    "u10": {
+      "Female": {
+        "games": 39026,
+        "goals": 208220,
+        "perTeam": 2.6677087070158354
+      },
+      "Male": {
+        "games": 72469,
+        "goals": 476105,
+        "perTeam": 3.284887331134692
+      },
+      "pooled": {
+        "games": 111495,
+        "goals": 684325,
+        "perTeam": 3.0688595901161486
+      }
+    },
+    "u11": {
+      "Female": {
+        "games": 39113,
+        "goals": 169170,
+        "perTeam": 2.162580216296372
+      },
+      "Male": {
+        "games": 73935,
+        "goals": 418518,
+        "perTeam": 2.830310407790627
+      },
+      "pooled": {
+        "games": 113048,
+        "goals": 587688,
+        "perTeam": 2.5992852593588562
+      }
+    },
+    "u12": {
+      "Female": {
+        "games": 43252,
+        "goals": 176641,
+        "perTeam": 2.041998057893277
+      },
+      "Male": {
+        "games": 78852,
+        "goals": 416183,
+        "perTeam": 2.639013595089535
+      },
+      "pooled": {
+        "games": 122104,
+        "goals": 592824,
+        "perTeam": 2.427537181419118
+      }
+    },
+    "u13": {
+      "Female": {
+        "games": 35447,
+        "goals": 125487,
+        "perTeam": 1.7700651677151804
+      },
+      "Male": {
+        "games": 63405,
+        "goals": 292639,
+        "perTeam": 2.3076965538995347
+      },
+      "pooled": {
+        "games": 98852,
+        "goals": 418126,
+        "perTeam": 2.114909157123781
+      }
+    },
+    "u14": {
+      "Female": {
+        "games": 36679,
+        "goals": 128949,
+        "perTeam": 1.7578041931350363
+      },
+      "Male": {
+        "games": 62916,
+        "goals": 276665,
+        "perTeam": 2.1986855489859494
+      },
+      "pooled": {
+        "games": 99595,
+        "goals": 405614,
+        "perTeam": 2.0363170841909732
+      }
+    },
+    "u15": {
+      "Female": {
+        "games": 25676,
+        "goals": 92656,
+        "perTeam": 1.8043308926624084
+      },
+      "Male": {
+        "games": 44063,
+        "goals": 183919,
+        "perTeam": 2.0870004312007806
+      },
+      "pooled": {
+        "games": 69739,
+        "goals": 276575,
+        "perTeam": 1.98292920747358
+      }
+    },
+    "u16": {
+      "Female": {
+        "games": 18648,
+        "goals": 64468,
+        "perTeam": 1.7285499785499785
+      },
+      "Male": {
+        "games": 32886,
+        "goals": 128114,
+        "perTeam": 1.9478501489995743
+      },
+      "pooled": {
+        "games": 51534,
+        "goals": 192582,
+        "perTeam": 1.868494586098498
+      }
+    },
+    "u17": {
+      "Female": {
+        "games": 14716,
+        "goals": 51395,
+        "perTeam": 1.746228594726828
+      },
+      "Male": {
+        "games": 25908,
+        "goals": 104038,
+        "perTeam": 2.0078354176316195
+      },
+      "pooled": {
+        "games": 40624,
+        "goals": 155433,
+        "perTeam": 1.9130686293816463
+      }
+    },
+    "u19": {
+      "Female": {
+        "games": 13392,
+        "goals": 50984,
+        "perTeam": 1.9035244922341696
+      },
+      "Male": {
+        "games": 17385,
+        "goals": 72677,
+        "perTeam": 2.090221455277538
+      },
+      "pooled": {
+        "games": 30777,
+        "goals": 123661,
+        "perTeam": 2.00898398154466
+      }
+    }
+  }
+}

@@ -427,7 +427,7 @@ _VARIANT_AGE_PATTERNS = [
 # leave its tail behind as the squad label.
 _UAGE_RUN = re.compile(
     r"(?<![A-Za-z0-9])"
-    r"(?:[BGMF]?U-?\d{1,2}|\d{1,2}U|(?:under|u)\s+\d{1,2}|\d{1,2}(?=(?:\s*[/-]\s*\d{1,2})+U))[BGMF]?"
+    r"(?:[BGMF]?U-?\d{1,2}|\d{1,2}U|(?:under|[BG]?u)\s+\d{1,2}|\d{1,2}(?=(?:\s*[/-]\s*\d{1,2})+U))[BGMF]?"
     r"(?:\s*[/-]\s*(?:[BGMF]?U-?)?\d{1,2}U?[BGMF]?)*"
     r"(?![\dA-Za-z])",
     re.I,
@@ -511,12 +511,12 @@ _BIRTH_YEAR_MIN, _BIRTH_YEAR_MAX = 2005, 2020
 # "GSA U13/14B Grey" stating 2014 through _AFFIX_2. The reverse-token spelling
 # ("13/14U") is matched from its last token only, leaving "13/"; harmless here
 # since no branch reads a trailing separator, but it is why the token is not a
-# general band parser. The spaced and spelled-out forms ("U 17 Girls",
-# "Under 10 Boys") take no gender prefix, so the preceding-character guard is
-# what keeps "MK MU 12 Boys" out of them.
+# general band parser. The spaced form takes only a B or G before its U ("GU 12
+# Gold") and the spelled-out form ("Under 10 Boys") nothing, and neither may start
+# mid-word, so the club initials in "MK MU 12 Boys" are not read as a U-age.
 _UAGE_TOKEN = re.compile(
     r"(?<![A-Za-z0-9])"
-    r"(?:[BGMF]?U-?\d{1,2}[BGMF]?|[BGMF]?\d{1,2}U[BGMF]?|(?:under|u)\s+\d{1,2}[BGMF]?)"
+    r"(?:[BGMF]?U-?\d{1,2}[BGMF]?|[BGMF]?\d{1,2}U[BGMF]?|(?:under|[BG]?u)\s+\d{1,2}[BGMF]?)"
     r"(?:[/-]\d{1,2}[BGMF]?)*"
     r"(?![\dA-Za-z])",
     re.I,

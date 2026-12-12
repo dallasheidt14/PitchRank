@@ -612,6 +612,10 @@ async def main():
             metrics = await pipeline.import_games(games)
             aggregated_metrics = metrics
 
+        # The pipeline's own build_logs writes skip batches, so its row can miss the last ones.
+        if not args.dry_run:
+            await pipeline._log_build_metrics()
+
         # Display results (after all batches complete)
         console.print("\n[bold green]Import completed![/bold green]")
         console.print(f"\n[bold]Provider: {args.provider}[/bold]")

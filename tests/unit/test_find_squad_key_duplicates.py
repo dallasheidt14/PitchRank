@@ -71,6 +71,8 @@ def pair_ids(pairs):
         ("U12B Grey", f"CO EDGE {yy(born(12))}B Gray"),
         (f"EDGE {born(12)}B UNTIED", "EDGE U12B United"),
         ("EDGE U-12B Gold", "EDGE Under 12 Gold"),
+        ("EDGE GU 12 Gold", "EDGE U12 Gold"),
+        ("EDGE BU 12 Gold", "EDGE U12B Gold"),
         (f"EDGE '{yy(born(12))} Gold", "EDGE U12 Gold"),
         (f"EDGE '{yy(born(12) - 1)}/'{yy(born(12))} Gold", f"EDGE {yy(born(12) - 1)}/{yy(born(12))} Gold"),
         (f"EDGE {born(12) - 1} / {yy(born(12))} Gold", f"EDGE {born(12) - 1}/{yy(born(12))} Gold"),
@@ -170,6 +172,8 @@ def test_names_that_can_state_one_cohort_are_compatible(a, b):
         (f"Club {yy(born(18))}B South", f"Club {yy(born(19) - 1)}/{yy(born(19))}B South"),
         (f"Club {born(11)}B Grey", "Club U12B Grey"),
         (f"Club U12B {born(12)} Gold", "Club U11B Gold"),
+        ("Club GU 12 Gold", "Club U13G Gold"),
+        ("Club BU 12 Gold", "Club U11B Gold"),
     ],
 )
 def test_names_stating_two_cohorts_are_refused(a, b):
@@ -284,6 +288,15 @@ def test_two_spellings_of_one_squad_pair():
     admitted, _ = fsk.build_pairs(
         [team("a", f"ESC- {born(12)} Purple", provider=TGS), team("b", f"EDGE Purple {yy(born(12))}B")], PROVIDERS
     )
+    assert pair_ids(admitted) == {frozenset({"a", "b"})}
+
+
+def test_a_spaced_u_age_with_a_gender_letter_pairs_with_its_unspaced_spelling():
+    teams = [
+        team("a", "EDGE GU12 Gold", gender="Female"),
+        team("b", "Colorado EDGE GU 12 Gold", provider=TGS, gender="Female"),
+    ]
+    admitted, _ = fsk.build_pairs(teams, PROVIDERS)
     assert pair_ids(admitted) == {frozenset({"a", "b"})}
 
 

@@ -159,9 +159,54 @@ class TestNotBands:
         assert _resolve_band(name) == (name, None)
 
 
+class TestSpacedUAges:
+    @pytest.mark.parametrize(
+        "name,expected",
+        [
+            ("Rush GU 12 Gold", "Rush U12 Gold"),
+            ("Rush BU 12 Gold", "Rush U12 Gold"),
+            ("Radnor U 17 Girls Black", "Radnor U17 Black"),
+            ("Rush Girls u 19", "Rush U19"),
+            ("Rush BU 19 Gold", "Rush U19 Gold"),
+            ("Rush U 6 Red", "Rush U6 Red"),
+            ("Rush U 14G Gold", "Rush U14 Gold"),
+        ],
+    )
+    def test_a_spaced_u_age_is_read_as_a_u_age(self, name, expected):
+        assert normalize_team_name(name) == expected
+
+    @pytest.mark.parametrize(
+        "name,expected",
+        [
+            ("MK MU 12 Boys", "MK MU 2012"),
+            ("Rush U 5 Red", "Rush U 5 Red"),
+            ("Man U 25", "Man U 25"),
+        ],
+    )
+    def test_a_spaced_u_without_an_age_is_left_alone(self, name, expected):
+        assert normalize_team_name(name) == expected
+
+    def test_resolve_band_reads_no_band_in_a_spaced_u_age_range(self):
+        assert _resolve_band("Club GU 18/19 Red") == ("Club GU18/19 Red", None)
+
+    @pytest.mark.parametrize(
+        "name,expected",
+        [
+            ("Club GU 18/19 Red", "Club GU18/19 Red"),
+            ("Club U 13-14 Red", "Club U13-14 Red"),
+            ("Fairhope Select U 14/15 Boys White", "Fairhope Select U14/15 White"),
+        ],
+    )
+    def test_a_spaced_u_age_range_is_not_read_as_birth_years(self, name, expected):
+        assert normalize_team_name(name, None, "u15") == expected
+
+
 class TestColumnDrivesOnlyStaleUAges:
     def test_stale_u_age_rolls_from_the_column(self):
         assert normalize_team_name("S5A KENDALL U12 Elite", None, "u13") == "S5A KENDALL U13 Elite"
+
+    def test_a_spaced_stale_u_age_rolls_from_the_column(self):
+        assert normalize_team_name("Rush GU 12 Gold", None, "u13") == "Rush U13 Gold"
 
     def test_u_age_after_a_birth_year_still_rolls(self):
         # The year corroborates the column from inside the same name, which makes

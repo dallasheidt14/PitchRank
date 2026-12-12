@@ -3219,6 +3219,7 @@ class EnhancedETLPipeline:
     async def _log_build_metrics(self):
         """Log detailed metrics to build_logs table"""
         try:
+            workflow_ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
             # Get or create build log entry
             build_log_data = {
                 "build_id": self.build_id,
@@ -3228,6 +3229,8 @@ class EnhancedETLPipeline:
                     "provider_code": self.provider_code,
                     "batch_size": self.batch_size,
                     "dry_run": self.dry_run,
+                    "github_workflow": os.path.basename(workflow_ref.split("@", 1)[0]) or None,
+                    "github_run_id": os.environ.get("GITHUB_RUN_ID"),
                 },
                 "started_at": datetime.now().isoformat(),
                 "completed_at": datetime.now().isoformat(),

@@ -10,8 +10,6 @@ import pandas as pd
 import streamlit as st
 
 from config.settings import AGE_GROUPS, PROJECT_NAME, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL, VERSION
-from src.utils.placeholder_team_names import is_placeholder_team_name
-from src.utils.team_utils import scrape_excluded_birth_years
 from supabase import create_client
 
 # Optional Stripe SDK for account reconciliation
@@ -163,50 +161,36 @@ def _load_daily_summary():
     }
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def _load_scrape_eligibility(provider_id):
+def _imports_per_run(rows):
+    """Sum new games per GitHub run; rows and the runs returned are newest first."""
+    runs = {}
+    for row in rows:
+        run_id = (row.get('parameters') or {}).get('github_run_id')
+        run = runs.setdefault(run_id, {'imported_at': row.get('started_at'), 'new_games': 0})
+        run['new_games'] += row.get('records_succeeded') or 0
+    return list(runs.values())
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _load_queue_run_imports():
     db = get_database()
     if not db:
-        return {'recent': 0, 'stale': 0, 'never': 0}
-    res = execute_with_retry(
-        lambda: db.rpc(
-            'get_scrape_eligibility_counts',
-            {'p_provider_id': provider_id},
-        )
-    )
-    row = (res.data or [{}])[0]
+        return None
+    today_start = datetime.now(ARIZONA).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    clear_queue = db.table('build_logs').select(
+        'started_at, records_succeeded, parameters'
+    ).eq('stage', 'game_import').eq('parameters->>github_workflow', 'clear-queue.yml').order(
+        'started_at', desc=True
+    ).limit(50).execute()
+    missing_games = db.table('build_logs').select(
+        'started_at, records_succeeded, parameters'
+    ).eq('stage', 'game_import').eq('parameters->>github_workflow', 'process-missing-games.yml').gte(
+        'started_at', today_start
+    ).order('started_at', desc=True).execute()
     return {
-        'recent': int(row.get('recent_count') or 0),
-        'stale': int(row.get('stale_count') or 0),
-        'never': int(row.get('never_count') or 0),
+        'clear_queue': _imports_per_run(clear_queue.data or [])[:5],
+        'missing_games': _imports_per_run(missing_games.data or []),
     }
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def _load_providers():
-    db = get_database()
-    if not db:
-        return []
-    return (db.table('providers').select('id, name, code').execute().data) or []
-
-
-@st.cache_data(ttl=300, show_spinner="Loading team status data...")
-def _load_rankings_view_status():
-    """Paginate rankings_view.status once and return a list of statuses."""
-    db = get_database()
-    if not db:
-        return []
-    statuses = []
-    page_size = 1000
-    offset = 0
-    while True:
-        res = db.table('rankings_view').select('status').range(offset, offset + page_size - 1).execute()
-        rows = res.data or []
-        statuses.extend(r.get('status') for r in rows)
-        if len(rows) < page_size:
-            break
-        offset += page_size
-    return statuses
 
 
 @st.cache_data(ttl=180, show_spinner=False)
@@ -243,25 +227,6 @@ def _load_state_code_counts():
         'has_code_no_state': has_code_no_state.count or 0,
         'has_both': has_both.count or 0,
     }
-
-
-@st.cache_data(ttl=300, show_spinner="Loading status breakdown by age group and state...")
-def _load_rankings_view_age_state_status():
-    """Paginate rankings_view age/gender/state/status once."""
-    db = get_database()
-    if not db:
-        return []
-    rows = []
-    page_size = 1000
-    offset = 0
-    while True:
-        res = db.table('rankings_view').select('age, gender, state, status').range(offset, offset + page_size - 1).execute()
-        page = res.data or []
-        rows.extend(page)
-        if len(page) < page_size:
-            break
-        offset += page_size
-    return rows
 
 
 # Sidebar navigation
@@ -914,143 +879,32 @@ elif section == "📈 Database Import Stats":
         except Exception as e:
             st.error(f"Error loading daily metrics: {e}")
 
-        st.divider()
-
-        # Team Scraping Status
-        st.subheader("Team Scraping Status")
-        st.caption(
-            "Counts below include only **scrape-eligible** teams (U10-U19, excluding "
-            "placeholder-named rows). Matches the exact filters applied by the scrape workflow, so the "
-            "\"needs scraping\" totals reflect what the workflow will actually pick up."
-        )
-
         try:
-            providers_list = _load_providers()
-
-            # Build provider filter options: "All Providers" + each provider
-            provider_filter_options = ["All Providers"] + [p['name'] for p in providers_list]
-            selected_provider = st.selectbox(
-                "Filter by Provider",
-                options=provider_filter_options,
-                key="scrape_status_provider"
-            )
-
-            # Resolve selected provider's UUID (None = all providers)
-            selected_provider_id = None
-            if selected_provider != "All Providers":
-                selected_provider_id = next(
-                    (p['id'] for p in providers_list if p['name'] == selected_provider),
-                    None,
-                )
-
-            counts = _load_scrape_eligibility(selected_provider_id)
-            recent_count = counts['recent']
-            stale_count = counts['stale']
-            never_count = counts['never']
-
-            # Total teams for percentage calculation
-            total_teams = recent_count + stale_count + never_count
-
-            provider_label = selected_provider if selected_provider != "All Providers" else "all providers"
-
-            col1, col2, col3, col4 = st.columns(4)
-
-            with col1:
-                pct = (recent_count / total_teams * 100) if total_teams > 0 else 0
-                st.metric("Recently Scraped (<7d)", f"{recent_count:,}",
-                         help=f"{pct:.1f}% of {provider_label} teams")
-            with col2:
-                pct = (stale_count / total_teams * 100) if total_teams > 0 else 0
-                st.metric("Stale (>7d)", f"{stale_count:,}",
-                         help=f"{pct:.1f}% of {provider_label} teams - need re-scraping")
-            with col3:
-                pct = (never_count / total_teams * 100) if total_teams > 0 else 0
-                st.metric("Never Scraped", f"{never_count:,}",
-                         help=f"{pct:.1f}% of {provider_label} teams")
-            with col4:
-                up_to_date_pct = (recent_count / total_teams * 100) if total_teams > 0 else 0
-                st.metric("Coverage", f"{up_to_date_pct:.1f}%",
-                         help=f"Percentage of {provider_label} teams scraped within 7 days")
-
-            # Per-provider summary table (always shown below the metrics).
-            # Same eligibility RPC, once per provider.
-            if selected_provider == "All Providers" and len(providers_list) > 1:
-                with st.expander("Per-Provider Breakdown", expanded=True):
-                    provider_rows = []
-                    for prov in providers_list:
-                        try:
-                            p_counts = _load_scrape_eligibility(prov['id'])
-                            p_recent_ct = p_counts['recent']
-                            p_stale_ct = p_counts['stale']
-                            p_never_ct = p_counts['never']
-                            p_total = p_recent_ct + p_stale_ct + p_never_ct
-                            p_coverage = (p_recent_ct / p_total * 100) if p_total > 0 else 0
-                            provider_rows.append({
-                                'Provider': prov['name'],
-                                'Recent (<7d)': p_recent_ct,
-                                'Stale (>7d)': p_stale_ct,
-                                'Never Scraped': p_never_ct,
-                                'Total': p_total,
-                                'Coverage': f"{p_coverage:.1f}%",
-                            })
-                        except Exception as prov_err:
-                            provider_rows.append({
-                                'Provider': prov['name'],
-                                'Recent (<7d)': '?',
-                                'Stale (>7d)': '?',
-                                'Never Scraped': '?',
-                                'Total': '?',
-                                'Coverage': f"Error: {prov_err}",
-                            })
-                    if provider_rows:
-                        st.dataframe(pd.DataFrame(provider_rows), use_container_width=True, hide_index=True)
-
-            # Show list of stale teams in expander. Applies the same eligibility
-            # filters as the counts above so operators don't see U8/U9 or
-            # placeholder teams in a list claiming "teams needing scraping."
-            if stale_count > 0 or never_count > 0:
-                with st.expander(f"View Teams Needing Scraping ({stale_count + never_count:,} teams)"):
-                    excluded_birth_years = scrape_excluded_birth_years()
-                    # Case variants on age_group cover stored 'u8' vs 'U8'.
-                    excluded_age_groups = ['U8', 'U-8', 'U9', 'U-9', 'u8', 'u-8', 'u9', 'u-9']
-
-                    seven_days_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
-
-                    stale_query = db.table('teams').select(
-                        'team_name, age_group, gender, state_code, last_scraped_at, birth_year, provider_team_id'
-                    ).or_(
-                        f'last_scraped_at.lt.{seven_days_ago},last_scraped_at.is.null'
-                    ).not_.in_(
-                        'age_group', excluded_age_groups
-                    ).not_.in_(
-                        'birth_year', excluded_birth_years
-                    )
-                    if selected_provider_id:
-                        stale_query = stale_query.eq('provider_id', selected_provider_id)
-                    # Over-fetch a bit so we can drop placeholder-named
-                    # rows in Python (the PostgREST client can't express the
-                    # legacy form's cross-column predicate).
-                    stale_teams = stale_query.order('last_scraped_at', desc=False, nullsfirst=True).limit(200).execute()
-
-                    display_rows = [
-                        t for t in (stale_teams.data or [])
-                        if not is_placeholder_team_name(t.get('team_name'), str(t.get('provider_team_id') or ''))
-                    ][:100]
-
-                    if display_rows:
-                        df = pd.DataFrame(display_rows)[
-                            ['team_name', 'age_group', 'gender', 'state_code', 'last_scraped_at']
-                        ]
-                        df['last_scraped_at'] = df['last_scraped_at'].apply(
-                            lambda x: format_az(x, '%Y-%m-%d') if x else 'Never'
+            queue_runs = _load_queue_run_imports() or {}
+            clear_queue_runs = queue_runs.get('clear_queue') or []
+            missing_games_runs = queue_runs.get('missing_games') or []
+            missing_games_total = sum(r['new_games'] for r in missing_games_runs)
+            run_tables = [
+                ("**Help Clear Queue: last 5 runs**", clear_queue_runs),
+                (f"**Process Missing Games today: {len(missing_games_runs)} runs, "
+                 f"{missing_games_total:,} new games**", missing_games_runs),
+            ]
+            for col, (label, runs) in zip(st.columns(2), run_tables):
+                with col:
+                    st.markdown(label)
+                    if runs:
+                        st.dataframe(
+                            pd.DataFrame([
+                                {'Imported At': format_az(r['imported_at']), 'New Games': r['new_games']}
+                                for r in runs
+                            ]),
+                            use_container_width=True,
+                            hide_index=True,
                         )
-                        df.columns = ['Team Name', 'Age Group', 'Gender', 'State', 'Last Scraped']
-                        st.dataframe(df, use_container_width=True, hide_index=True)
-                        if len(display_rows) == 100:
-                            st.caption("Showing first 100 eligible teams. More may need scraping.")
-
+                    else:
+                        st.caption("No runs recorded yet")
         except Exception as e:
-            st.error(f"Error loading scraping status: {e}")
+            st.error(f"Error loading queue run imports: {e}")
 
         st.divider()
 
@@ -1110,187 +964,6 @@ elif section == "📈 Database Import Stats":
 
         except Exception as e:
             st.error(f"Error loading validation errors: {e}")
-
-        st.divider()
-
-        # Team Status Distribution
-        st.subheader("Team Status Distribution")
-        st.markdown("Breakdown of teams by ranking status (Active, Inactive, Not Enough Ranked Games)")
-
-        try:
-            all_statuses = _load_rankings_view_status()
-
-            if all_statuses:
-                # Count statuses
-                from collections import Counter
-                status_counts = Counter(all_statuses)
-                total_teams = len(all_statuses)
-
-                # Display metrics
-                col1, col2, col3, col4 = st.columns(4)
-
-                active_count = status_counts.get('Active', 0)
-                inactive_count = status_counts.get('Inactive', 0)
-                not_enough_count = status_counts.get('Not Enough Ranked Games', 0)
-                other_count = total_teams - active_count - inactive_count - not_enough_count
-
-                with col1:
-                    active_pct = (active_count / total_teams * 100) if total_teams > 0 else 0
-                    st.metric(
-                        "Active Teams",
-                        f"{active_count:,}",
-                        help=f"{active_pct:.1f}% of all teams"
-                    )
-                    st.caption("Teams with enough ranked games")
-
-                with col2:
-                    not_enough_pct = (not_enough_count / total_teams * 100) if total_teams > 0 else 0
-                    st.metric(
-                        "Not Enough Ranked Games",
-                        f"{not_enough_count:,}",
-                        help=f"{not_enough_pct:.1f}% of all teams"
-                    )
-                    st.caption("Teams with <10 ranked games")
-
-                with col3:
-                    inactive_pct = (inactive_count / total_teams * 100) if total_teams > 0 else 0
-                    st.metric(
-                        "Inactive Teams",
-                        f"{inactive_count:,}",
-                        help=f"{inactive_pct:.1f}% of all teams"
-                    )
-                    st.caption("No games in last 155 days")
-
-                with col4:
-                    st.metric(
-                        "Total Teams",
-                        f"{total_teams:,}"
-                    )
-                    st.caption("All teams in rankings")
-
-                # Display as table
-                st.divider()
-                status_df = pd.DataFrame([
-                    {
-                        'Status': 'Active',
-                        'Count': active_count,
-                        'Percentage': f"{(active_count / total_teams * 100):.1f}%"
-                    },
-                    {
-                        'Status': 'Not Enough Ranked Games',
-                        'Count': not_enough_count,
-                        'Percentage': f"{(not_enough_count / total_teams * 100):.1f}%"
-                    },
-                    {
-                        'Status': 'Inactive',
-                        'Count': inactive_count,
-                        'Percentage': f"{(inactive_count / total_teams * 100):.1f}%"
-                    }
-                ])
-
-                if other_count > 0:
-                    status_df = pd.concat([status_df, pd.DataFrame([{
-                        'Status': 'Other/Unknown',
-                        'Count': other_count,
-                        'Percentage': f"{(other_count / total_teams * 100):.1f}%"
-                    }])], ignore_index=True)
-
-                st.dataframe(status_df, use_container_width=True, hide_index=True)
-
-                # Status breakdown by age group and state
-                st.divider()
-                st.subheader("Status Breakdown by Age Group and State")
-
-                rows = _load_rankings_view_age_state_status()
-                age_state_status_data = [
-                    {
-                        'age': r.get('age'),
-                        'gender': r.get('gender'),
-                        'state': r.get('state') or 'Unknown',
-                        'status': r.get('status'),
-                    }
-                    for r in rows
-                ]
-
-                if age_state_status_data:
-                    age_state_status_df = pd.DataFrame(age_state_status_data)
-
-                    # Create pivot table: Age Group x State x Status
-                    pivot_3d = pd.crosstab(
-                        [age_state_status_df['age'], age_state_status_df['state']],
-                        age_state_status_df['status'],
-                        margins=True,
-                        margins_name='Total'
-                    )
-
-                    # Reorder status columns
-                    col_order = ['Active', 'Not Enough Ranked Games', 'Inactive', 'Total']
-                    available_cols = [c for c in col_order if c in pivot_3d.columns]
-                    other_cols = [c for c in pivot_3d.columns if c not in col_order]
-                    pivot_3d = pivot_3d[available_cols + other_cols]
-
-                    # Reset index to make age and state regular columns
-                    pivot_3d = pivot_3d.reset_index()
-                    pivot_3d.columns.name = None
-
-                    # Rename columns for display
-                    pivot_3d = pivot_3d.rename(columns={'age': 'Age', 'state': 'State'})
-
-                    # Filter out the Total row for the main display (we'll show it separately)
-                    pivot_display = pivot_3d[pivot_3d['Age'] != 'Total'].copy()
-                    total_row = pivot_3d[pivot_3d['Age'] == 'Total'].copy()
-
-                    # Sort by Age, then by State
-                    pivot_display['Age'] = pd.to_numeric(pivot_display['Age'], errors='coerce')
-                    pivot_display = pivot_display.sort_values(['Age', 'State'])
-                    pivot_display['Age'] = pivot_display['Age'].apply(lambda x: f'U{int(x)}' if pd.notna(x) else 'Unknown')
-
-                    # Display the breakdown
-                    st.dataframe(
-                        pivot_display.style.background_gradient(
-                            cmap='YlOrRd',
-                            subset=[c for c in pivot_display.columns if c not in ['Age', 'State']]
-                        ),
-                        use_container_width=True,
-                        hide_index=True
-                    )
-
-                    # Show totals row
-                    if len(total_row) > 0:
-                        st.markdown("**Totals:**")
-                        st.dataframe(total_row, use_container_width=True, hide_index=True)
-
-                    # Also show summary by age group only (simpler view)
-                    with st.expander("View Simplified Breakdown by Age Group Only"):
-                        age_only_df = age_state_status_df.groupby(['age', 'status']).size().reset_index(name='count')
-                        age_only_pivot = age_only_df.pivot(index='age', columns='status', values='count').fillna(0)
-                        age_only_pivot = age_only_pivot.astype(int)
-
-                        # Add totals
-                        age_only_pivot['Total'] = age_only_pivot.sum(axis=1)
-                        age_only_pivot.loc['Total'] = age_only_pivot.sum(axis=0)
-
-                        # Reorder columns
-                        col_order = ['Active', 'Not Enough Ranked Games', 'Inactive', 'Total']
-                        available_cols = [c for c in col_order if c in age_only_pivot.columns]
-                        other_cols = [c for c in age_only_pivot.columns if c not in col_order]
-                        age_only_pivot = age_only_pivot[available_cols + other_cols]
-
-                        # Format age labels
-                        age_only_pivot.index = age_only_pivot.index.map(lambda x: f'U{int(x)}' if isinstance(x, (int, float)) and pd.notna(x) else str(x))
-
-                        st.dataframe(
-                            age_only_pivot.style.background_gradient(cmap='YlOrRd', subset=age_only_pivot.columns[:-1]),
-                            use_container_width=True
-                        )
-            else:
-                st.warning("No team status data found. Rankings may not have been calculated yet.")
-
-        except Exception as e:
-            st.error(f"Error loading team status distribution: {e}")
-            import traceback
-            with st.expander("View Error Details"):
-                st.code(traceback.format_exc())
 
 # ============================================================================
 # NEW ACCOUNTS SECTION

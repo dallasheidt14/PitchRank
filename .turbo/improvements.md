@@ -2069,7 +2069,8 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `src/utils/team_utils.py` `_BAND_RUN_RE`; `scripts/normalize_team_names.py` `_BAND_RE`
 - **Why**: Both band readers check only the character right before a run, so a space defeats the U-age guard: on main "Club GU 18/19 Red" reads as a 2018/19 band (U8) and "Club U 13/14" as U13. The apostrophe forms ("Club GU '18/'19 Red") read the same way as their bare twins (raised in review, 2026-10-12). Two saved names have a spaced U before a band ("BU 16/15", read U11). Wanted: refuse a run after a U prefix plus optional spaces or a hyphen, in both readers; measure the live renames and band changes first.
 - **Noted**: 2026-10-12
-- **Update (2026-12-12)**: Still reproduces on the reused-id branch (`extract_band_birth_year("Club GU 18/19 Red")` returns 2019, `"Club U 13/14"` 2014). `src/utils/reused_provider_ids.py` works around it for its own reads by joining a spaced U-age to its number before reading a band (`_SPACED_U_AGE`); every other caller still reads such a range as a band. Live names, measured 2026-12-11: 3 carry a spaced U-age range and 72 a spaced single U-age. A fix here makes that workaround removable.
+- **Update (2026-12-11)**: `normalize_team_names._resolve_band_with_placeholders` now joins a spaced U-age (B or G prefix, U6-U19) before reading bands (branch `fix/gendered-spaced-u-age`). The rewrite, its `original_name` veto, `fix_band_cohorts.band_of`/`single_band` and the audit's `_has_band` therefore no longer read "Club GU 18/19 Red" or "Fairhope Select U 14/15 Boys White" as birth-year bands. Still open: `team_utils._BAND_RUN_RE` (`extract_band_birth_year("Club GU 18/19 Red")` is 2019); a range with a spaced separator, which the rewrite reads as one U-age plus a stray number ("U 13 - 14" on a u14 row becomes "U14 - 14", as "U13 - 14" does); the apostrophe forms ("Club GU '18/'19 Red"); and 18 live rows the old normalizer already rewrote from a spaced U-age to a birth year ("BU 12 Green" to "BU 2012 Green", visible in `team_name_original`). A rerun leaves those 18 as they are, and 16 of them are filed in their false year's age group (a "U 14" name filed u13), so check their age groups before any rename.
+- **Update (2026-12-12)**: `src/utils/reused_provider_ids.py` works around `_BAND_RUN_RE` for its own reads by joining a spaced U-age to its number before reading a band (`_SPACED_U_AGE`); fixing `_BAND_RUN_RE` makes that workaround removable.
 
 ### Remove fuse.js with the next MatchBalance sample refresh
 
@@ -4023,6 +4024,56 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `club_state_or_blank` in `src/models/mlsnext_kitman_keys.py` (reads `config/mlsnext_kitman_club_states.json`), and the weekly `mlsnext-kitman-scraper.yml` run whose `games.csv` gives each squad's opponents
 - **Why**: The table is filled once (`prepare_mlsnext_kitman_club_states.py` never revisits an entry) and nothing re-checks it. "Skyline Soccer Association" sat at PA while every opponent of its U13/U14 AD squads was a Colorado or New Mexico club, so the two teams the importer created landed on the Pennsylvania board until the owner caught it on 2026-12-10. A report-only list of clubs whose table state matches none of their opponents' clubs would surface this before a team is created. Separate from IMP-434, which is about renames.
 - **Noted**: 2026-12-10
+
+### Give each game-import process its own build_logs row
+
+- **ID**: IMP-445
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `BUILD_ID` in `config/settings.py` and `EnhancedETLPipeline._log_build_metrics` in `src/etl/enhanced_pipeline.py`
+- **Why**: `BUILD_ID` is the process start time to the second, and `_log_build_metrics` looks its row up and updates it by `build_id` and `stage`. Two imports that start in the same second (a Help Clear Queue import and a Process Missing Games import, say) therefore share one row, and the later write replaces the other's counts and its `github_workflow`/`github_run_id` tags, so the dashboard's per-run tables (`_load_queue_run_imports` in `dashboard.py`) lose that run. Rare. A microsecond or uuid suffix would make the row unique; `scripts/diagnose_puri_cup_buckets.py` prints `build_id`, so check it still reads. Raised by peer review on 2026-12-11; the collision is from the code, not observed in data.
+- **Noted**: 2026-12-11
+
+### Replace the deprecated use_container_width across dashboard.py
+
+- **ID**: IMP-446
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: every `use_container_width=True` argument in `dashboard.py` (about 50 calls, mostly `st.dataframe`), and the `streamlit>=1.29.0` floor in `requirements.txt`
+- **Why**: The locked Streamlit 1.50.0 logs a deprecation warning on every render and names 2025-12-31 for removal; once a release drops it, each call raises `TypeError`, which the sections' `try`/`except` blocks turn into error boxes. The replacement `width='stretch'` needs the floor raised in the same change, since 1.29's `width` takes only an integer. Raised by the API-usage review on 2026-12-11.
+- **Noted**: 2026-12-11
+
+### Read a spaced gendered U-age ("GU 12") in the gender screen and the tournament label reader
+
+- **ID**: IMP-447
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `stated_gender` in `scripts/find_cross_provider_duplicates.py` (built on `AFFIX_B`/`AFFIX_G` in `scripts/fix_gender_from_registered_name.py`); `_affix` in `src/utils/team_gender.py`; `_SPACED_U` in `src/tournaments/cohort_labels.py`
+- **Why**: `_UAGE_TOKEN` and the normalizer read "GU 12" as a U-age since branch `fix/gendered-spaced-u-age`, but these readers do not (checked 2026-12-11): `stated_gender("EDGE GU 12 Gold")` is None, so the squad-key scan's gender screen cannot refuse "GU 12" against "BU 12" when both rows carry the same stored gender, and `_SPACED_U` (`\b(?:under|u)\s+`) has no B/G prefix, so `read_label` finds no cohort in "GU 12". No live row reaches the gender gap today: the one spaced GU/BU name whose stored gender disagrees is "BU 2007 Pink-PR", a four-digit year. `fix_gender_from_registered_name.py` writes genders, so take a dry-run diff before widening its affix. The broader gender-reader consolidation is the "Read a team's gender with one grammar instead of seven" entry.
+- **Noted**: 2026-12-11
+
+### Find why the Affinity WA import made a new row for a squad the club already had
+
+- **ID**: IMP-448
+- **Status**: open
+- **Type**: investigate
+- **Category**: reliability
+- **Where**: `_match_team` and `_fuzzy_match_team` in `src/models/affinity_wa_matcher.py`
+- **Why**: On 2026-09-14 a WA club's 2026-27 RCL registrations became new team rows instead of matching the club's existing squad rows, which already held those squads' Affinity WA aliases from 2025-26, so each squad's new season sat on a row apart from its history. Six such pairs in one club were merged by hand on 2026-12-11. Find the step that refused the match, and measure how many WA teams the September import split, before fixing it. A transient read error is one candidate ("Stop provider matchers turning a failed search read into a new team").
+- **Noted**: 2026-12-11
+
+### Drop the unused get_scrape_eligibility_counts database function
+
+- **ID**: IMP-449
+- **Status**: open
+- **Type**: direct
+- **Category**: refactor
+- **Where**: `public.get_scrape_eligibility_counts` (newest definition in `supabase/migrations/20261121000400_scrape_eligibility_reads_placeholder_team_name.sql`) and `PLACEHOLDER_FUNCTIONS` in `tests/unit/test_scrape_activity_predicate.py`
+- **Why**: The dashboard's Team Scraping Status section was its only caller, and that section is gone, so nothing in Python, TypeScript or a workflow calls it. The guard test still lists it in `PLACEHOLDER_FUNCTIONS`, so any change to the placeholder-name clause has to redefine it too, as `20261121000400` did, and its `COMMENT ON FUNCTION` from `20260423000000` still says it serves dashboard KPIs. Fix: a hand-applied `DROP FUNCTION IF EXISTS public.get_scrape_eligibility_counts(uuid)` migration with a ledger repair, and taking it off `PLACEHOLDER_FUNCTIONS`; `_newest_definition` picks the latest file holding a body, so it would still find the old CREATE after a drop. Wait until the owner's local dashboard checkout no longer calls it, or that section shows an error. Related: IMP-130.
+- **Noted**: 2026-12-11
 
 ### Undo the hand-fix name and age logs in time order in the reused-id measurement
 

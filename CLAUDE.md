@@ -205,6 +205,11 @@ Out-of-scope ideas noticed during work go to `.turbo/improvements.md` via
 `/note-improvement`, rather than being acted on or dropped. Closed entries move to
 `.turbo/improvements-archive.md`.
 
+Several branches append to the backlog on the same day, so an ID taken from a stale branch clashes: IMP-447
+was given out twice on 2026-12-11. Leave a new entry's `ID` off (the backlog test accepts that, and
+`scripts/sweep_improvements.py` assigns the next free one), or fetch and take the number after the highest
+in `origin/main`'s live file and archive just before committing.
+
 Nothing on the PR path closes an entry automatically, so **when a change finishes a
 backlog item, close it in the same PR**: set `- **Status**: done` and add a `- **Refs**:`
 line naming the PR or branch. An entry that shipped but still reads `open` is worse than
@@ -753,6 +758,7 @@ two-line edit in `.github/workflows/claude-code-review.yml`.
 | `weekly-prospective-refresh.yml` | Daily 4:15 AM UTC, gated | Capture Compare forecasts for stored upcoming fixtures; requires `COMPARE_CAPTURE_ENABLED=true` after the pilot |
 | `compare-live-monitoring.yml` | Daily 6:20 AM UTC and Monday 5:30 PM UTC, gated | Save current Compare and SOS alternatives privately, then review eligible results; requires `COMPARE_MONITOR_ENABLED=true` and a pinned `COMPARE_MONITOR_REVISION` after the pilot |
 | `compare-score-study.yml` | After successful scheduled Compare monitoring; Monday 6:00 PM UTC, gated | Save registered score candidates before match day and report coverage or released results privately; requires `COMPARE_SCORE_STUDY_SIGNATURE`, with no live promotion |
+| `compare-goal-study.yml` | After successful scheduled Compare monitoring and daily at 16:35 UTC, gated | Capture current, age-only and age-and-gender forecasts in private storage using the pinned study revision and monitor signature. |
 | `compare-winner-study.yml` | After successful scheduled Compare monitoring; Monday 6:00 PM UTC, gated | Save the fixed weighted winner candidate before match day and report coverage or released results privately; requires `COMPARE_WINNER_STUDY_SIGNATURE`, with no live promotion |
 | `compare-forecast-catchup.yml` | Every four hours at :37 UTC | Check upcoming registered score and winner study games, run needed collectors, and verify saved forecast coverage |
 | `compare-weekend-tuning.yml` | Daily 5:20 PM UTC, gated | Private November 14–15 Compare diagnostic; requires `COMPARE_WEEKEND_TUNING_ARCHIVE`, reads results after November 16 UTC, and never deploys a model |

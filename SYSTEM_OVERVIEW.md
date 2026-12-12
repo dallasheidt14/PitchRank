@@ -387,6 +387,7 @@ if ssl_error_count >= 3:
 **Logging Frequency:**
 - Every 50 batches (configurable)
 - First batch always logged
+- Once more after the last batch (`scripts/import_games_enhanced.py`, skipped on a dry run), so the row ends with the whole import's totals
 - Reduces database write overhead
 
 ---
@@ -619,7 +620,7 @@ ML_CONFIG = {
 4. **Duplicate Checking**: Batch queries (2000 UIDs per query)
 5. **Retry Logic**: Exponential backoff with jitter
 6. **Adaptive Batch Sizing**: Reduces batch size on SSL errors
-7. **Metrics Logging**: Every 50 batches (reduces DB writes)
+7. **Metrics Logging**: Every 50 batches and once after the last (reduces DB writes)
 8. **Alias Map Caching**: Preloads all approved aliases at import start for instant lookups (eliminates millions of tiny SELECT queries)
 
 ### Rankings Optimizations

@@ -55,6 +55,9 @@ class _Pipeline:
             games_processed=len(batch), scores_corrected=1, scores_correct_failed=2, scores_correct_held=3
         )
 
+    async def _log_build_metrics(self):
+        pass
+
     def print_modular11_summary(self, _metrics):
         pass
 
