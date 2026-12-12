@@ -205,6 +205,11 @@ Out-of-scope ideas noticed during work go to `.turbo/improvements.md` via
 `/note-improvement`, rather than being acted on or dropped. Closed entries move to
 `.turbo/improvements-archive.md`.
 
+Several branches append to the backlog on the same day, so an ID taken from a stale branch clashes: IMP-447
+was given out twice on 2026-12-11. Leave a new entry's `ID` off (the backlog test accepts that, and
+`scripts/sweep_improvements.py` assigns the next free one), or fetch and take the number after the highest
+in `origin/main`'s live file and archive just before committing.
+
 Nothing on the PR path closes an entry automatically, so **when a change finishes a
 backlog item, close it in the same PR**: set `- **Status**: done` and add a `- **Refs**:`
 line naming the PR or branch. An entry that shipped but still reads `open` is worse than
