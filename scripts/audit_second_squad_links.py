@@ -41,7 +41,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -53,6 +53,7 @@ load_dotenv(ROOT / ".env.local", override=True)
 from scripts.find_cross_provider_duplicates import batched, fetch_games, get_client, page, resolver  # noqa: E402
 from scripts.fix_band_cohorts import csv_safe  # noqa: E402
 from src.utils.provider_ids import clean_provider_id  # noqa: E402
+from src.utils.reused_provider_ids import MIN_CLASH_DAYS, Side, clash_days  # noqa: E402
 from src.utils.second_squad_guard import ids_played_this_season, resolve_target, season_start_for  # noqa: E402
 
 ALIAS_COLS = "id,team_id_master,provider_team_id,match_confidence,created_at"
@@ -65,7 +66,6 @@ GAME_COLS = (
 JOB_OR_DASHBOARD = "daily job, dashboard approval or match --execute"
 OTHER_WRITER = "importer, event intake or match --execute"
 TRUTHS = ("reference_clash", "looser_clash_only", "no_clash")
-REFERENCE_CLASH_DAYS = 2
 
 RECORD_FIELDS = (
     "alias_id",
@@ -85,13 +85,6 @@ RECORD_FIELDS = (
 )
 
 
-class Side(NamedTuple):
-    opponent: Optional[str]
-    event: Optional[str]
-    own_score: int
-    opponent_score: int
-
-
 def _instant(value) -> Optional[datetime]:
     """A stored timestamp as an aware instant; the importer writes naive ones, read here as UTC."""
     if not value:
@@ -107,7 +100,7 @@ def writer_label(confidence) -> str:
 
 
 def truth_label(reference_days: int, looser_days: int) -> str:
-    if reference_days >= REFERENCE_CLASH_DAYS:
+    if reference_days >= MIN_CLASH_DAYS:
         return "reference_clash"
     return "looser_clash_only" if looser_days else "no_clash"
 
@@ -134,27 +127,6 @@ def sides_played(game_rows, provider_id, canonical, tracked):
                 )
             )
     return played
-
-
-def clash_days(mine, theirs, first: date, last: date, *, reference: bool) -> set:
-    """The days two ids on one row played different opponents; `reference` also asks for
-    different events and different scores, as the fused-row scan does."""
-    days = set()
-    for day in mine.keys() & theirs.keys():
-        if not first.isoformat() <= day <= last.isoformat():
-            continue
-        for a in mine[day]:
-            for b in theirs[day]:
-                apart = a.opponent != b.opponent
-                if reference:
-                    apart = (
-                        apart
-                        and a.event != b.event
-                        and (a.own_score, a.opponent_score) != (b.own_score, b.opponent_score)
-                    )
-                if apart:
-                    days.add(day)
-    return days
 
 
 def present_at_link(other_id, linked_at, own_id, merged_in_at, alias_created_at) -> str:

@@ -40,6 +40,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.local", override=True)
 
 from src.utils.provider_ids import is_blank_provider_id  # noqa: E402
+from src.utils.reused_provider_ids import cascade_collisions, cascade_key  # noqa: E402, F401
 from supabase import create_client  # noqa: E402
 
 GAME_FIELDS = (
@@ -105,29 +106,6 @@ def select_candidates(games: list[dict], sink_team_id: str, provider_id: str) ->
             (is_blank_provider_id(g["home_provider_id"]) and g["home_team_master_id"] == sink_team_id)
             or (is_blank_provider_id(g["away_provider_id"]) and g["away_team_master_id"] == sink_team_id)
         )
-    ]
-
-
-def cascade_key(game: dict) -> tuple | None:
-    """The key trg_propagate_game_exclusion matches on, or None where the trigger never fires.
-
-    Home/away-swapped copies of one fixture share a key.
-    """
-    home, away = game["home_team_master_id"], game["away_team_master_id"]
-    if not home or not away:
-        return None
-    if home < away:
-        return (game["game_date"], home, away, game["home_score"], game["away_score"])
-    return (game["game_date"], away, home, game["away_score"], game["home_score"])
-
-
-def cascade_collisions(to_exclude: list[dict], all_games: list[dict]) -> list[dict]:
-    """Games outside to_exclude that the trigger would also exclude."""
-    excluding_ids = {g["id"] for g in to_exclude}
-    keys = {k for k in map(cascade_key, to_exclude) if k is not None}
-    return [
-        g for g in all_games
-        if g["id"] not in excluding_ids and not g["is_excluded"] and cascade_key(g) in keys
     ]
 
 

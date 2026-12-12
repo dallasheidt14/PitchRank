@@ -1936,8 +1936,8 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Status**: open
 - **Type**: plan
 - **Category**: refactor
-- **Where**: `scripts/fix_band_cohorts.py` `derive_candidates`, `.claude/skills/reconcile-gotsport/scripts/triage_reconcile.py` `latest_rows`, `.claude/skills/correcting-team-age-groups/scripts/review_age_labels.py` (its reconcile-log glob), `scripts/weekly_age_recheck.py`; `EXPORTS_DIR` in `reassign_games_between_teams.py`, `reconcile_teams_with_gotsport.py`, `repair_swapped_club_names.py`
-- **Why**: Four scripts each re-implement "latest execute-mode reconcile row per team", so a change to the log format has four places to land. The default folder also resolves two ways: three scripts use `Path("data/exports")` relative to the current directory, while `fix_band_cohorts.py`, `apply_team_fields.py` and `triage_reconcile.py` use the repo root, so a run started outside the repo root writes its log somewhere the next step does not look.
+- **Where**: `scripts/fix_band_cohorts.py` `derive_candidates` and `latest_rows` (the triage and `scripts/audit_reused_provider_ids.py` import the latter), `.claude/skills/correcting-team-age-groups/scripts/review_age_labels.py` (its reconcile-log glob), `scripts/weekly_age_recheck.py`; `EXPORTS_DIR` in `reassign_games_between_teams.py`, `reconcile_teams_with_gotsport.py`, `repair_swapped_club_names.py`
+- **Why**: Four functions each re-implement "latest execute-mode reconcile row per team" (two now side by side in `fix_band_cohorts.py`), so a change to the log format has four places to land. The default folder also resolves two ways: three scripts use `Path("data/exports")` relative to the current directory, while `fix_band_cohorts.py`, `apply_team_fields.py` and `triage_reconcile.py` use the repo root, so a run started outside the repo root writes its log somewhere the next step does not look.
 - **Noted**: 2026-10-10
 
 ### Derive the documented CI commands from ci.yml instead of a hand-written list
@@ -2069,6 +2069,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `src/utils/team_utils.py` `_BAND_RUN_RE`; `scripts/normalize_team_names.py` `_BAND_RE`
 - **Why**: Both band readers check only the character right before a run, so a space defeats the U-age guard: on main "Club GU 18/19 Red" reads as a 2018/19 band (U8) and "Club U 13/14" as U13. The apostrophe forms ("Club GU '18/'19 Red") read the same way as their bare twins (raised in review, 2026-10-12). Two saved names have a spaced U before a band ("BU 16/15", read U11). Wanted: refuse a run after a U prefix plus optional spaces or a hyphen, in both readers; measure the live renames and band changes first.
 - **Noted**: 2026-10-12
+- **Update (2026-12-12)**: Still reproduces on the reused-id branch (`extract_band_birth_year("Club GU 18/19 Red")` returns 2019, `"Club U 13/14"` 2014). `src/utils/reused_provider_ids.py` works around it for its own reads by joining a spaced U-age to its number before reading a band (`_SPACED_U_AGE`); every other caller still reads such a range as a band. Live names, measured 2026-12-11: 3 carry a spaced U-age range and 72 a spaced single U-age. A fix here makes that workaround removable.
 
 ### Remove fuse.js with the next MatchBalance sample refresh
 
@@ -4022,3 +4023,23 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `club_state_or_blank` in `src/models/mlsnext_kitman_keys.py` (reads `config/mlsnext_kitman_club_states.json`), and the weekly `mlsnext-kitman-scraper.yml` run whose `games.csv` gives each squad's opponents
 - **Why**: The table is filled once (`prepare_mlsnext_kitman_club_states.py` never revisits an entry) and nothing re-checks it. "Skyline Soccer Association" sat at PA while every opponent of its U13/U14 AD squads was a Colorado or New Mexico club, so the two teams the importer created landed on the Pennsylvania board until the owner caught it on 2026-12-10. A report-only list of clubs whose table state matches none of their opponents' clubs would surface this before a team is created. Separate from IMP-434, which is about renames.
 - **Noted**: 2026-12-10
+
+### Undo the hand-fix name and age logs in time order in the reused-id measurement
+
+- **ID**: IMP-450
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scripts/audit_reused_provider_ids.py` `overlay_from`
+- **Why**: Moves are undone sorted by time, but names and ages are undone in `reversed()` list order, which is folder then file order, and the folder list is alphabetical (the 2026-12-10 owner-review folder sorts before the 2026-12-09 ones). A team renamed or relabelled in two logs would end at the later log's prior value, not the earliest one the docstring promises. Measured 2026-12-12: 16 name rows and 5 age rows, no team in more than one, so no current result changes. Sort both by `_file_time` of their source file, with a test of a team changed twice.
+- **Noted**: 2026-12-12
+
+### Correct `read_our_csv`'s claim that reconcile logs are not escaped
+
+- **ID**: IMP-451
+- **Status**: open
+- **Type**: direct
+- **Category**: docs
+- **Where**: `scripts/fix_band_cohorts.py` `read_our_csv`
+- **Why**: Its docstring says the reconcile logs "were never escaped, so unescaping them would strip a leading quote that belongs", but `reconcile_teams_with_gotsport.py` writes its `stored_` and `gotsport_` fields through `csv_safe` (since #1083), and `latest_rows` in the same file unescapes them. A reader trusting the docstring could stop unescaping reconcile logs and read a formula-escaped name with its leading quote.
+- **Noted**: 2026-12-12

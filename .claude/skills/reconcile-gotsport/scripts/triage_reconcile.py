@@ -68,19 +68,19 @@ from scripts.fix_band_cohorts import (  # noqa: E402
     band_of,
     cohort_years,
     csv_safe,
-    csv_unsafe,
     get_supabase,
+    latest_rows,
     load_env,
     load_owner_decisions,
     name_u_ages,
     norm_name,
-    read_csv,
     without_u_ages,
 )
 from scripts.fix_band_cohorts import write_csv as write_age_plan  # noqa: E402
 from scripts.fix_gender_from_registered_name import any_gender, spelled_gender  # noqa: E402
 from src.utils.age_group import normalize_age_group  # noqa: E402
-from src.utils.team_name_utils import _UAGE_TOKEN, birth_years  # noqa: E402
+from src.utils.reused_provider_ids import _NOISE, _WORD, squad_words  # noqa: E402, F401
+from src.utils.team_name_utils import birth_years  # noqa: E402
 from src.utils.team_utils import _soccer_season_year  # noqa: E402
 
 EXPORTS = ROOT / "data" / "exports"
@@ -97,14 +97,6 @@ ADJACENT_SPAN = 3
 GOTSPORT_DELAY = 3.0
 # Consecutive failed lookups that mean GotSport's WAF is blocking, not 404s.
 MAX_PROBE_FAILURES = 3
-
-_WORD = re.compile(r"[a-z]+")
-# Words that name a club's tier, region or format rather than one squad. Compass
-# words matter most: "RSL Arizona South" squads all carry "south".
-_NOISE = frozenset(
-    "boys girls boy girl soccer club academy pre ecnl npl elite premier select the and "
-    "north south east west central valley mls next team".split()
-)
 
 TRIAGE_FIELDS = (
     "class reason team_id_master provider_team_id team_name team_name_original gotsport_team_name "
@@ -124,17 +116,6 @@ def group_number(age_group: Optional[str]) -> Optional[int]:
         return None
     n = int(m.group(1))
     return 19 if n == 18 else n
-
-
-def squad_words(name: Optional[str], club: Optional[str]) -> set:
-    """Words left in a team name once club, ages, years, gender and tier words are removed.
-
-    Words of two letters or fewer go too: they are gender affixes and state codes.
-    """
-    text = _UAGE_TOKEN.sub(" ", (name or "").lower())
-    text = re.sub(r"[0-9]+", " ", text)
-    club_words = set(_WORD.findall((club or "").lower()))
-    return {w for w in _WORD.findall(text) if len(w) > 2 and w not in _NOISE and w not in club_words}
 
 
 def opponent_age(name: str, column: Optional[str]) -> Tuple[Optional[int], str]:
@@ -306,15 +287,6 @@ def classify_gender(
     if backing:
         return "gender_fix", "GotSport's gender, backed by " + " and ".join(backing)
     return "hold", "GotSport's gender differs from ours, and neither our name nor opponents' names say which"
-
-
-def latest_rows(logs: List[Path]) -> List[Dict]:
-    """Last row per team across the logs, in the order given; values unescaped."""
-    latest: Dict[str, Dict] = {}
-    for log in logs:
-        for row in read_csv(log):
-            latest[row["team_id_master"]] = {k: csv_unsafe(v) for k, v in row.items()}
-    return list(latest.values())
 
 
 def fetch_in(sb, table: str, cols: str, column: str, values: List[str]) -> List[Dict]:
