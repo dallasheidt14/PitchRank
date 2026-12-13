@@ -52,6 +52,10 @@ these changes found in review and in the measurement runs:
 - **Upcoming unscored fixtures are hidden with the season's other unscored games** (found in PR
   review, 2026-12-13): on the 129 settled cases that adds 296 hides across 31 cases, none of which the
   exclusion trigger would carry to another game, so no verdict and no crossing changes.
+- **A placeholder club ("No Club Selection" and the rest of `src.utils.placeholder_clubs`) is no
+  club**, for teams, provider answers, candidates and opponents alike, so it neither makes two teams
+  one club nor raises "the provider's club differs". On the 2026-12-11 run no team behind the 86
+  club-differs holds, and no logged GotSport club behind the 17 that hold on it alone, is a placeholder.
 - **`propose_rename` compares T's name with the moving id's provider name**, as R10 says (equal, or one
   extending the other once folded), and renames T to the one staying registration that is named and
   played since Aug 1; with several or none it proposes the ages decline, and when T's name does not

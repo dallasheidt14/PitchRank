@@ -549,6 +549,19 @@ def test_a_provider_club_spelled_differently_but_the_same_club_is_no_reason(worl
     assert (case["verdict"], case["target"]) == ("settled", TARGET)
 
 
+def test_a_placeholder_provider_club_is_no_club_rather_than_a_different_one(world, tmp_path):
+    reconcile_log(tmp_path)
+    report, _ = run_scan(
+        build(world),
+        tmp_path,
+        loader=lambda sb, today: dict(world.eligible),
+        answers={MOVING: {**RED, "club_name": "NO CLUB SELECTION"}},
+    )
+
+    [case] = [r for r in report.cases if r["provider_team_id"] == MOVING]
+    assert (case["verdict"], case["target"]) == ("settled", TARGET)
+
+
 def triage_file(tmp_path, rows):
     path = tmp_path / "reconcile_triage_20261123_114340.csv"
     with path.open("w", newline="", encoding="utf-8") as fh:

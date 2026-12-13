@@ -66,6 +66,7 @@ from scripts.fix_band_cohorts import csv_safe, csv_unsafe, latest_rows, load_own
 from scripts.reconcile_tgs_scores import LiveFetchError, event_id_of  # noqa: E402
 from src.utils import reused_provider_ids as rule  # noqa: E402
 from src.utils.club_normalizer import are_same_club, normalize_to_club  # noqa: E402
+from src.utils.placeholder_clubs import is_placeholder_club  # noqa: E402
 from src.utils.provider_ids import clean_provider_id  # noqa: E402
 from src.utils.second_squad_guard import season_start_for  # noqa: E402
 from src.utils.team_name_utils import normalize_club_for_comparison  # noqa: E402
@@ -172,8 +173,9 @@ CROSSING_FIELDS = ("team_id_master", "games_before", "games_after", "direction")
 
 
 def club_identity(club_name: Optional[str]) -> str:
-    """The matcher's club identity: a registered club's id, else its comparison form."""
-    if not club_name or not club_name.strip():
+    """The matcher's club identity: a registered club's id, else its comparison form; none for a
+    placeholder such as "No Club Selection", which pools unrelated teams."""
+    if is_placeholder_club(club_name):
         return ""
     result = normalize_to_club(club_name)
     return result.club_id if result.matched_canonical else normalize_club_for_comparison(club_name)
