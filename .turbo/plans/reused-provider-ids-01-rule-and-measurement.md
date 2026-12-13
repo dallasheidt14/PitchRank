@@ -49,6 +49,9 @@ these changes found in review and in the measurement runs:
 - **Clash pairs are judged only for ids still linked to the team**, and the team's own id is judged
   when its partner has moved off. The two-day threshold is the module's `MIN_CLASH_DAYS`, which
   `audit_second_squad_links.py` now imports.
+- **Upcoming unscored fixtures are hidden with the season's other unscored games** (found in PR
+  review, 2026-12-13): on the 129 settled cases that adds 296 hides across 31 cases, none of which the
+  exclusion trigger would carry to another game, so no verdict and no crossing changes.
 - **`propose_rename` compares T's name with the moving id's provider name**, as R10 says (equal, or one
   extending the other once folded), and renames T to the one staying registration that is named and
   played since Aug 1; with several or none it proposes the ages decline, and when T's name does not

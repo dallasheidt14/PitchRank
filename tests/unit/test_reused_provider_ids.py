@@ -743,6 +743,13 @@ def test_unscored_fixtures_since_aug_1_are_hidden_not_moved():
     assert (len(proposal.games), len(proposal.hides)) == (3, 1)
 
 
+def test_an_upcoming_unscored_fixture_is_hidden_with_the_rest():
+    upcoming = fx(MOVING, "2027-03-06", P_BAND, own=None, against=None)
+    _, proposal = rule.evaluate(case(history() + [upcoming]), [])
+
+    assert (len(proposal.games), proposal.hides) == (3, (upcoming.game_id,))
+
+
 def test_a_game_the_target_already_holds_stays_there_and_t_s_copy_is_hidden():
     fixtures = history()
     first = fixtures[0]

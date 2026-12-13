@@ -4094,3 +4094,13 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `scripts/fix_band_cohorts.py` `read_our_csv`
 - **Why**: Its docstring says the reconcile logs "were never escaped, so unescaping them would strip a leading quote that belongs", but `reconcile_teams_with_gotsport.py` writes its `stored_` and `gotsport_` fields through `csv_safe` (since #1083), and `latest_rows` in the same file unescapes them. A reader trusting the docstring could stop unescaping reconcile logs and read a formula-escaped name with its leading quote.
 - **Noted**: 2026-12-12
+
+### Read older games for a reused-id case held only because its merge path cannot be traced
+
+- **ID**: IMP-452
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scripts/audit_reused_provider_ids.py` `Evaluator.propose`
+- **Why**: The older-games read runs only when a case is already settled. A case whose id's games sit on a row merged before the read window, with no pre-merge game inside it, is held as "the id's path to the team cannot be traced", and the older read that could trace it never runs (raised in PR review). Measured on the 2026-12-11 live run: no case the run read was held for that reason. Widen the condition to a case whose only hold is the untraced path, with a test, before the weekly stage relies on it.
+- **Noted**: 2026-12-13

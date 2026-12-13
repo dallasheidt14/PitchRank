@@ -775,7 +775,8 @@ def propose_target(
 def propose_games(case: Case, moving_id: str, stepped: bool, staying_id: Optional[str]) -> tuple:
     """(scored fixtures to move, unscored fixtures to hide, why unsettled).
 
-    This season's fixtures move. A stepped id whose games since Aug 1 mix in T's band is unsettled.
+    This season's played fixtures move and its unscored ones, upcoming included, are hidden. A
+    stepped id whose games since Aug 1 mix in T's band is unsettled.
     The season before moves only for an id that kept its band, and only when that season shows
     the two ids apart and the id's opponents then sat in the band it plays now."""
     (this_first, this_last), (last_first, last_last) = _season_windows(case)
@@ -784,9 +785,8 @@ def propose_games(case: Case, moving_id: str, stepped: bool, staying_id: Optiona
     def visible(first: date, last: date) -> list:
         return [f for f in fixtures if first.isoformat() <= f.day <= last.isoformat() and not f.excluded]
 
-    current = visible(this_first, this_last)
-    moves = [f for f in current if f.scored]
-    hides = [f for f in current if not f.scored]
+    moves = [f for f in visible(this_first, this_last) if f.scored]
+    hides = [f for f in fixtures if f.day >= this_first.isoformat() and not f.scored and not f.excluded]
     team_bands = case.team_bands()
     now, before = _season_bands(case, moving_id)
     if stepped:
