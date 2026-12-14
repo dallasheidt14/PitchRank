@@ -1,9 +1,8 @@
-import table from './compareGoalCalibration.json';
 import { createFormulaRuntime, formulaDigest } from './compareFormulaResearch';
 import type { MatchPredictionShadowContext } from './matchPredictionService';
 import type { MatchPrediction } from './matchPredictor';
 
-import { goalBaselines } from './compareGoalRates';
+import { compareGoalCalibration as table, goalBaselines } from './compareGoalRates';
 export { goalBaselines, supportedGenderRate } from './compareGoalRates';
 
 type Calibration = NonNullable<MatchPredictionShadowContext['calibration']>;

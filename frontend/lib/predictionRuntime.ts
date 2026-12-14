@@ -3,7 +3,7 @@ import { MATCH_PREDICTION_VERSION } from './matchPredictionService';
 import { matchCalibrationSnapshot, predictMatch, warmMatchPredictorCalibration } from './matchPredictor';
 import * as live from './compareLivePredictor.generated';
 import { RELEASE_VERSION, youngGoalsEnabled } from './compareReleaseVersion';
-import table from './compareGoalCalibration.json';
+import { compareGoalCalibration as table } from './compareGoalRates';
 import { createHash } from 'node:crypto';
 import { stableJson } from './canonicalJson';
 import type { TeamWithRanking } from './types';
