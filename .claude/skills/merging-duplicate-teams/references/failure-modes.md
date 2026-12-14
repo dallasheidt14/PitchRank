@@ -245,6 +245,13 @@ look like two, and none shows in a single pair's names.
   league game and a GotSport league game on the same day. A cross-provider pair with different
   opponents on one date can therefore be one squad. Treat it as weak evidence of two squads there,
   and decide from the opponents' names and the rest of the schedule.
+- **A league importer splitting a squad at the new season (Washington, found 2026-12-11).** The
+  Affinity WA importer created new rows for a club's 2026-27 RCL squads, although the club's existing
+  GotSport rows already held those squads' Affinity WA aliases from 2025-26. The league wrote the
+  club's full name (`<Club Name> <G/B>U <age> <squad>`) where the GotSport rows used its initials
+  (`<Initials> <G/B>U<age> <squad>`); whether that is what refused the match is open (IMP-448). Each
+  GotSport row's games stop in July and the new row holds the fall league. Check a WA team whose games
+  stop before Aug 1 for a same-squad `affinity_wa` row of its club.
 - **Colours reshuffled between seasons.** SA United (Texas) moved its 2014 boys squads to new
   colours, so last season's Black is this season's Gold. Pair by the original name and the
   schedule, not by the colour word.

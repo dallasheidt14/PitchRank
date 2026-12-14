@@ -232,6 +232,16 @@ Read provenance from `team_link_audit` instead:
 still-NULL master-id slot carrying that provider id under the same provider, so an alias's games
 can predate its `created_at`.
 
+Neither `scripts/apply_unknown_opponent_matches.py` nor the dashboard's Due Diligence "Approve & Link"
+button writes `team_link_audit`, but for aliases created from March 2026 one pair of values narrows the
+origin to them: both set `match_method = 'fuzzy_auto'` at `match_confidence = 1.0` by design. The
+capped writers (`GameHistoryMatcher._create_alias`, `src/tournaments/alias_writer.py`) stop at 0.99,
+and `execute_auto_link` (`scripts/auto_match_unknown_opponents.py`) writes its match score, which
+reaches 1.0 only on an exact name and only in a manual `--execute` run, since the workflow runs it
+without that flag; the dashboard's Add Alias form can also store 1.0 by hand. Older 1.0 rows predate
+the cap. To tell the job from the button, check whether an alias's `created_at` falls inside a run's
+start-to-finish window (`gh run list --workflow unknown-opponent-hygiene-weekly.yml --limit 200`).
+
 Treat `''`, `'None'` and `'null'` (any case, any padding; `src/utils/provider_ids.py` defines the
 set) in `provider_team_id` and `games.home_provider_id`/`away_provider_id` as placeholders, never
 teams, and exclude them from joins and counts.
@@ -606,6 +616,21 @@ See `scripts/refresh_team_scrape_activity.py` and its migration for a worked exa
 carries `SET LOCAL statement_timeout = '300s'` and is cancelled on every production run;
 `.turbo/backfill-review-2026-07-27.md` records `calculate_rankings.py`'s Python fallback
 taking over weekly, and that fallback has never written a row. Do not copy its shape.
+
+### Long read-only scans: retry transport errors, and tell slow from stuck
+
+The API gateway closes an HTTP/2 connection after about 10,000 requests on it and fails the request in
+flight (`httpx.RemoteProtocolError: ... ConnectionTerminated`, `last_stream_id:19999`; client stream ids
+are odd, so that is the 10,000th). A scan that long must retry httpx transport errors on its reads;
+`WriteError` and `PoolTimeout` have been seen too. Reuse `_execute_with_retry` in
+`src/tournaments/event_team_matcher.py`, which retries exactly these around a paged PostgREST read,
+match on the exception class rather than its message, and retry only reads or idempotent writes,
+since a lost response can follow a committed write.
+
+To tell a scan that has gone quiet from a stuck one, sample the process's CPU time: unchanged CPU
+means it is waiting on the network. Then bucket its GETs per minute with `mcp__supabase__query_logs`
+(`source = 'edge_logs'`) and read the `offset` from a sample URL: offset paging slows as the offset
+grows, so a falling rate at a high offset is slow, not stuck.
 
 ### A LIMIT stops no work below a full sort
 

@@ -33,6 +33,16 @@ team's own row and clear its `is_deprecated`, as `revert_team_merge` does — be
 merges back at it; until then the trigger refuses any row naming it as canonical. A test double for
 `team_merge_map` must refuse the same rows, or tests pass on a write order production refuses.
 
+**Before saying who decided a merge, read more than `merged_by`.** `team-cleanup:<run>` marks both
+the owner's card choices and the weekly cleanup's automatic lane. The pair's `team_cleanup_decisions`
+rows tell them apart by `source`: `page:<run>` for the owner's cards, `auto:<run>` for the automatic
+lane. Read every row for the pair's `subject_key`, since an undo adds an `undo:<card>` row.
+`team_cleanup_changes.log_file` names the applier log of the batch. `pitchrank-operator` marks batches
+carrying the owner's choices too. A row's `merged_by` names who retired that team, not who chose its
+current survivor: the merge RPC repoints earlier rows' `canonical_team_id` to each new survivor and
+keeps their `merged_by`. `team_merge_audit` counts the aliases a merge moved without naming them; the
+applier log entry's `alias_ids` lists them.
+
 ## The RPC reports failure on success
 
 The RPC's success payload carries a `message` key, and supabase-py's client (postgrest-py) reads

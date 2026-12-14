@@ -83,6 +83,20 @@ were 7 right and 3 wrong where opponents could check them.
 For the opposite direction — a name disagreeing with the stored column — read
 `scripts/audit_name_age_disagreements.py` first; it is the prior art.
 
+**A team with no games since Aug 1 can still be dated from an earlier season.** The review in Step 1
+reads only this season's games, so read the older ones by hand. In the latest season the team played,
+take the signals that state that season's age: the division label, and opponents' own names carrying a
+band or a birth year. An opponent's U-label is its name today, not that season's, so it does not count,
+and a U-label in our registered name (`teams.team_name_original`) counts only when one of those signals
+confirms it. Then move that age up one group for each Aug 1 since that season; a summer event played
+before Aug 1 can already run under the coming season's ages, which its division label shows.
+`Impact JC BU 14` played BU14 in March 2025 against `B2010/11` and 2011 teams: U14 in 2024-25, so U16
+now. Check that older seasons agree after the same shift; when they do not, the record may carry
+another squad's games (the last bullet of **Hold rather than write**). CLAUDE.md's "restrict to the
+current season" is about reading a cohort straight off old fixtures; the shift is what makes them
+usable, and only for a team with no games this season. Show the owner the dated games before moving
+such a team (Owner decisions, 2026-12-11).
+
 ## Owner decisions
 
 Quote these; do not extend them.
@@ -93,6 +107,15 @@ Quote these; do not extend them.
   all 801"; Groups 3–4 "Only the 866 U-labels"; the 70 held teams "Leave them".
 - 2026-09-19, on a U-label team whose opponents are a group older: "Yea just because it's a u12
   team and playing up that doesn't matter it's still a u12 team".
+- 2026-12-11, on 18 names the old team-name tidy-up (`scripts/normalize_team_names.py`) had turned
+  from a spaced U-age into a false birth year (`BU 11` stored as `BU 2011`): "Leave all names". To the
+  first proposal, restoring the registered U-ages, the owner answered "2010 is not u10"
+  (`Roy U 2010 Extra` to `Roy U10 Extra`, registered `Roy U 10 Extra`, a team whose games put it at
+  U11). The ages were settled from evidence; the names stay as stored. These rows keep the
+  registered name in `team_name_original`, so a year the review or the name hold reads in their
+  `team_name` is the tidy-up's, not evidence.
+- 2026-12-11, on 14 of those teams with no games this season: first "Leave ages until they play";
+  shown their dated games from earlier seasons, "Move the 9".
 - [scripts/owner_decisions.json](scripts/owner_decisions.json) lists the teams the owner decided to
   leave at their stored age, and the review skips them. A Don't apply given on the team-cleanup page
   is not there unless someone adds it: it reaches `team_cleanup_decisions` when that week's cleanup
@@ -144,6 +167,16 @@ Each rule below is enforced automatically, by a flag, or not at all. Know which.
   ruling on that team; the label key still reads `15/16` as U11 elsewhere. Before asking about or
   planning a band move of two or more groups, read the team's opponents from this season's games,
   since the review CSV carries no opponent names.
+- **The record carries another squad's games** — *not enforced*. Before moving one team's age, list
+  its aliases (`team_alias_map` rows on its `team_id_master`) and the rows merged into it
+  (`team_merge_map` rows whose `canonical_team_id` is the team). When the games a merged-in row or a
+  provider id brought in play another cohort, read from the opponents' own names as
+  `splitting-fused-provider-ids` Step 2 reads them and not from the row's name, fix that first: move a
+  provider id (a second one, or the row's own id handed to a younger squad at Aug 1) with
+  `splitting-fused-provider-ids`, and undo one wrong merge as `merging-duplicate-teams` "Splitting a
+  fused row" says. The move otherwise carries those games to the new age. Moving a boys team from u12
+  to u9 once left 38 games against U12 teams on a U9 record, all from an earlier merge of the club's
+  2015 squad.
 
 A correction landing on `u9` or younger is still a correction — the team leaves the boards
 because those cohorts are not ranked, and the rollover migration walks it back up to `u10` in
@@ -234,7 +267,8 @@ as a separate plan, without the flag, the ones that are false alarms: a band who
 carries a U-label two or three seasons old (`Queen City FC U14/15 (2010/2011)`). Keep held a name
 whose U-label its own birth year contradicts (`U14 Travel 2011`).
 
-For a single team the owner names, search the main checkout's `data/exports` for its id first.
+For a single team the owner names, first check its record as the last bullet of **Hold rather than
+write** says, then search the main checkout's `data/exports` for its id.
 The reconcile logs (`reconcile_teams_with_gotsport_*.csv`) carry GotSport's current name and age
 as `gotsport_team_name` and `gotsport_age_group`, and the latest
 `weekly_age_recheck_plan_<date>.csv` may already hold the move as a `would_update` row. When that
