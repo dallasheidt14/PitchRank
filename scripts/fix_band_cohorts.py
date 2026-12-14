@@ -266,6 +266,15 @@ def read_csv(path: Path) -> List[Dict]:
         return list(csv.DictReader(f))
 
 
+def latest_rows(logs: List[Path]) -> List[Dict]:
+    """Last row per team across the reconcile logs, in the order given; values unescaped."""
+    latest: Dict[str, Dict] = {}
+    for log in logs:
+        for row in read_csv(log):
+            latest[row["team_id_master"]] = {k: csv_unsafe(v) for k, v in row.items()}
+    return list(latest.values())
+
+
 def read_our_csv(path: Path) -> List[Dict]:
     """A plan or apply log this tool wrote, with the escaping of :func:`csv_safe` undone.
 

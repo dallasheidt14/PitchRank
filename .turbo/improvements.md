@@ -1936,8 +1936,8 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Status**: open
 - **Type**: plan
 - **Category**: refactor
-- **Where**: `scripts/fix_band_cohorts.py` `derive_candidates`, `.claude/skills/reconcile-gotsport/scripts/triage_reconcile.py` `latest_rows`, `.claude/skills/correcting-team-age-groups/scripts/review_age_labels.py` (its reconcile-log glob), `scripts/weekly_age_recheck.py`; `EXPORTS_DIR` in `reassign_games_between_teams.py`, `reconcile_teams_with_gotsport.py`, `repair_swapped_club_names.py`
-- **Why**: Four scripts each re-implement "latest execute-mode reconcile row per team", so a change to the log format has four places to land. The default folder also resolves two ways: three scripts use `Path("data/exports")` relative to the current directory, while `fix_band_cohorts.py`, `apply_team_fields.py` and `triage_reconcile.py` use the repo root, so a run started outside the repo root writes its log somewhere the next step does not look.
+- **Where**: `scripts/fix_band_cohorts.py` `derive_candidates` and `latest_rows` (the triage and `scripts/audit_reused_provider_ids.py` import the latter), `.claude/skills/correcting-team-age-groups/scripts/review_age_labels.py` (its reconcile-log glob), `scripts/weekly_age_recheck.py`; `EXPORTS_DIR` in `reassign_games_between_teams.py`, `reconcile_teams_with_gotsport.py`, `repair_swapped_club_names.py`
+- **Why**: Four functions each re-implement "latest execute-mode reconcile row per team" (two now side by side in `fix_band_cohorts.py`), so a change to the log format has four places to land. The default folder also resolves two ways: three scripts use `Path("data/exports")` relative to the current directory, while `fix_band_cohorts.py`, `apply_team_fields.py` and `triage_reconcile.py` use the repo root, so a run started outside the repo root writes its log somewhere the next step does not look.
 - **Noted**: 2026-10-10
 
 ### Derive the documented CI commands from ci.yml instead of a hand-written list
@@ -2070,6 +2070,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: Both band readers check only the character right before a run, so a space defeats the U-age guard: on main "Club GU 18/19 Red" reads as a 2018/19 band (U8) and "Club U 13/14" as U13. The apostrophe forms ("Club GU '18/'19 Red") read the same way as their bare twins (raised in review, 2026-10-12). Two saved names have a spaced U before a band ("BU 16/15", read U11). Wanted: refuse a run after a U prefix plus optional spaces or a hyphen, in both readers; measure the live renames and band changes first.
 - **Noted**: 2026-10-12
 - **Update (2026-12-11)**: `normalize_team_names._resolve_band_with_placeholders` now joins a spaced U-age (B or G prefix, U6-U19) before reading bands (branch `fix/gendered-spaced-u-age`). The rewrite, its `original_name` veto, `fix_band_cohorts.band_of`/`single_band` and the audit's `_has_band` therefore no longer read "Club GU 18/19 Red" or "Fairhope Select U 14/15 Boys White" as birth-year bands. Still open: `team_utils._BAND_RUN_RE` (`extract_band_birth_year("Club GU 18/19 Red")` is 2019); a range with a spaced separator, which the rewrite reads as one U-age plus a stray number ("U 13 - 14" on a u14 row becomes "U14 - 14", as "U13 - 14" does); the apostrophe forms ("Club GU '18/'19 Red"); and 18 live rows the old normalizer already rewrote from a spaced U-age to a birth year ("BU 12 Green" to "BU 2012 Green", visible in `team_name_original`). A rerun leaves those 18 as they are, and 16 of them are filed in their false year's age group (a "U 14" name filed u13), so check their age groups before any rename.
+- **Update (2026-12-12)**: `src/utils/reused_provider_ids.py` works around `_BAND_RUN_RE` for its own reads by joining a spaced U-age to its number before reading a band (`_SPACED_U_AGE`); fixing `_BAND_RUN_RE` makes that workaround removable.
 
 ### Remove fuse.js with the next MatchBalance sample refresh
 
@@ -4075,3 +4076,33 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `public.get_scrape_eligibility_counts` (newest definition in `supabase/migrations/20261121000400_scrape_eligibility_reads_placeholder_team_name.sql`) and `PLACEHOLDER_FUNCTIONS` in `tests/unit/test_scrape_activity_predicate.py`
 - **Why**: The dashboard's Team Scraping Status section was its only caller, and that section is gone, so nothing in Python, TypeScript or a workflow calls it. The guard test still lists it in `PLACEHOLDER_FUNCTIONS`, so any change to the placeholder-name clause has to redefine it too, as `20261121000400` did, and its `COMMENT ON FUNCTION` from `20260423000000` still says it serves dashboard KPIs. Fix: a hand-applied `DROP FUNCTION IF EXISTS public.get_scrape_eligibility_counts(uuid)` migration with a ledger repair, and taking it off `PLACEHOLDER_FUNCTIONS`; `_newest_definition` picks the latest file holding a body, so it would still find the old CREATE after a drop. Wait until the owner's local dashboard checkout no longer calls it, or that section shows an error. Related: IMP-130.
 - **Noted**: 2026-12-11
+
+### Undo the hand-fix name and age logs in time order in the reused-id measurement
+
+- **ID**: IMP-450
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scripts/audit_reused_provider_ids.py` `overlay_from`
+- **Why**: Moves are undone sorted by time, but names and ages are undone in `reversed()` list order, which is folder then file order, and the folder list is alphabetical (the 2026-12-10 owner-review folder sorts before the 2026-12-09 ones). A team renamed or relabelled in two logs would end at the later log's prior value, not the earliest one the docstring promises. Measured 2026-12-12: 16 name rows and 5 age rows, no team in more than one, so no current result changes. Sort both by `_file_time` of their source file, with a test of a team changed twice.
+- **Noted**: 2026-12-12
+
+### Correct `read_our_csv`'s claim that reconcile logs are not escaped
+
+- **ID**: IMP-451
+- **Status**: open
+- **Type**: direct
+- **Category**: docs
+- **Where**: `scripts/fix_band_cohorts.py` `read_our_csv`
+- **Why**: Its docstring says the reconcile logs "were never escaped, so unescaping them would strip a leading quote that belongs", but `reconcile_teams_with_gotsport.py` writes its `stored_` and `gotsport_` fields through `csv_safe` (since #1083), and `latest_rows` in the same file unescapes them. A reader trusting the docstring could stop unescaping reconcile logs and read a formula-escaped name with its leading quote.
+- **Noted**: 2026-12-12
+
+### Read older games for a reused-id case held only because its merge path cannot be traced
+
+- **ID**: IMP-452
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scripts/audit_reused_provider_ids.py` `Evaluator.propose`
+- **Why**: The older-games read runs only when a case is already settled. A case whose id's games sit on a row merged before the read window, with no pre-merge game inside it, is held as "the id's path to the team cannot be traced", and the older read that could trace it never runs (raised in PR review). Measured on the 2026-12-11 live run: no case the run read was held for that reason. Widen the condition to a case whose only hold is the untraced path, with a test, before the weekly stage relies on it.
+- **Noted**: 2026-12-13
