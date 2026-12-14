@@ -876,8 +876,12 @@ survivors, and refuses a stale list outright. It also skips two kinds of pair:
   through a third row. While `team_cleanup_decisions` cannot be read, the applier does not run.
 - one whose age group, gender, state or club no longer matches what the list recorded, checked
   again just before each merge. Doorways B, C and D, the EA cleanup's duplicate-pairs file and the
-  review page's collector record those values; Doorway A's list and any list built by hand record
-  none, so every pair in them is skipped.
+  review page's collector record those values; Doorway A's list records none, so every pair in it
+  is skipped (send those pairs through the owner page, as above). A list built by hand passes only
+  when each pair carries `merge_as_vetted` and `keep_as_vetted`, each holding that row's
+  `age_group`, `gender`, `state_code` and `club_name` copied exactly as read when the pair was
+  vetted, `null` for a blank (`IDENTITY_FIELDS`; `stamp(merge_team, keep_team)` in
+  `scripts/team_cleanup/vetted.py` writes both).
 
 Verify against the database rather than the script's own report — see
 [references/pipeline-gotchas.md](references/pipeline-gotchas.md), which explains why the RPC's
@@ -979,6 +983,21 @@ than from a rescan. That includes the review page's pairs the owner marked `unsu
 undecided, and any note that another skill still has to settle.
 
 State plainly that the held pairs need a human decision rather than a rule.
+
+**After merging by hand a pair Doorway C or D should have proposed, find out why neither did**,
+without waiting to be asked, and record the cause or file it with `/note-improvement`. Grep the merge
+scans of the last weekly run proposed *before* the merge for both team ids:
+`<store>/runs/<run_id>/merges/scans/`, `<store>` being `PITCHRANK_CLEANUP_DIR` or
+`<home>/pitchrank-cleanup-runs`, holding `<scans>/national/cross_provider_duplicates.csv` and each
+state's `squad_key_duplicates_<xx>.csv` and `_all.json`. A later run reads live rows only, so the retired row
+is missing from it whatever the cause. A row holding both ids means the scan formed the pair, and its
+`reason` or `rejected_reason` says what followed. Absent everywhere means it was never formed: check
+each gate the doorway groups on, as **The blockers stack** in Step 2 says, then call the key functions
+on each row: `find_squad_key_duplicates.pairing_key(team_name, club, state_code)` with the club as the
+scan saw it (a NULL club borrows the longest club of its cohort that the name starts with), and
+`stated_cohort` and `read_name` on the name; `find_cross_provider_duplicates.normalize` on the full
+`team_name`. A squad named with a spaced gendered U-age (`GU 12`, `BU 12`) kept `gu` and `12` as squad
+words that way, so it shared no key with its unspaced twin, until `_UAGE_TOKEN` read the form (#1542).
 
 ## Splitting a fused row
 

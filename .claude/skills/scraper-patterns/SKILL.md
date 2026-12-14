@@ -486,6 +486,11 @@ List an event's flights from `{BASE}/Event/get-event-schedule-or-standings/{even
 `data.boysDivAndFlightList` and `girlsDivAndFlightList` hold the divisions, each with a
 `flightList`. `get-public-event-nav-settings-by-eventID` returns only the site's menu items.
 A flight's games come from `{BASE}/Event/get-schedules-by-flight/{event_id}/{flight_id}/0`.
+`process_single_flight` also calls `{BASE}/Event/get-flight-division-by-flightID/{flight_id}` for each
+flight, and the importer keeps that call: `extract_gender` reads its `divisionGender`, which game rows
+lack. A read-only pass over a whole season can skip it, since each game row carries its `division`
+name; without it and with 5 threads, all 166 events of 2026-27 read in about 8 minutes with no failures
+(December 2026).
 
 A game's `gameDate` is `null` or `"0001-01-01T00:00:00"` when TGS holds no date for it, and
 **played and forfeited games carry both** (verified live 2026-10-12: event 3866 flight 32768
@@ -573,7 +578,23 @@ first two letters are the state. So link teams first:
 
 1. `python scripts/discover_sincsports_via_tournament.py --from-bundle <bundle> --dry-run`, then
    again without `--dry-run`. The dry run runs the matcher and reports what it would link, create
-   and hold. Compare the real run's created teams with the dry run's: a team the dry run linked
+   and hold.
+
+   Its held table lists every team whose name settles no age or that names no club, including teams
+   whose SincSports id already has an alias from an earlier import; those still import by id. Read
+   what stays out from step 2's dry run, which counts unlinked teams from approved aliases, not from
+   that table.
+
+   Before the real run, take every team the dry run logs as `creating new team` and look for a
+   same-named live team of its cohort with the query in *Check a roster pass's new teams for
+   near-duplicates after the import* below: exact-name copies are common when the club is spelled
+   differently (78 on 2026-11-30). Link a confirmed copy by hand as *Resolving provider review items
+   by hand* says, first checking that no other team of the same event links to it; the matcher refuses
+   that for its own links only. For each team the dry run skips as already aliased, compare the linked
+   team's `gender` with the division's: a mismatch means that alias already misfiles games, so fix it
+   with the splitting-fused-provider-ids skill before importing that team's games.
+
+   After the real run, compare its created teams with the dry run's: a team the dry run linked
    but the real run created is a duplicate to merge: a real run's new rows join the candidates
    for every later team and none can be linked to (see the same-event rule under Provider
    Matcher Name Parsing), so a later team matching one gets a new row too, even where the dry
@@ -592,6 +613,16 @@ up: `13U`, `9UB`, `UN16B` and `Under 12G` are U-ages, and a bare year is a birth
 `'10`). A U-age wins over a bare year (`14 (12U)` is U12). A name stating no age, two conflicting
 U-ages or bands, or an odd year span is held for review rather than created. The SincSports team id does not
 settle an age either: its digits track the age a team registered under, not its birth year.
+
+Some clubs write the U-age as a bare number: `12G Premier` played U12 and `16G Premier` U16, yet the
+age reader takes both as birth years, U15 and U11. Judge each reading against the division it is
+listed under as the measuring rule closing *Reading a Provider's Age Labels* says: a reading two or
+more boards older is that misread, since teams play up, never down, and check by hand each reading two
+or more boards younger, which passes as a team playing up. Give a misread team the division's age
+before linking (owner, 2026-11-30), or it name-links to a real birth-year team of the same club years
+away. No committed script option sets it: the `AGE_FILE` override in
+`data/raw/sincsports_tools_2026-11/` (gitignored, so in the main checkout only) replaces
+`resolve_team_age`'s answer for the ids it lists.
 
 `--tid` loads the page of each team its list gives no club or state for, once its age keeps it,
 so no page load is spent on a team that would be dropped. It retries a 403, 422 or 429, up to
