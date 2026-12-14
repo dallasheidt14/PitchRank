@@ -1,2 +1,4 @@
 # Generated state report data modules (emitted by scripts/generate_state_report.py)
 content/reports/
+
+lib/*.generated.ts

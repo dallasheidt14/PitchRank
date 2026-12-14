@@ -117,6 +117,7 @@ def protocol(monitor):
         "frontend/lib/compareFormulaPin.json",
         "frontend/lib/compareFormulaResearch.ts",
         "frontend/lib/compareGoalStudy.ts",
+        "frontend/lib/compareGoalRates.ts",
         "frontend/lib/compareGoalCalibration.json",
         "frontend/scripts/replay-compare-goals.ts",
         "frontend/package-lock.json",

@@ -1,6 +1,6 @@
 # Compare scoring by age and gender
 
-This private study compares three forecasts on the same upcoming match: the deployed Compare prediction, a refreshed pooled-age baseline, and an age-and-gender baseline. Each candidate changes the starting goals per team and runs the collecting predictor's remaining calculations. The baseline must replay the saved prediction to numerical tolerance and pass the instrumented predictor's exact A/A check.
+This private study compares three forecasts on the same upcoming match: the Compare prediction deployed at registration, a refreshed pooled-age baseline, and an age-and-gender baseline. Each candidate changes the starting goals per team and runs the collecting predictor's remaining calculations. The baseline must replay the saved prediction to numerical tolerance and pass the instrumented predictor's exact A/A check.
 
 ## Calibration
 
@@ -22,4 +22,10 @@ From December 12 through January 31, capture one pilot game, verify its exact-so
 
 The primary measure is displayed-score mean absolute error per team. The frozen policy targets 3,000 distinct settled games and 250 same-age U10–U12 games per gender. The 1,035 exploratory games gave a paired interval approximately 0.044 goals wide for the gender-versus-pooled comparison. Translating that variability to a target difference of 0.02 gives roughly 2,500 games under similar group dependence; 3,000 allows additional variation. The gender subgroup target provides a guardrail and does not establish per-age statistical power.
 
-A release candidate must reduce error against live Compare by at least 0.02 goals per team, with a group-bootstrap 95% interval entirely below zero. The gender version must also beat pooled age with its paired interval below zero. The registered maximum regressions are one percentage point in winner accuracy, 0.005 Brier, 0.01 log loss and 0.03 goals per team for either young-gender subgroup. Report total-goal bias, exact scores, margin error, draw calibration and blowout risk alongside those gates. An insufficient sample or inconclusive result retains the current predictor. Any live rollout is a separate Compare-scoped change after review.
+A release candidate must reduce error against the registered Compare baseline by at least 0.02 goals per team, with a group-bootstrap 95% interval entirely below zero. The gender version must also beat pooled age with its paired interval below zero. The registered maximum regressions are one percentage point in winner accuracy, 0.005 Brier, 0.01 log loss and 0.03 goals per team for either young-gender subgroup. Report total-goal bias, exact scores, margin error, draw calibration and blowout risk alongside those gates. An insufficient sample or inconclusive result retains the current predictor. Any live rollout is a separate Compare-scoped change after review.
+
+## December 14 targeted release
+
+Live Compare uses the frozen age-and-gender scoring rate for same-age U10 boys, U11 boys and U11 girls. The model identifier is `compare_young_goals_v1`. Set `COMPARE_YOUNG_GOALS_ENABLED=false` and redeploy to restore the previous version. The public runtime endpoint reports the serving version and calibration hash. The registered collector requests its original probes at `/api/match-prediction?model=registered-v8`.
+
+Compare Live Monitoring saves both predictions for upcoming games under `released/compare_young_goals_v1/<game date>/<forecast ID>.json` in the private goals archive. Each record includes the original source game ID, input time, cohort and deployment revision. Use the object's server creation time before game day and the exact source settlement when comparing scores. The February study continues with its original three arms and release criteria.

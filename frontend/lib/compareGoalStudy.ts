@@ -3,30 +3,10 @@ import { createFormulaRuntime, formulaDigest } from './compareFormulaResearch';
 import type { MatchPredictionShadowContext } from './matchPredictionService';
 import type { MatchPrediction } from './matchPredictor';
 
-type Team = Pick<MatchPredictionShadowContext['teamAInput'], 'age' | 'gender'>;
-type Calibration = NonNullable<MatchPredictionShadowContext['calibration']>;
-type AgeKey = keyof typeof table.ages;
-const boardAge = (age: number | null) => (age === 18 || age === 20 ? 19 : age);
-// A small historical cell uses the pooled prior for its age.
-export const supportedGenderRate = (cell: { games: number; perTeam: number } | null) =>
-  cell && cell.games >= 100 ? cell.perTeam : null;
+import { goalBaselines } from './compareGoalRates';
+export { goalBaselines, supportedGenderRate } from './compareGoalRates';
 
-export function goalBaselines(effectiveAge: number | null, a: Team, b: Team) {
-  const age = boardAge(effectiveAge);
-  const row = table.ages[`u${age}` as AgeKey];
-  const pooled = row?.pooled.perTeam ?? table.overall.perTeam;
-  const gender = a.gender === b.gender && (a.gender === 'M' || a.gender === 'F') ? a.gender : null;
-  const singleAge = age !== null && boardAge(a.age ?? null) === age && boardAge(b.age ?? null) === age;
-  const group = row && singleAge && gender ? row[gender === 'M' ? 'Male' : 'Female'] : null;
-  const stratified = supportedGenderRate(group);
-  return {
-    age,
-    gender,
-    pooled,
-    stratified: stratified ?? pooled,
-    source: stratified !== null ? 'age_gender' : row ? 'pooled_age' : 'pooled_overall',
-  };
-}
+type Calibration = NonNullable<MatchPredictionShadowContext['calibration']>;
 
 export async function createGoalStudy(calibration: Calibration, root: string) {
   const runtime = await createFormulaRuntime(calibration, root, { traceGoalBaseline: true });
