@@ -89,3 +89,12 @@ jobs:
           MODE_ARGS=()
           if [ "$EXECUTE" = 'true' ]; then MODE_ARGS+=(--execute); fi
           python -m scripts.capture_released_compare_goals --limit "$LIMIT" "${MODE_ARGS[@]}"
+
+      - name: Review settled pairs by released cohort
+        if: env.MODE == 'review'
+        working-directory: monitor-tools
+        shell: bash
+        run: |
+          MODE_ARGS=()
+          if [ "$EXECUTE" = 'true' ]; then MODE_ARGS+=(--execute); fi
+          python -m scripts.review_released_compare_goals "${MODE_ARGS[@]}"

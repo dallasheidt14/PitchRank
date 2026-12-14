@@ -160,6 +160,7 @@ def capture(limit, execute):
                     "baseline_monitor": signature,
                     "goal_calibration_sha256": profile["goal_calibration_sha256"],
                     "record": record,
+                    "snapshot": parents[record["id"]]["snap"],
                 }
                 db.put(key, encode(receipt))
         captured += len(records)
