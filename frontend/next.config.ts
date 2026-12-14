@@ -1,3 +1,4 @@
+import './scripts/prepare-compare-release.cjs';
 import type { NextConfig } from 'next';
 import bundleAnalyzer from '@next/bundle-analyzer';
 

@@ -20,8 +20,8 @@ vi.mock('@/lib/api/rateLimit', () => ({
   getClientIp: (request: Request) => request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown',
 }));
 
-vi.mock('@/lib/matchPredictionService', () => ({
-  buildMatchPredictionWithShadowContext: mockBuildMatchPrediction,
+vi.mock('@/lib/compareRelease', () => ({
+  buildLiveCompare: mockBuildMatchPrediction,
 }));
 
 vi.mock('@/lib/matchPredictionShadow', () => ({
@@ -146,7 +146,7 @@ describe('POST /api/match-prediction', () => {
           },
         },
       },
-      shadowContext: {},
+      shadowContext: { predictorVersion: 'compare_young_goals_v1' },
     });
 
     const response = await POST(makeRequest({ teamAId: TEAM_A_ID, teamBId: TEAM_B_ID }));
@@ -155,6 +155,7 @@ describe('POST /api/match-prediction', () => {
     expect(response.status).toBe(200);
     expect(mockBuildMatchPrediction).toHaveBeenCalledTimes(1);
     expect(mockBuildMatchPrediction).toHaveBeenCalledWith({ service: true }, TEAM_A_ID, TEAM_B_ID, { service: true });
+    expect(body.predictorVersion).toBe('compare_young_goals_v1');
     expect(body.teamA.team_name).toBe('Alpha FC');
     expect(body.teamB.team_name).toBe('Beta FC');
     expect(body.prediction.predictedWinner).toBe('team_a');

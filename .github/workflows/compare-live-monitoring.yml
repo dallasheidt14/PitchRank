@@ -57,7 +57,7 @@ jobs:
         working-directory: frontend
         run: |
           git fetch origin main --depth=1
-          NODE_OPTIONS=--conditions=react-server npx tsx scripts/verify-compare-monitoring.ts
+          NODE_OPTIONS="--conditions=react-server --require=$GITHUB_WORKSPACE/monitor-tools/frontend/scripts/registered-compare-runtime.cjs" npx tsx scripts/verify-compare-monitoring.ts
       - name: Capture current Compare and frozen SOS arms
         if: env.MODE == 'capture'
         working-directory: frontend
@@ -65,7 +65,7 @@ jobs:
         run: |
           MODE_ARGS=()
           if [ "$EXECUTE" = 'true' ]; then MODE_ARGS+=(--execute); fi
-          NODE_OPTIONS=--conditions=react-server npx tsx "$GITHUB_WORKSPACE/monitor-tools/frontend/scripts/run-compare-monitoring.mjs" --limit "$LIMIT" "${MODE_ARGS[@]}"
+          NODE_OPTIONS="--conditions=react-server --require=$GITHUB_WORKSPACE/monitor-tools/frontend/scripts/registered-compare-runtime.cjs" npx tsx "$GITHUB_WORKSPACE/monitor-tools/frontend/scripts/run-compare-monitoring.mjs" --limit "$LIMIT" "${MODE_ARGS[@]}"
       - name: Review eligible results privately
         if: env.MODE == 'review'
         shell: bash
@@ -78,3 +78,23 @@ jobs:
         shell: bash
         run: |
           python scripts/publish_compare_monitor_review.py "$RUNNER_TEMP/compare-review" --execute
+
+      - name: Verify and archive paired forecasts from the deployed Compare release
+        if: env.MODE == 'capture'
+        working-directory: monitor-tools
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --prefix frontend
+          node frontend/scripts/prepare-compare-release.cjs
+          MODE_ARGS=()
+          if [ "$EXECUTE" = 'true' ]; then MODE_ARGS+=(--execute); fi
+          python -m scripts.capture_released_compare_goals --limit "$LIMIT" "${MODE_ARGS[@]}"
+
+      - name: Review settled pairs by released cohort
+        if: env.MODE == 'review'
+        working-directory: monitor-tools
+        shell: bash
+        run: |
+          MODE_ARGS=()
+          if [ "$EXECUTE" = 'true' ]; then MODE_ARGS+=(--execute); fi
+          python -m scripts.review_released_compare_goals "${MODE_ARGS[@]}"
