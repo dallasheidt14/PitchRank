@@ -474,15 +474,16 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: `stored_states` is built from `fetch_live_teams`, which filters `is_deprecated = false`, but the `only_team` branch sets `candidates = [only_team]` with no membership check against it. `team_alias_map` carries no such filter, so a deprecated id still resolves a GotSport alias and is still probed. The resulting `team_state_probe_log` row records `stored_state_code` NULL and so `agreed` NULL, which reads as "we asked and it had no state" rather than "it was not in the snapshot" — and the contradiction audit that consumes this ledger cannot tell those apart. Measured 2026-08-31: exactly 2 deprecated teams carry a GotSport alias and both have a `state_code`, so the blast radius is small today, but a row is permanent once written. Fix: check membership in `stored_states` in the `only_team` branch and warn-and-skip rather than probing, which also saves a wasted paid ZenRows call. Raised by two independent reviewers on the probe-ledger branch and kept out of that change to keep it scoped to the ledger.
 - **Noted**: 2026-08-31
 
-### anon retains DELETE and TRUNCATE on public.user_profiles
+### anon and authenticated hold TRUNCATE and MAINTAIN on 26 public tables
 
 - **ID**: IMP-153
 - **Status**: open
 - **Type**: investigate
 - **Category**: reliability
-- **Where**: `public.user_profiles`; lockdown migration `20260610120000`
+- **Where**: 26 `public` tables, listed in the 2026-12-14 update; `user_profiles` lockdown migration `20260610120000`
 - **Why**: Verified live 2026-08-31: `user_profiles` reads `anon=rdDxtm/postgres`. The 2026-06-10 lockdown revoked INSERT and UPDATE and left DELETE (`d`) and TRUNCATE (`D`). DELETE is constrained by RLS policies; TRUNCATE is not governed by RLS at all. Not reachable today — anon reaches Postgres only through PostgREST, which exposes no TRUNCATE verb — so this is defence-in-depth rather than a live hole, and the table's current policies should be read before acting. `user_profiles` holds the Stripe subscription state `reconcile-stripe-daily.yml` reconciles, so loss would be user-visible. Typed investigate because the right fix depends on which roles legitimately delete rows today. Surfaced incidentally by a security review on the probe-ledger branch; unrelated to that change.
 - **Noted**: 2026-08-31
+- **Update (2026-12-14)**: Wider than `user_profiles`. Read live via `pg_class.relacl`: 26 public tables grant both `anon` and `authenticated` TRUNCATE (`D`): analytics_chat_logs, build_logs, current_rankings, game_corrections, game_explainability, games, homepage_stats, match_prediction_shadow_log, model_training_runs, newsletter_subscribers, outreach_targets, prediction_feature_history, providers, quarantine_games, quarantine_teams, report_card_leads, scrape_watermarks, team_alias_map, team_match_review_queue, team_scrape_log, teams, user_corrections, user_profiles, validation_errors, watchlist_items, watchlists. Still unreachable for the same reason (no TRUNCATE verb in PostgREST, no raw-SQL login). MAINTAIN (`m`, PG17) is granted alongside it, also outside RLS and also unreachable over PostgREST, so include it. Surfaced by the security review of the build_logs workflow index, which changed no grants.
 
 ### The `--team --execute` write path has both its guards and no test of either
 
