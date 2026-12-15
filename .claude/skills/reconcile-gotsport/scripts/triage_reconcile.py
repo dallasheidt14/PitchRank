@@ -19,8 +19,8 @@ Classes:
               judged on the next run.
   reused_id   GotSport's name names another squad, last season's opponents sit at our
               stored age and this season's at GotSport's. The record was handed to
-              another squad, younger or older; the old games belong to the old squad's
-              new GotSport id.
+              another squad, younger or older; its games since Aug 1 belong to that
+              squad, and the squad already on our team keeps our team row.
   relabel     A squad word shared by both names, and this season's opponents sit at
               GotSport's age. Only our age label is wrong. Last season's opponents look
               the same as for a reused record -- a squad that stayed in its group two
@@ -63,6 +63,7 @@ from apply_team_fields import PLAN_COLUMNS as FIELD_PLAN_COLUMNS  # noqa: E402
 from apply_team_fields import write_rows as write_field_plan  # noqa: E402
 
 from scripts.fix_band_cohorts import (  # noqa: E402
+    EVIDENCE_GOTSPORT,
     PLAN_FIELDS,
     _group_steps,
     band_of,
@@ -79,6 +80,7 @@ from scripts.fix_band_cohorts import (  # noqa: E402
 from scripts.fix_band_cohorts import write_csv as write_age_plan  # noqa: E402
 from scripts.fix_gender_from_registered_name import any_gender, spelled_gender  # noqa: E402
 from src.utils.age_group import normalize_age_group  # noqa: E402
+from src.utils.provider_ids import clean_provider_id  # noqa: E402
 from src.utils.reused_provider_ids import _NOISE, _WORD, squad_words  # noqa: E402, F401
 from src.utils.team_name_utils import birth_years  # noqa: E402
 from src.utils.team_utils import _soccer_season_year  # noqa: E402
@@ -104,7 +106,7 @@ TRIAGE_FIELDS = (
     "state_code stored_age_group gotsport_age_group same_squad our_squad_words gotsport_squad_words "
     "stated_birth_years own_band named_ages games_last_season opp_age_last_season games_this_season "
     "opp_age_this_season fixture_verdict opp_games_proposed opp_games_current collision_with "
-    "adjacent_gotsport"
+    "adjacent_gotsport gotsport_registration gotsport_club_name"
 ).split()
 
 
@@ -454,6 +456,10 @@ def assess(sb, row: Dict, team: Dict, ids: List[str], season_start: str, since: 
         "opp_games_current": current,
         "collision_with": "",
         "adjacent_gotsport": "",
+        # The registration the reconcile consulted, never the teams column, which may hold another
+        # provider's id.
+        "gotsport_registration": clean_provider_id(row.get("provider_team_id")),
+        "gotsport_club_name": row.get("gotsport_club_name") or "",
     }
 
 
@@ -550,14 +556,17 @@ def write_plans(out: List[Dict], stamp: str, exports_dir: Optional[Path] = None)
             "band": r["own_band"],
             "old_age_group": r["stored_age_group"],
             "new_age_group": r["gotsport_age_group"],
-            # A reused record is relabelled only once its old games have moved, so its
-            # rows start un-applyable; Step 6 flips each to would_update after its split.
+            # A reused record is never relabelled from this plan: the applier never selects
+            # pending_split, and the record's fix is a split, not a new age.
             "action": "would_update" if r["class"] == "relabel" else "pending_split",
             "collision_with": "",
             "evidence_tier": f"R_{r['class']}",
             "fixture_verdict": r["fixture_verdict"],
             "opp_games_proposed": r["opp_games_proposed"],
             "opp_games_current": r["opp_games_current"],
+            "evidence_source": EVIDENCE_GOTSPORT,
+            "gotsport_registration": r["gotsport_registration"],
+            "gotsport_club_name": r["gotsport_club_name"],
         }
 
     plans: Dict[str, Tuple[Path, int]] = {}
@@ -605,8 +614,8 @@ def main() -> None:
 
     load_env()
     sb = get_supabase()
-    # Left out here as well as held at apply: a reused_id team's games are split before its age plan
-    # is applied, so a hold at apply comes too late.
+    # Left out here as well as held at apply: a reused_id team's fix is a split, which never passes
+    # the age applier's hold.
     declined = load_owner_decisions(sb)
 
     flagged, owner_left = [], 0

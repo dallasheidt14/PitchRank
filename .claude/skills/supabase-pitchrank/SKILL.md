@@ -1011,6 +1011,18 @@ else:
     # Insert new
 ```
 
+### Matching team ids in Python
+
+Postgres compares a uuid by value, so `.eq('team_id_master', x)` matches every spelling Postgres reads
+(any case, balanced braces, a hyphen after any group of four digits), and PostgREST answers in lower
+case with standard hyphens. A Python dict or set lookup matches only the exact string, so a guard keyed
+on plan or log ids skips a row the write still reaches. Canonicalise with `team_key`
+(`src/utils/reused_id_hold.py`) before any lookup. Python's `uuid.UUID` accepts spellings Postgres
+refuses (padding, a `urn:uuid:` prefix, unbalanced braces, a hyphen anywhere), so `team_key` normalises
+only Postgres's own forms and leaves any other spelling to fail at the first database read, before a
+write. Test case handling with a uuid containing hex letters: an all-digit uuid is unchanged by
+`upper()`.
+
 ### Compare-and-Set Update
 ```python
 moved = client.table('teams').update({'club_name': new}) \
@@ -1036,6 +1048,18 @@ FALSE`, with no `NOT NULL` in any migration), and `.eq('is_deprecated', False)` 
 plan that keeps rows where `is_deprecated is not True` then writes a row the guard refuses, and the
 re-read reports "did not take" on every run. Guard with `.not_.is_('is_deprecated', 'true')`, which
 matches false and NULL.
+
+**Predict a guarded write with the guard's own comparison.** A dry run or audit that says whether a
+compare-and-set update lands must compare exactly as the filters do: exact equality on a text column
+such as `age_group`, a NULL equal to nothing (not even `''`), and the guard's own deprecation test,
+whichever it is. Normalise only to name a miss, never to decide whether the write lands:
+`teams.age_group` holds `u20` for 2,528 live teams (read-only count, 2026-12-15), and
+`normalize_age_group` folds it into `u19`, so a normalising audit counts a `u20` to `u19` relabel as
+already applied while the update writes it. In `scripts/fix_band_cohorts.py`, `write_matches`
+restates the age applier's update filters for its audit (that update guards with
+`.eq('is_deprecated', False)`, so it tests `is False`; a new guard still follows the paragraph above),
+`miss_result` gives both their miss labels, and `test_the_audit_counts_what_an_executed_apply_writes`
+keeps the two statements of the guard in step.
 
 **An `APIError` whose `code` is an int was raised by postgrest-py, not sent by PostgREST.** It
 raises one, with `code` set to the HTTP status and `message` "JSON could not be generated", for any

@@ -49,6 +49,7 @@ sys.path.insert(0, str(ROOT))
 from config.settings import AGE_GROUPS  # noqa: E402
 from scripts import fix_band_cohorts as fbc  # noqa: E402
 from src.utils.age_group import normalize_age_group  # noqa: E402
+from src.utils.provider_ids import clean_provider_id  # noqa: E402
 
 EXPORTS = ROOT / "data" / "exports"
 MIN_GAMES = 2
@@ -100,6 +101,9 @@ def pending_population(sb, exports: Path, decided: dict) -> tuple[list[dict], in
                 "new_age_group": target,
                 "collision_with": "",
                 "evidence_tier": "W_weekly_recheck",
+                "evidence_source": fbc.EVIDENCE_GOTSPORT,
+                "gotsport_registration": clean_provider_id(row.get("provider_team_id")),
+                "gotsport_club_name": row.get("gotsport_club_name") or "",
             }
         )
     return rows, len(owner_left)

@@ -63,7 +63,11 @@ reaches the owner before anything changes.
   Kitman alias, or those tokens in a name); the provider's club or state disagrees with T's; the id sits
   in a compound alias (`<id>;<id>`); the clash is between ids of different providers; two ids on T both
   qualify; a merge made by anyone but a job (R11) is in the id's path to T, or the path cannot be
-  traced; or R7 cannot settle the target.
+  traced; an age lane relabelled T younger since the last Aug 1, so that R5 reads T at its logged
+  `old_age_group`; or R7 cannot settle the target. The relabelled-team condition is the owner's call
+  (2026-12-14, "Send to review cards"): such a case fits a club re-forming its squads by school year as
+  well as a handed-over id, so the card still shows the old-age reading and R6's age restore, and the
+  owner decides.
 - **R4.** A case is raised for an id only when the squad-word test in R1(a) finds the provider's name
   names a different squad, the id and another same-provider id on T clashed on at least one day since
   Aug 1, or T comes from R12's relabelled-team source. Otherwise the rule returns `none`, and an ordinary
@@ -174,9 +178,10 @@ reaches the owner before anything changes.
   age GotSport chose) shall carry into each row the source of its evidence and the GotSport registration
   consulted. `fix_band_cohorts.apply_plan` shall hold such a row as `held_reused_id` when it names no
   registration, the registration no longer links to the team, the registration has no games since Aug 1
-  and GotSport's current name for it names a different squad, the shared rule raises a case for it
-  (R4), or its GotSport read failed. A row with no evidence-source field, as every plan written before
-  this ships has, is held too, and the plan is rebuilt. Rows whose age comes from the team's own name
+  and GotSport's name for it, as the reconcile logged it with the age, names a different squad, the
+  shared rule raises a case for it (R4), or the row records no GotSport name. A row with no known
+  evidence source, as every plan written before this ships has, is held as `held_no_provenance`, and
+  the plan is rebuilt. Rows whose age comes from the team's own name
   are unaffected.
 
 ### Measuring

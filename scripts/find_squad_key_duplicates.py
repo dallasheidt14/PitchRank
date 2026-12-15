@@ -99,7 +99,7 @@ from scripts.team_cleanup.decisions import (  # noqa: E402
 )
 from scripts.team_cleanup.vetted import stamp  # noqa: E402
 from src.utils.placeholder_team_names import is_placeholder_team_name  # noqa: E402
-from src.utils.team_name_utils import _FORMAT_TOKEN, _UAGE_TOKEN, NOISE_WORDS  # noqa: E402
+from src.utils.team_name_utils import _FORMAT_TOKEN, _UAGE_TOKEN, LEAGUE_PATTERNS, NOISE_WORDS  # noqa: E402
 from src.utils.team_utils import CURRENT_YEAR  # noqa: E402
 
 OUT_OF_SCOPE_PROVIDERS = frozenset({"modular11"})
@@ -111,16 +111,6 @@ LEAGUE_WORDS = frozenset(
 # (Pre-NPL, Pre-Academy) and stays in the key.
 PRE_LEAGUES = frozenset({"ecnl", "mls"})
 
-# Checked in order, so an RL or Pre-ECNL name is never read as plain ECNL.
-LEAGUE_PATTERNS = (
-    ("ecnl rl", re.compile(r"\becnl[\s-]*rl\b|\becrl\b|\brl\b")),
-    ("pre-ecnl", re.compile(r"\bpre[\s-]*ecnl\b")),
-    ("ecnl", re.compile(r"\becnl\b")),
-    ("mls next", re.compile(r"\bmls[\s-]*next\b")),
-    ("npl", re.compile(r"\bnpl\b")),
-    ("dpl", re.compile(r"\bdplo?\b")),
-    ("ga", re.compile(r"\bga\b")),
-)
 # A Pre-ECNL squad becomes the club's ECNL squad when its cohort reaches the ECNL ages, and
 # the older registration keeps the old word.
 COMPATIBLE_LEAGUES = frozenset({frozenset({"pre-ecnl", "ecnl"})})

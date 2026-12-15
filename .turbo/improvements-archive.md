@@ -2196,3 +2196,36 @@ Nothing in this file is open. See `.turbo/improvements.md` for the schema.
 - **Noted**: 2026-11-18
 - **Update (2026-12-10)**: Since 2026-08-01 the writer is the unknown-opponent job: of the 694 automatic second-id GotSport links still marked `fuzzy_auto` (`scripts/maintain_gotsport_direct_id_aliases.py` rewrites such aliases to `direct_id` when it runs), 686 carry confidence 1.0, the payload its write step (`scripts/apply_unknown_opponent_matches.py`) and the dashboard's Approve & Link button both store (the match step's own `--execute` also stores 1.0 for a perfect score), and their creation times line up with the job's run times. The other 8 are below 1.0 and none has the two ids on different opponents on one day. The bursts of 2026-03-05/06 and 03-16/18 (143 of the 226 ids) fall before that window and stay unattributed. The job's match step now refuses such a link when another GotSport id on the team already has a scored game this season (314 of the 694 in the replay); `scripts/audit_second_squad_links.py` is the measurement.
 - **Refs**: branch `fix/unknown-opponent-second-squad-guard`
+
+### Pass `--exports-dir` and `--actor` through the archive split
+
+- **ID**: IMP-309
+- **Status**: dropped
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `.claude/skills/reconcile-gotsport/scripts/archive_split.py` `run_tool` and its three calls, to `reassign_games_between_teams.py`, `apply_team_fields.py` and `scripts/fix_band_cohorts.py --apply`
+- **Why**: All three now take `--exports-dir`, and `apply_team_fields.py` and `fix_band_cohorts.py` also take `--actor`, but the split passes none of them, so a split run always logs to `data/exports` under the default actor, outside the run store the cleanup loop reads.
+- **Noted**: 2026-10-10
+- **Refs**: branch `feat/reused-ids-age-lane-holds`: `archive_split.py apply` now refuses every plan, and `run_tool` is deleted
+
+### Make the archive split's relabel line report what the apply did
+
+- **ID**: IMP-326
+- **Status**: dropped
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `.claude/skills/reconcile-gotsport/scripts/archive_split.py` `apply`, the `relabel:` print after `run_tool([... "fix_band_cohorts.py", "--apply", ...])`
+- **Why**: It prints `relabel: <log>` whatever the apply did, so the per-record line and the run log's `relabel_log` read as a relabel even when the apply's guarded write matched nothing (the team moved since the plan, say). By then the games have moved and the record is renamed, so an unwritten relabel leaves a half-finished split that reads as complete. (A record the owner decided on is skipped before any step.) Read the result from the apply log, or print the apply's updated and held counts.
+- **Noted**: 2026-10-11
+- **Refs**: branch `feat/reused-ids-age-lane-holds`: `archive_split.py apply` now refuses every plan, and its relabel step is deleted
+
+### Log held rows in a pilot apply too
+
+- **ID**: IMP-327
+- **Status**: done
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `scripts/fix_band_cohorts.py` `apply_plan`, `todo = writable + ([] if limit is not None else sorted(held, ...))`
+- **Why**: With `--limit`, every held row (owner decisions and name contradictions alike) is left out of the apply log, so a pilot's log cannot show which teams were held or why. The full run logs them; a pilot should too, without counting them against the limit.
+- **Noted**: 2026-10-11
+- **Refs**: branch `feat/reused-ids-age-lane-holds`

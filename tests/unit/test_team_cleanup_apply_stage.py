@@ -697,6 +697,7 @@ def _plan_row(name, old, new, team_name=None):
         "fixture_verdict": "",
         "opp_games_proposed": "",
         "opp_games_current": "",
+        "evidence_source": "own_name",
     }
 
 
@@ -4745,3 +4746,21 @@ def test_a_merge_the_applier_redirected_is_undone_and_stamped_under_the_row_it_m
 
     assert code == 0 and not db.team(_id("a2"))["is_deprecated"]
     assert "Stamped reverted_at on 2 ledger row(s); 0 whose team is not back at its old value." in out
+
+
+def test_an_ages_plan_s_evidence_columns_survive_the_vetted_file_and_the_cut(tmp_path):
+    """The age applier holds a row by these columns, so a copy that dropped them would hold every row."""
+    folder = tmp_path / "ages"
+    folder.mkdir()
+    row = {**_plan_row("a0", "u14", "u13"), "evidence_source": "gotsport", "gotsport_registration": "9001"}
+    row["gotsport_club_name"] = "=Independent FC"
+    other = _plan_row("a1", "u14", "u13")
+    bands.write_csv([row, other], folder / pw.AGE_PLAN, bands.PLAN_FIELDS)
+
+    vetted = col.write_vetted(folder, "ages", [{"team_id_master": _id("a0"), "decision": col.APPLY}])
+    [vetted_row] = pw._read_csv(vetted)
+    cut = ap.write_cut(folder, "ages", "pilot", [vetted_row])
+    [cut_row] = bands.read_our_csv(cut)
+
+    kept = ("evidence_source", "gotsport_registration", "gotsport_club_name")
+    assert [cut_row[k] for k in kept] == ["gotsport", "9001", "=Independent FC"]

@@ -26,7 +26,10 @@ Three modes, so what gets reviewed is exactly what gets written:
   --apply PLAN [--limit N] [--include-collisions] --execute
                                 Apply the plan. Each write carries the planned old value
                                 as a predicate, so a team that moved since the plan is
-                                skipped and reported, never overwritten.
+                                skipped and reported, never overwritten. A row naming no
+                                known evidence source is held, and so is a GotSport row whose
+                                registration may now belong to another squad
+                                (src/utils/reused_id_hold.py); every held row is logged.
   --revert LOG --execute        Undo an apply log, again only where the row still holds
                                 the value this tool wrote.
 
@@ -44,7 +47,7 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -56,6 +59,8 @@ from dotenv import load_dotenv  # noqa: E402
 from config.settings import AGE_GROUPS  # noqa: E402
 from scripts.normalize_team_names import _resolve_band  # noqa: E402
 from src.utils.age_group import normalize_age_group  # noqa: E402
+from src.utils.provider_ids import clean_provider_id  # noqa: E402
+from src.utils.reused_id_hold import reused_id_holds, team_key  # noqa: E402
 from src.utils.team_name_utils import _FORMAT_TOKEN, _UAGE_TOKEN, birth_years  # noqa: E402
 from src.utils.team_utils import _soccer_season_year  # noqa: E402
 from supabase import create_client  # noqa: E402
@@ -94,8 +99,18 @@ PLAN_FIELDS = [
     "fixture_verdict",
     "opp_games_proposed",
     "opp_games_current",
+    "evidence_source",
+    "gotsport_registration",
+    "gotsport_club_name",
 ]
 APPLY_LOG_FIELDS = PLAN_FIELDS + ["result", "hold_reason", "actor"]
+
+# Where a plan row's new age came from. A GotSport row also names the registration consulted, and
+# the applier holds it when that registration may have been handed to another squad.
+EVIDENCE_GOTSPORT = "gotsport"
+EVIDENCE_OWN_NAME = "own_name"
+EVIDENCE_OWNER_REQUEST = "owner_request"
+EVIDENCE_SOURCES = frozenset({EVIDENCE_GOTSPORT, EVIDENCE_OWN_NAME, EVIDENCE_OWNER_REQUEST})
 
 
 def load_env() -> None:
@@ -221,7 +236,7 @@ def norm_name(name: Optional[str]) -> str:
 # Provider-written text that reaches a plan or apply CSV. These files exist to be opened
 # in a spreadsheet, which reads a leading =, +, -, @, tab or newline as a formula whatever
 # the quoting, so the value is escaped on the way out and unescaped on the way back in.
-TEXT_FIELDS = ("team_name", "club_name", "gotsport_team_name")
+TEXT_FIELDS = ("team_name", "club_name", "gotsport_team_name", "gotsport_club_name")
 _FORMULA_PREFIXES = frozenset({"=", "+", "-", "@", "\t", "\r", "\n"})
 
 
@@ -317,6 +332,8 @@ def derive_candidates(exports_dir: Optional[Path] = None) -> List[Dict]:
                 "audit_age_group": ours,
                 "new_age_group": theirs,
                 "gotsport_team_name": row.get("gotsport_team_name") or "",
+                "gotsport_registration": clean_provider_id(row.get("provider_team_id")),
+                "gotsport_club_name": row.get("gotsport_club_name") or "",
             }
         )
     print(f"Audit rows read: {len(latest):,} teams | band-confirmed too-old candidates: {len(candidates):,}")
@@ -544,6 +561,11 @@ def build_plan(sb, exports_dir: Optional[Path] = None) -> Path:
             "gotsport_team_name": c["gotsport_team_name"],
             "new_age_group": c["new_age_group"],
             "collision_with": "",
+            # GotSport evidence even where our band agrees: the band may come from GotSport's name
+            # alone, so its registration is checked.
+            "evidence_source": EVIDENCE_GOTSPORT,
+            "gotsport_registration": c["gotsport_registration"],
+            "gotsport_club_name": c["gotsport_club_name"],
         }
         if tid in decided:
             plan.append({**row, "action": "skipped_owner_decision"})
@@ -632,13 +654,24 @@ def build_plan(sb, exports_dir: Optional[Path] = None) -> Path:
 # --------------------------------------------------------------------------- apply
 
 
+def write_matches(team: Optional[Dict], old: str) -> bool:
+    """Whether apply_plan's update reaches `team`: it matches a row whose is_deprecated is false
+    (not null) and whose stored age equals the plan's old age exactly."""
+    return bool(team) and team.get("is_deprecated") is False and team.get("age_group") == old
+
+
+def miss_result(team: Optional[Dict], new: str) -> str:
+    """Why the update reached no row, from the row as it stands."""
+    if not team:
+        return "skipped_missing"
+    if team.get("is_deprecated") is not False:
+        return "skipped_deprecated"
+    return "already_applied" if normalize_age_group(team.get("age_group")) == new else "skipped_moved"
+
+
 def classify_miss(sb, tid: str, new: str) -> str:
     rows = sb.table("teams").select("age_group,is_deprecated").eq("team_id_master", tid).execute().data or []
-    if not rows:
-        return "skipped_missing"
-    if rows[0].get("is_deprecated"):
-        return "skipped_deprecated"
-    return "already_applied" if normalize_age_group(rows[0].get("age_group")) == new else "skipped_moved"
+    return miss_result(rows[0] if rows else None, new)
 
 
 def is_strong(row: Dict) -> bool:
@@ -668,6 +701,25 @@ def name_contradiction(name: Optional[str], target: str) -> str:
     return ""
 
 
+def provenance_hold(row: Dict) -> Optional[Tuple[str, str]]:
+    """(result, reason) for a row held on what the plan itself records, or None.
+
+    A row naming no known evidence source has no known builder. A GotSport row
+    needs the registration it was read from and GotSport's name for it before the reused-id check
+    can judge it."""
+    source = row.get("evidence_source") or ""
+    if source not in EVIDENCE_SOURCES:
+        return "held_no_provenance", "no evidence source; rebuild the plan with its current builder"
+    if source != EVIDENCE_GOTSPORT:
+        return None
+    registration = clean_provider_id(row.get("gotsport_registration"))
+    if not registration:
+        return "held_reused_id", "names no GotSport registration"
+    if not (row.get("gotsport_team_name") or "").strip():
+        return "held_reused_id", f"no GotSport name recorded for registration {registration}"
+    return None
+
+
 def _group_steps(a: int, b: int) -> int:
     """Steps from one U-age's group to another's, with U18 filed into u19: U17 to U19 is one step."""
     lo, hi = sorted(19 if age == 18 else age for age in (a, b))
@@ -694,9 +746,13 @@ def apply_plan(
     if strong_only and gotsport_only:
         raise SystemExit("--strong-only and --gotsport-only select disjoint sets; pass one")
     wanted = {"would_update"} | ({"would_update_collision"} if include_collisions else set())
+    # Each id as the database answers it, so the exclusions, the holds, the write and the log all
+    # name the row the update reaches.
+    exclude = frozenset(team_key(team_id) for team_id in exclude)
+    rows = [{**r, "team_id_master": team_key(r["team_id_master"])} for r in read_our_csv(plan_path)]
     selected = [
         r
-        for r in read_our_csv(plan_path)
+        for r in rows
         if r["action"] in wanted
         and r["team_id_master"] not in exclude
         and (not strong_only or is_strong(r))
@@ -707,16 +763,25 @@ def apply_plan(
     # Every producer's plan passes here, and a decision can postdate the plan, so the owner's
     # decisions are read again at apply time.
     decided = load_owner_decisions(sb)
+    for r in selected:
+        owner = decided.get(r["team_id_master"])
+        if owner:
+            r["result"], r["hold_reason"] = "held_owner_decision", f"owner decision {owner[0]}: {owner[1]}"
+        else:
+            r["result"], r["hold_reason"] = provenance_hold(r) or ("", "")
+    gotsport = [r for r in selected if not r["hold_reason"] and r.get("evidence_source") == EVIDENCE_GOTSPORT]
+    if gotsport:
+        # A failed read raises out of here, before the log is written and before any write.
+        reused = reused_id_holds(sb, gotsport, today=date.today())
+        for r in gotsport:
+            if r["team_id_master"] in reused:
+                r["result"], r["hold_reason"] = "held_reused_id", reused[r["team_id_master"]][1]
     held, writable = [], []
     for r in selected:
-        owner = decided.get(r["team_id_master"].lower())
-        if owner:
-            r["hold_reason"], r["result"] = f"owner decision {owner[0]}: {owner[1]}", "held_owner_decision"
-        else:
-            reason = name_contradiction(r["team_name"], r["new_age_group"]) if skip_name_contradictions else ""
-            r["hold_reason"] = reason
+        if not r["hold_reason"] and skip_name_contradictions:
+            reason = name_contradiction(r["team_name"], r["new_age_group"])
             if reason:
-                r["result"] = "held_name_contradicts"
+                r["result"], r["hold_reason"] = "held_name_contradicts", reason
         (held if r["hold_reason"] else writable).append(r)
     # Apply in id order: effectively a random spread, so a --limit pilot samples every state.
     writable.sort(key=lambda r: r["team_id_master"])
@@ -724,7 +789,8 @@ def apply_plan(
         # Not `if limit:` -- 0 is a request for no rows, and falling through to the
         # unsliced list turns an aborted pilot into the whole plan.
         writable = writable[:limit]
-    todo = writable + ([] if limit is not None else sorted(held, key=lambda r: r["team_id_master"]))
+    # Held rows are logged whatever the limit, without counting against it.
+    todo = writable + sorted(held, key=lambda r: r["team_id_master"])
 
     log_path = (exports_dir or EXPORTS) / f"fix_band_cohorts_apply_{datetime.now():%Y%m%d_%H%M%S}.csv"
     fields = APPLY_LOG_FIELDS
@@ -790,7 +856,7 @@ def revert(sb, log_path: Path, execute: bool) -> None:
     for r in rows:
         # Apply holds decided teams, so a decided team in a log was moved before its decision, and
         # undoing that move would take it off the age the owner chose to keep.
-        if r["team_id_master"].lower() in decided:
+        if team_key(r["team_id_master"]) in decided:
             outcome["held_owner_decision"] += 1
             continue
         if not execute:

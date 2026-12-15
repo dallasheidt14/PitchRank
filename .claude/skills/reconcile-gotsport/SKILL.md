@@ -1,6 +1,6 @@
 ---
 name: reconcile-gotsport
-description: "Reconciles a state and age-group slice of PitchRank teams against GotSport: runs the read-only GotSport reconcile, triages each team whose GotSport age or gender disagrees with ours into gender fix, reused GotSport ID (a record handed to another squad at the Aug 1 rollover), relabel or hold, and on the owner's approval corrects genders, splits a reused record's games by date, renames teams and corrects age groups, every write guarded, logged and reversible. Also runs the bulk lane that corrects age groups GotSport says are younger straight from the reconcile logs, and reviews the Tuesday age-group re-check. Use when asked to run /reconcile-gotsport, reconcile a state's teams with GotSport, reconcile stored cohorts against GotSport, correct cohorts in bulk from the reconcile logs, review this week's age-group re-check, find teams whose GotSport ID now belongs to another squad, split a team whose old and new games belong to two squads, find an old squad's new GotSport id, or fix teams GotSport files under the other gender."
+description: "Reconciles a state and age-group slice of PitchRank teams against GotSport: runs the read-only GotSport reconcile, triages each team whose GotSport age or gender disagrees with ours into gender fix, reused GotSport ID (a record handed to another squad at the Aug 1 rollover), relabel or hold, and on the owner's approval corrects genders, renames teams and corrects age groups, every write guarded, logged and reversible; a reused record is not applied here. Also runs the bulk lane that corrects age groups GotSport says are younger straight from the reconcile logs, and reviews the Tuesday age-group re-check. Use when asked to run /reconcile-gotsport, reconcile a state's teams with GotSport, reconcile stored cohorts against GotSport, correct cohorts in bulk from the reconcile logs, review this week's age-group re-check, find teams whose GotSport ID now belongs to another squad, find an old squad's new GotSport id, or fix teams GotSport files under the other gender."
 ---
 
 # Reconcile GotSport
@@ -11,7 +11,7 @@ record is now. A disagreement is one of four things, and only the evidence tells
 | Class | What happened | Fix |
 |---|---|---|
 | **gender_fix** | GotSport's gender differs from ours, our own name or the names of the teams it played agree with GotSport, and neither backs ours. Whole import batches arrive with the wrong gender, so the column is never a witness | Set the gender first; the next triage judges the age on the right board |
-| **reused_id** | The club handed the GotSport record to another squad, younger (`16B Wagner` is now `U10B Etgar`) or older (`CCV Stars 2016 North Orange` is now `Pre-ECNL G2014/15`). GotSport's name names another squad, last season's opponents sit at our age, this season's at GotSport's | Move the games before the season start to the old squad's new record, then rename and relabel the reused one |
+| **reused_id** | The club handed the GotSport record to another squad, younger (`16B Wagner` is now `U10B Etgar`) or older (`CCV Stars 2016 North Orange` is now `Pre-ECNL G2014/15`). GotSport's name names another squad, last season's opponents sit at our age, this season's at GotSport's | Not applied here: the weekly team cleanup's reused-id stage owns it, and until that stage ships, the `splitting-fused-provider-ids` skill on the owner's word (Step 6b) |
 | **relabel** | Same squad, and it did not age up (the Aug–Jul bands keep part of a birth year in one group two seasons running). GotSport's name keeps the squad word (`15B OMolina` is now `U11B OMolina`) and this season's opponents sit at GotSport's age. Or one of the owner's rules below takes GotSport's age | Relabel; rename if GotSport's name states the age and ours does not |
 | **hold** | No games since Aug 1 (the team is most likely dormant and our value stands), a two-year band in our own name backs our age or neither age, this season's opponents back our age (or sit at neither age and no rule below applies), opponents that cannot decide beside names that state our age alone, a refusal listed below, a gender mismatch no witness settles, or a same-named team already in GotSport's cohort | Leave it, and record the reason |
 
@@ -48,32 +48,33 @@ Task Progress:
 - [ ] Step 3: Read real rows
 - [ ] Step 4: Find each reused record's old squad
 - [ ] Step 5: Ask the owner
-- [ ] Step 6: Apply: genders, split, rename, relabel
+- [ ] Step 6: Apply: genders, relabels and renames
 - [ ] Step 7: Verify and record
 ```
 
 Run every command from the main checkout: logs land in `data/exports/`, which is gitignored, and
 the revert path for every write is in those logs. Credentials come from root `.env`; a
-`.env.local` beside it overrides the keys it sets, and `.env` still supplies the rest. The
-exception is a hand run of `scripts/reassign_games_between_teams.py` (Step 6b, its `--resume`
-and its `--revert`), which reads `.env.local` alone when that file exists.
+`.env.local` beside it overrides the keys it sets, and `.env` still supplies the rest.
 
 **Prove this skill is still true.** Run the self-check before trusting the rest:
 
 ```bash
 python scripts/check_reconcile_skill_assumptions.py --code-only
+python scripts/check_age_skill_assumptions.py --code-only
 ```
 
 `scripts/check_reconcile_skill_assumptions.py` turns this skill's claims about the code into
 assertions (what Step 1 reads and leaves alone, its pacing and its stop, how GotSport's answer
-is decided, what the triage reads and writes, and the guards, logs and undo commands of the
-Step 6 tools and the bulk lane) without reading the database or calling GotSport. **A failure
+is decided, what the triage reads and writes, the guards, log and undo of `apply_team_fields.py`,
+and that `archive_split.py apply` refuses) without reading the database or calling GotSport. The age
+applier's log before its first write, its undo command and its holds are asserted by
+`scripts/check_age_skill_assumptions.py`, the `correcting-team-age-groups` skill's self-check. **A failure
 means this skill is now wrong, not that the codebase is broken** — fix the prose, then continue.
-Its NOT VERIFIED lines are claims no code settles, such as how long a lookup takes; they never
+`check_reconcile_skill_assumptions.py`'s NOT VERIFIED lines are claims no code settles, such as how long a lookup takes; they never
 fail the run. An assertion added to or removed from the check needs
 `tests/unit/test_check_reconcile_skill_assumptions.py` updated in the same change: that test pins the
 number of assertions, and its doubles of `decide` must accept every argument `decide` receives
-while the check runs, the reconcile's own call included. The weekly team-cleanup loop runs neither this check nor the reconcile, and records
+while the check runs, the reconcile's own call included. The weekly team-cleanup loop runs neither `check_reconcile_skill_assumptions.py` nor the reconcile, and records
 the reconcile stage as `not run: reconcile is run by hand`.
 
 ## Propose-only mode
@@ -137,9 +138,12 @@ stops the run. It writes to the exports folder:
   False. `adjacent_gotsport` lists, for reused rows, the GotSport records within 3 ids of this one;
   `?` marks a failed lookup, not an empty record.
 - a relabel plan and a reused-ID plan, in the format `scripts/fix_band_cohorts.py` applies. Relabel
-  rows are `would_update`. Reused rows are `pending_split`, which the applier ignores until Step 6
-  flips them. `fixture_verdict` carries that applier's meaning: `backs_move` when this season's games
-  against band-named opponents at the new age outnumber those at the old age three to one.
+  rows are `would_update`. Reused rows are `pending_split`, which the applier never selects: a reused
+  record is not relabelled here (Step 6b). Every row names GotSport as its `evidence_source`, with the
+  registration (`gotsport_registration`) and club (`gotsport_club_name`) the reconcile read, which the
+  applier's reused-id hold checks. `fixture_verdict` carries that applier's meaning: `backs_move` when
+  this season's games against band-named opponents at the new age outnumber those at the old age three
+  to one.
 - a gender plan of the `gender_fix` rows, in the format the bundled `apply_team_fields.py` applies.
 
 When the triage finds reused rows, re-run it with `--probe-gotsport` to fill `adjacent_gotsport`.
@@ -167,7 +171,7 @@ Check these by hand, because the triage cannot see them:
   them. At a club seen rotating coaches or reshuffling records (RSL Arizona South, CCV Stars), a
   shared word does not make a relabel: treat the row as reused unless the owner says otherwise, and
   move its row from the relabel plan to the reused-ID plan as `pending_split`, so Step 6 does not
-  relabel it before its games are split.
+  relabel it.
 - **A dormant hold can hide a squad that re-registered.** When a team held as "no games since
   Aug 1" has a same-club, same-cohort row holding only this season's games, the squad likely moved
   to a new GotSport record (Next Level's "Southeast 2016 Black" and "SE U11 Boys Black"). Propose
@@ -177,13 +181,18 @@ Check these by hand, because the triage cannot see them:
   The hold comes only where the names do not state GotSport's age; where they do, the triage
   relabels the row, so look at those relabels the same way. Decide a held one from the club's other
   teams in both cohorts and from GotSport's current name, then move it to relabel or reused by hand.
-  Add a reused one's row to the reused-ID plan.
+  Add a reused one's row to the reused-ID plan. A hand-moved relabel row needs its
+  `gotsport_team_name`, `gotsport_registration` and `gotsport_club_name` from the triage CSV and
+  `evidence_source` set to `gotsport`; the applier holds a row without them.
 - **The owner knows clubs the data does not.** "Utah Royals are girls teams", although that
   team's opponents are boys.
 
 ## Step 4: Find each reused record's old squad
 
-The old games move to the record GotSport now uses for the old squad. Read GotSport's current name
+Our team row stays with the squad already on it; the reused record and the new squad's games go to
+the new squad's row (Step 6b). The old squad's other record is still worth finding: when
+it already plays this season under its own row, that row may be a duplicate to merge with
+`merging-duplicate-teams`. Read GotSport's current name
 and age for any record the reconcile looked up from its logs (`gotsport_team_name`, `gotsport_age_group`) before
 looking it up live: a live lookup can hang for minutes while GotSport is throttling a running
 reconcile. A blank `gotsport_team_name` there can mean GotSport's name marked a retired or archived
@@ -196,19 +205,10 @@ order:
 3. Placeholder-named teams ("Unknown team", or the legacy `unknown_<id>`) with this season's
    games against the old cohort's opponents.
 
-Confirm the record with GotSport's current name and age. A club that shifts every record down a
-year makes a chain: the old squad's new record still holds its own previous squad's season, so move
-that season up first and work down the chain, oldest squad first. Where the old squad's record has
-no PitchRank row yet, hold the reused team: the row is created when that record's games are
-imported, and the split waits for it. Where nothing turns it up, ask the owner for the id.
-
-When nobody can say where the old squad went (the owner on RSL Arizona South, 2026-10-09: "I dont
-think theres a rhyme or a reason"), offer the archive route instead: the record's games before
-the season start go to a new archive team named for the old squad and season, with no provider
-link, in the record's stored age group. Both squads' records stay honest, the archive leaves the
-boards as its games pass the ranking window, and a chain needs no order because each record is
-handled alone. When the old squad's record turns up later, merge the archive into it with the
-`merging-duplicate-teams` skill.
+Confirm the record with GotSport's current name and age. Where
+the old squad's record has no PitchRank row yet, say so: the row is created when that record's games
+are imported. Where nothing turns it up, ask the owner for the id, and where nobody can say where the
+old squad went, say that too.
 
 ## Step 5: Ask the owner
 
@@ -216,29 +216,20 @@ Output the triage counts, then use `AskUserQuestion`: one question each for the 
 reused rows and the relabel rows. Split the gender fixes in two: rows whose own name states the
 gender, and rows resting on opponents alone, listing each one's opponents so the owner can check
 them by hand. Name real teams with both names, both ages and, for reused rows, the old squad's
-record. Phrase it as outcomes ("move 21 games to U11B Moyer, set this team to U10"), not mechanisms.
+record. Phrase it as outcomes ("set this team to U10"), not mechanisms. The reused rows are not
+applied here: ask whether to leave each for the weekly reused-id stage or fix it now by hand with the
+`splitting-fused-provider-ids` skill.
 
 Add each declined relabel to `kept_as_stored.teams` in
 `.claude/skills/correcting-team-age-groups/scripts/owner_decisions.json` as
 `{"team_id": ..., "name": ...}`, the shape its entries already have. The triage then leaves out
 their age, and the age review skips them. Record the date and the owner's answer in Step 7's record.
 
-## Step 6: Apply: genders, split, rename, relabel
+## Step 6: Apply: genders, relabels and renames
 
-Dry-run each command first and read its output. Then run it with `--execute`. Each tool but
-`archive_split.py` writes its log before its first write, and they differ in the undo they print:
-
-- `apply_team_fields.py` and `scripts/fix_band_cohorts.py` print their undo
-  (`--revert <log> --execute`) after a run with `--execute`.
-- `scripts/reassign_games_between_teams.py` prints its undo only on the dry run. After a run with
-  `--execute` it prints only the `Log:` path; undo with `--revert <that log> --execute`.
-- `archive_split.py apply --execute` creates each record's archive team before it runs that
-  record's tools. Only after the last record does it write its run log
-  (`archive_split_run_<time>.csv`), which names each step's log, and print a template of the
-  undo: each tool's `--revert <log>`, last step first, without `--execute`, so as printed each
-  one only previews. A stopped run leaves neither, only the logs of the tools that ran. Nothing
-  undoes the archive team: once its games are reverted it stays as a team with no games, and a
-  re-run reuses it.
+Dry-run each command first and read its output. Then run it with `--execute`. Each tool writes its
+log before its first write and prints its undo (`--revert <log> --execute`) after a run with
+`--execute`.
 
 **a. Genders.** Apply the gender plan, filtered to the approved rows:
 
@@ -248,73 +239,58 @@ python .claude/skills/reconcile-gotsport/scripts/apply_team_fields.py --plan dat
 
 Then re-run Step 2: a team that changes gender changes board, and its age is judged there.
 
-**b. Split each reused record's games** (reused rows only). For records going to archive teams,
-one command does steps b to d:
+**b. Reused records are not applied here.** A record GotSport handed to another squad belongs to the
+planned reused-id stage of the weekly team cleanup. Until that stage ships, fix a case the owner approves by hand with the `splitting-fused-provider-ids` skill. `archive_split.py apply` refuses every plan, and the reused-ID
+plan's rows stay `pending_split`: relabelling a reused record to GotSport's age would file last
+season's squad on the new squad's board.
+
+**c. Relabel:**
 
 ```bash
-python .claude/skills/reconcile-gotsport/scripts/archive_split.py plan --triage data/exports/<triage>.csv
-python .claude/skills/reconcile-gotsport/scripts/archive_split.py apply --plan data/exports/<plan>.csv --names "<pilot>" "<pilot>"
+python scripts/fix_band_cohorts.py --apply data/exports/<relabel plan>.csv --skip-name-contradictions
 ```
 
-`plan` writes one row per reused record; edit it to the approved records, and set
-`archive_age_group` to the old squad's cohort on any record already relabelled. `apply` creates
-each archive team, moves the games, renames and relabels the record, and writes a run log naming
-each step's log. Pilot a few with `--names`, verify them, then run the rest. Each step is
-idempotent, so re-running finishes a stopped run.
+Leave out rows the owner declined with `--exclude <id,id>`. Read every held row in the apply log and
+do not force it:
 
-For a record whose old squad's new record is known, move the games directly:
+- `held_name_contradicts`: the team's own name states another age.
+- `held_reused_id` whose `hold_reason` is about the registration (it no longer links to this team, it
+  has no game since Aug 1 and GotSport's name names another squad, or the reused-id rule raises a
+  case): the registration may now belong to another squad. Leave the row for the reused-id stage, or
+  until it ships, the `splitting-fused-provider-ids` skill on the owner's word. Never re-apply it.
+- `held_reused_id` whose `hold_reason` says the row names no GotSport registration, or no GotSport
+  name for it: there is nothing for the reused-id stage to judge. Leave the team at its age and tell
+  the owner. When a later reconcile logs both for it, copy only its row from the relabel plan of a
+  Step 2 triage over that reconcile's log, with the header, into a one-row plan and apply that; the rest of that plan waits for Steps 3
+  and 5.
+- `held_no_provenance`: the plan was written before its rows named their evidence. Run the triage
+  again over the same logs, move back to the reused-ID plan any row Step 3 moved there, and apply a
+  plan holding only the rows the owner approved.
 
-```bash
-python scripts/reassign_games_between_teams.py --from <reused team id> --to <old squad team id> --before <season start, YYYY-08-01>
-```
+For more than 50 rows, pilot with `--limit 50 --execute`, verify, then run the rest.
 
-Expect every game to be planned as `moved`. A `skipped_would_self_play` means the two squads met,
-and the old-squad row already holds that game. Leave it in place. The move covers games filed
-under the reused team's own id; games on a team merged into it stay there, so check the merge
-history when its count falls short of the triage's. If a run stops part-way, finish it with
-`--resume <log> --execute`, never by re-running the block: a game whose side was cleared can only
-be found again through the log.
-
-**c. Rename**, before the relabel: a reused record still carries the old squad's name, and its
-birth year would make the relabel's name check hold it. Use GotSport's current name, where it
-states a U-age or a band and ours states a bare year or nothing. The owner prefers a band or U-age
-name to a bare birth year. Rename each reused record and each placeholder that received old games.
-Write a CSV of `team_id_master,team_name,field,old_value,new_value` with `field` set to
-`team_name`, and run:
+**d. Rename**, after the relabel and only for teams an apply log of it records as `updated` (after
+a pilot, read both logs: the second records the piloted teams as `already_applied`), where
+GotSport's current name states a U-age or a band and ours states a bare year or nothing: the owner
+prefers a band or U-age name to a bare birth year. Renaming first would put GotSport's name on a team
+the relabel then holds, and the reused-id check compares GotSport's name with the team's own. Write a
+CSV of `team_id_master,team_name,field,old_value,new_value` with `field` set to `team_name`, and run:
 
 ```bash
 python .claude/skills/reconcile-gotsport/scripts/apply_team_fields.py --plan <names.csv>
 ```
-
-A placeholder that received games also lacks club and state. Leave those to the
-`normalizing-club-names` and `assigning-team-states` skills, and list them in Step 7.
-
-**d. Relabel:**
-
-```bash
-python scripts/fix_band_cohorts.py --apply data/exports/<age plan>.csv --skip-name-contradictions
-```
-
-Run it once per plan file. In the reused-ID plan, change `action` from `pending_split` to
-`would_update` only on rows whose split and rename you verified in the database, and set
-`team_name` to the new name; the applier skips the rest. Leave out rows the owner declined with
-`--exclude <id,id>`. `--skip-name-contradictions` holds any team whose own name states another age.
-Read those in the apply log and do not force them. For more than 50 rows, pilot with
-`--limit 50 --execute`, verify, then run the rest.
 
 ## Step 7: Verify and record
 
 Verify against the database, not against the scripts' summaries:
 
 - each gender fix holds its new gender
-- each split leaves no game with an empty side and no team playing itself, and the old squad holds
-  the games before the season start
-- each renamed team carries its new name
 - each relabelled team holds its new age, with gender and state unchanged
+- each renamed team carries its new name
 
 Write `data/exports/<state>_reconcile_gotsport_<date>.md` with: the slice, the class counts, each
 applied change with its log and undo command, each hold with its reason, and the follow-ups
-(placeholders needing club or state, reused teams waiting on an old-squad row). The boards
+(the reused rows left for the reused-id stage, each with its old squad's record where found). The boards
 regroup at Monday's ranking run.
 
 ## The bulk lane
@@ -364,7 +340,9 @@ python scripts/fix_band_cohorts.py --apply <plan> --strong-only --skip-name-cont
 ```
 
 Then confirm in the database that the 50 hold the new cohort and nothing else on those rows
-changed. Verify from the database, not from the run's own summary.
+changed. Verify from the database, not from the run's own summary. The apply log lists every held
+row whatever the limit: `held_reused_id` and `held_no_provenance` mean what Step 6c says, and a
+`held_no_provenance` bulk plan is rebuilt with a fresh dry run.
 
 ### Bulk 4: Apply the rest
 

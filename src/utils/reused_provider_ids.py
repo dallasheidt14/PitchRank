@@ -22,7 +22,7 @@ from typing import Iterable, Mapping, NamedTuple, Optional, Sequence
 
 from src.utils.second_squad_guard import season_start_for
 from src.utils.team_gender import stored_gender
-from src.utils.team_name_utils import _UAGE_TOKEN
+from src.utils.team_name_utils import _UAGE_TOKEN, LEAGUE_PATTERNS
 from src.utils.team_utils import calculate_age_group_from_band, extract_band_birth_year
 
 SETTLED, UNSETTLED, NONE, UNEVALUATED = "settled", "unsettled", "none", "unevaluated"
@@ -68,6 +68,15 @@ def squad_words(name: Optional[str], club: Optional[str]) -> set:
     text = re.sub(r"[0-9]+", " ", text)
     club_words = set(_WORD.findall((club or "").lower()))
     return {w for w in _WORD.findall(text) if len(w) > 2 and w not in _NOISE and w not in club_words}
+
+
+def league_words(name: Optional[str]) -> frozenset:
+    """The words of every league a name states, so the squad-word test can drop them."""
+    lowered, words = (name or "").lower(), set()
+    for _, pattern in LEAGUE_PATTERNS:
+        for match in pattern.finditer(lowered):
+            words |= set(re.findall(r"[a-z]+", match.group(0)))
+    return frozenset(words)
 
 
 def cascade_key(game: dict) -> tuple | None:
@@ -238,6 +247,7 @@ class Case:
     statements: Mapping = field(default_factory=dict)
     pre_read_name: str = ""
     pre_read_league_words: frozenset = frozenset()
+    pre_read_club: str = ""
     compound_alias: bool = False
     cross_provider_clash: bool = False
 
@@ -499,10 +509,13 @@ def two_squad_days(case: Case, mine: str, theirs: str, first: date, last: date) 
 
 
 def _other_ids(case: Case) -> list:
-    return sorted({f.provider_team_id for f in case.fixtures if f.provider_team_id != case.provider_team_id})
+    """The provider's other ids on T. A side with no id is left out: it names no registration, and
+    read as one it would clash with every game the id played that day."""
+    return sorted({f.provider_team_id for f in case.fixtures if f.provider_team_id not in ("", case.provider_team_id)})
 
 
-def _played_since_aug_1(case: Case, provider_team_id: str) -> bool:
+def played_since_aug_1(case: Case, provider_team_id: str) -> bool:
+    """Whether the id has a scored, unexcluded game from Aug 1 through the case date."""
     start = case.season_start.isoformat()
     return any(_played(f, case.as_of) and f.day >= start for f in case.fixtures_of(provider_team_id))
 
@@ -516,6 +529,14 @@ def case_name(case: Case) -> tuple:
     return case.pre_read_name, case.pre_read_league_words
 
 
+def names_other_squad(case: Case) -> bool:
+    """Whether the provider's name for the id, read or logged, shares no squad word with T's name,
+    both having squad words to compare."""
+    name, words = case_name(case)
+    clubs = (case.team.club, case.statement.club if case.statement else case.pre_read_club)
+    return different_squad(name, case.team.name, clubs, set(words) | set(case.team.league_words)) is True
+
+
 def raise_case(case: Case) -> bool:
     """Whether the id is worth a card: its provider name names another squad, it clashed with
     another of the provider's ids on T since Aug 1, or T was relabelled younger since then.
@@ -523,11 +544,9 @@ def raise_case(case: Case) -> bool:
     An id with no game since Aug 1 raises nothing unless T was relabelled."""
     if case.team.relabel_old_age_group:
         return True
-    if not _played_since_aug_1(case, case.provider_team_id):
+    if not played_since_aug_1(case, case.provider_team_id):
         return False
-    name, words = case_name(case)
-    clubs = (case.team.club, case.statement.club if case.statement else "")
-    if different_squad(name, case.team.name, clubs, set(words) | set(case.team.league_words)):
+    if names_other_squad(case):
         return True
     this_season = (case.season_start, case.as_of)
     mine = _sides(case.fixtures_of(case.provider_team_id), case.as_of)
@@ -885,7 +904,7 @@ def propose_rename(case: Case, moving_id: str) -> tuple:
     staying = [
         s
         for pid, s in sorted(case.statements.items())
-        if pid != moving_id and s.read_ok and s.name and _played_since_aug_1(case, pid)
+        if pid != moving_id and s.read_ok and s.name and played_since_aug_1(case, pid)
     ]
     staying_id = staying[0].provider_team_id if len(staying) == 1 else None
     if moving is None or not similar_names(

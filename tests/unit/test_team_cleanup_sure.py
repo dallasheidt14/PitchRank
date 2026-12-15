@@ -255,18 +255,13 @@ def test_an_age_move_is_sure_from_its_own_band_or_a_confirmed_near_u_label(propo
 
 
 def test_the_age_evidence_names_are_columns_the_age_review_writes():
-    """The review writes its columns from a list inside its review step; a renamed column would leave
-    every proposal carrying no evidence, and no U-label move would read as confirmed."""
+    """The review writes its columns from its REVIEW_FIELDS list; a renamed column would leave every
+    proposal carrying no evidence, and no U-label move would read as confirmed."""
     script = ROOT / ".claude" / "skills" / "correcting-team-age-groups" / "scripts" / "review_age_labels.py"
-    review = next(
-        node
-        for node in ast.walk(ast.parse(script.read_text(encoding="utf-8")))
-        if isinstance(node, ast.FunctionDef) and node.name == "review"
-    )
     fields = next(
         ast.literal_eval(node.value)
-        for node in ast.walk(review)
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "fields" for t in node.targets)
+        for node in ast.parse(script.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "REVIEW_FIELDS" for t in node.targets)
     )
 
     assert {"team_id", "kind", "stored", *AGE_EVIDENCE, *(key for key, _ in AGE_SAYS), AGE_GAMES} <= set(fields)

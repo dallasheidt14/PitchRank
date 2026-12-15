@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Assert the claims that .claude/skills/reconcile-gotsport makes about this repo.
 
-That skill reconciles teams against GotSport and then writes genders, names, age groups and whole
-blocks of games. Its guidance rests on claims about code behaviour: what the reconcile reads and
-leaves alone, how its log feeds the triage and the bulk lane, and which guards, logs and undo commands
-each write carries. Prose claims cannot fail, so they rot silently.
+That skill reconciles teams against GotSport and then writes genders, names and age groups. Its
+guidance rests on claims about code behaviour: what the reconcile reads and leaves alone, how its log
+feeds the triage and the bulk lane, and which guards, logs and undo commands each write carries.
+Prose claims cannot fail, so they rot silently.
 
 This script makes those claims executable. Run it before trusting the skill.
 
@@ -13,9 +13,9 @@ that pass files to each other, no longer holds, or that a check stopped; the det
 NOT VERIFIED lists the claims no code settles; they never fail the run.
 
 Nothing reads the database or the network: each tool runs its own entry point against an in-memory
-stand-in with blank credentials, GotSport answers in-process, the tools archive_split.py would start
-run in this process instead, every other process start, name lookup and connection off this machine is
-refused at the audit event the interpreter raises for it, and every log lands in a temporary folder.
+stand-in with blank credentials, GotSport answers in-process, every process start, name lookup and
+connection off this machine is refused at the audit event the interpreter raises for it, and every log
+lands in a temporary folder.
 --code-only therefore changes nothing.
 
 Usage:
@@ -27,11 +27,9 @@ Usage:
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import importlib.util
 import io
 import json
-import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -49,6 +47,7 @@ from scripts.skill_check_offline import (  # noqa: E402
     Result,
     csv_rows,
     guarded,
+    offline,
     run_checks,
     run_main,
     run_with_anon_key,
@@ -67,20 +66,8 @@ TRIAGE_OUTPUTS = {
     "reconcile_triage_reused_id_age_plan",
     "reconcile_triage_gender_plan",
 }
-# Each tool archive_split.py runs, and the pattern its log's name matches.
-STEP_SIX_TOOLS = {
-    "reassign_games_between_teams.py": "reassign_games_between_teams_*.csv",
-    "apply_team_fields.py": "apply_team_fields_*.csv",
-    "fix_band_cohorts.py": "fix_band_cohorts_apply_*.csv",
-}
-ARCHIVE_LOGS = {
-    "games_log": "reassign_games_between_teams.py",
-    "rename_log": "apply_team_fields.py",
-    "relabel_log": "fix_band_cohorts.py",
-}
-
 GOTSPORT = "provider-gotsport"
-BLUE, RED, WHITE, GOLD, OPPONENT, OLD_SQUAD = (f"dddddddd-0000-4000-8000-{n:012d}" for n in range(1, 7))
+BLUE, RED, WHITE, GOLD = (f"dddddddd-0000-4000-8000-{n:012d}" for n in range(1, 5))
 # The columns of each table the tools read or write, and the arguments of each function they call, as
 # production defines them: the migrations, plus teams.team_name_original, which no migration creates.
 COLUMNS = {
@@ -569,7 +556,8 @@ def check_triage(r: Result) -> None:
 
 
 def check_triage_plans(r: Result) -> None:
-    """The triage's plans are files the two appliers read as the skill says."""
+    """The triage's plans are files the two appliers read as the skill says, and each age row names
+    GotSport as its source with the registration and club the reconcile read."""
     from scripts import fix_band_cohorts as fbc
 
     triage = _module(TRIAGE, "triage_reconcile")
@@ -581,6 +569,7 @@ def check_triage_plans(r: Result) -> None:
         "gender": "Male",
         "stored_age_group": "u13",
         "gotsport_age_group": "u12",
+        "gotsport_club_name": "Phoenix Rising FC",
     }
     out = [
         {
@@ -589,8 +578,11 @@ def check_triage_plans(r: Result) -> None:
             "class": "relabel",
             "team_id_master": BLUE,
             "team_name": "Phoenix Rising Blue",
+            "gotsport_team_name": "Phoenix Rising 2014/15 Blue",
             "gotsport_gender": "Male",
+            "gotsport_registration": "301",
         },
+        # No GotSport name: a row the applier selected would be held before any read and logged.
         {
             **base,
             **shared,
@@ -598,6 +590,7 @@ def check_triage_plans(r: Result) -> None:
             "team_id_master": RED,
             "team_name": "Phoenix Rising Red",
             "gotsport_gender": "Male",
+            "gotsport_registration": "302",
         },
         {
             **base,
@@ -614,25 +607,40 @@ def check_triage_plans(r: Result) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         plans = triage.write_plans(out, "20260101_000000", folder)
-        applied = {}
-        for cls in ("relabel", "reused_id"):
-            run_main(db, fbc, "--apply", str(plans[cls][0]), "--exports-dir", str(folder / cls))
-            log = next(iter((folder / cls).glob("fix_band_cohorts_apply_*.csv")), None)
-            applied[cls] = [(row["team_id_master"], row["result"]) for row in (fbc.read_our_csv(log) if log else [])]
-        reused = [(row["team_id_master"], row["action"]) for row in fbc.read_our_csv(plans["reused_id"][0])]
+        age_rows = {cls: fbc.read_our_csv(plans[cls][0]) for cls in ("relabel", "reused_id")}
+        code, _ = run_main(db, fbc, "--apply", str(plans["reused_id"][0]), "--exports-dir", str(folder / "reused_id"))
+        logs = list((folder / "reused_id").glob("fix_band_cohorts_apply_*.csv"))
+        header = logs[0].read_text(encoding="utf-8").splitlines()[:1] if len(logs) == 1 else []
+        logged = fbc.read_our_csv(logs[0]) if len(logs) == 1 else []
         genders = [
             (row["team_id_master"], row["field"], row["old_value"], row["new_value"])
             for row in fields.read_rows(plans["gender"][0])
         ]
+    relabel = [(row["team_id_master"], row["action"]) for row in age_rows["relabel"]]
+    reused = [(row["team_id_master"], row["action"]) for row in age_rows["reused_id"]]
+    sources = [
+        (row["team_id_master"], row["evidence_source"], row["gotsport_registration"], row["gotsport_club_name"])
+        for cls in ("relabel", "reused_id")
+        for row in age_rows[cls]
+    ]
     r.check(
-        "the triage's relabel rows reach the age applier as would_update",
-        applied["relabel"] == [(BLUE, "would_update")],
-        f"the applier's dry run logged {applied['relabel']}",
+        "the triage's relabel rows are would_update, which the age applier selects",
+        relabel == [(BLUE, "would_update")],
+        f"plan {relabel}",
+    )
+    r.check(
+        "the triage's age rows name GotSport as their source, with the registration and club the reconcile read",
+        sources == [(BLUE, "gotsport", "301", "Phoenix Rising FC"), (RED, "gotsport", "302", "Phoenix Rising FC")],
+        f"read {sources}",
     )
     r.check(
         "the triage's reused-ID rows are pending_split, which the age applier skips",
-        reused == [(RED, "pending_split")] and applied["reused_id"] == [],
-        f"plan {reused}; the applier's dry run logged {applied['reused_id']}",
+        reused == [(RED, "pending_split")]
+        and code == 0
+        and header == [",".join(fbc.APPLY_LOG_FIELDS)]
+        and logged == [],
+        f"plan {reused}; the applier's dry run exited {code}, wrote {len(logs)} log(s) with header {header} and "
+        f"rows {[(row['team_id_master'], row['result']) for row in logged]}",
     )
     r.check(
         "the triage's gender plan is one apply_team_fields reads",
@@ -738,68 +746,10 @@ def check_apply_team_fields(r: Result) -> None:
         )
 
 
-class _InProcess:
-    """Stands in for subprocess inside archive_split.py: runs each tool's command line in this process
-    against ``db``, its default log folder pointed at ``folder``, and records what each run wrote and
-    printed, and whether any of its writes came before its log."""
-
-    def __init__(self, db: Database, folder: Path):
-        from scripts import fix_band_cohorts, reassign_games_between_teams
-
-        self.db, self.folder = db, folder
-        self.modules = {
-            "reassign_games_between_teams.py": reassign_games_between_teams,
-            "apply_team_fields.py": _module(APPLY_FIELDS, "apply_team_fields"),
-            "fix_band_cohorts.py": fix_band_cohorts,
-        }
-        self.runs: dict[str, dict] = {}
-        self.current = None
-        db.before_write.append(self._logged_yet)
-
-    def _logged_yet(self, record: dict) -> None:
-        if self.current and not list(self.folder.glob(STEP_SIX_TOOLS[self.current])):
-            self.runs[self.current]["unlogged"] += 1
-
-    def run(self, command, **kwargs) -> subprocess.CompletedProcess:
-        tool = Path(command[1]).name
-        module = self.modules[tool]
-        self.current, before = tool, len(self.db.writes)
-        self.runs[tool] = {"unlogged": 0}
-        try:
-            code, output = run_main(self.db, module, *command[2:], exports=self.folder)
-        finally:
-            self.current = None
-        self.runs[tool].update(code=code, output=output, writes=len(self.db.writes) - before)
-        return subprocess.CompletedProcess(command, code, output, "")
-
-
 def _reused_record() -> tuple[Database, dict]:
-    """A u12 record GotSport has handed to a u11 squad, with two of the old squad's games from last
-    season and one of the new squad's from this one; and its triage row."""
+    """A u12 record GotSport has handed to a u11 squad, and its triage row."""
     season = _season()
-    teams = [
-        _team(BLUE, f"Phoenix Rising {season - 11} Blue", "u12", "301"),
-        _team(OPPONENT, "Scottsdale Blackhawks Blue", "u12", "302"),
-        _team(OLD_SQUAD, f"Phoenix Rising {season - 11} Blue II", "u12", "303"),
-    ]
-
-    def game(n, played, home, away):
-        return {
-            "id": f"game-{n}",
-            "game_date": played,
-            "home_team_master_id": home,
-            "away_team_master_id": away,
-            "home_score": 2,
-            "away_score": 1,
-            "competition": "Arizona League",
-            "is_excluded": False,
-        }
-
-    games = [
-        game(1, f"{season - 1}-10-04", BLUE, OPPONENT),
-        game(2, f"{season - 1}-11-08", OPPONENT, BLUE),
-        game(3, f"{season}-09-06", BLUE, OPPONENT),
-    ]
+    teams = [_team(BLUE, f"Phoenix Rising {season - 11} Blue", "u12", "301")]
     triage = _module(TRIAGE, "triage_reconcile")
     row = dict.fromkeys(triage.TRIAGE_FIELDS, "")
     row.update(
@@ -816,15 +766,35 @@ def _reused_record() -> tuple[Database, dict]:
             "gotsport_age_group": "u11",
         }
     )
-    return world(teams, games), row
+    return world(teams), row
+
+
+def _closed_apply(db: Database, archive, folder: Path, *args: str) -> tuple[str, list]:
+    """What archive_split answered when asked to apply, and each database client it asked for."""
+    from scripts import fix_band_cohorts as fbc
+
+    built = []
+
+    def asked(name: str):
+        return lambda *args, **kwargs: built.append(name) or db
+
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(offline(db, archive, argv=[ARCHIVE.name, "apply", *args], exports=folder))
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        for module in (archive, fbc):
+            if hasattr(module, "get_supabase"):
+                stack.enter_context(mock.patch.object(module, "get_supabase", asked(module.__name__)))
+        try:
+            archive.main()
+            answer = "ran to the end"
+        except SystemExit as exc:
+            answer = str(exc.code)
+    return answer, built
 
 
 def check_archive_split(r: Result) -> None:
-    """Step 6b's archive split runs each tool as its own logged step and takes each log from the Log: line
-    the tool prints; each tool logs before its first write; the undo commands are printed where the skill
-    can point to them."""
-    from scripts import reassign_games_between_teams as reassign
-
+    """Step 6b's archive route is closed: apply refuses every plan, through its command line with or
+    without --execute and when called directly, before it builds a client or writes anything."""
     archive = _module(ARCHIVE, "archive_split")
     triage = _module(TRIAGE, "triage_reconcile")
     with tempfile.TemporaryDirectory() as tmp:
@@ -832,51 +802,27 @@ def check_archive_split(r: Result) -> None:
         db, row = _reused_record()
         triage.write_triage([row], folder / "triage.csv")
         run_main(db, archive, "plan", "--triage", str(folder / "triage.csv"), exports=folder)
-        plan = str(next(iter(folder.glob("archive_split_plan_*.csv")), None))
-
-        rehearsed = db.copy()
-        rehearsal = _InProcess(rehearsed, folder / "rehearsal")
-        with mock.patch.object(archive, "subprocess", SimpleNamespace(run=rehearsal.run)):
-            run_main(rehearsed, archive, "apply", "--plan", plan, exports=folder)
-        r.check(
-            "archive_split apply without --execute writes nothing and runs no tool",
-            not rehearsed.writes and not rehearsal.runs,
-            f"writes: {rehearsed.writes}; tools run: {sorted(rehearsal.runs)}",
-        )
-
-        tools = _InProcess(db, folder / "tools")
-        with mock.patch.object(archive, "subprocess", SimpleNamespace(run=tools.run)):
-            run_main(db, archive, "apply", "--plan", plan, "--execute", exports=folder)
-        entries = csv_rows(next(iter(folder.glob("archive_split_run_*.csv")), None))
-        entry = entries[0] if entries else {}
-        for column, tool in ARCHIVE_LOGS.items():
-            logged = Path(entry.get(column) or "")
+        plan = next(iter(folder.glob("archive_split_plan_*.csv")), None)
+        for flags in ((), ("--execute",)):
+            tried = db.copy()
+            answer, built = _closed_apply(tried, archive, folder, "--plan", str(plan), *flags)
             r.check(
-                f"archive_split records the log {tool} names on its Log: line",
-                entry.get(column) and logged.is_file() and fnmatch.fnmatch(logged.name, STEP_SIX_TOOLS[tool]),
-                f"{column}: {entry.get(column)!r}",
+                f"archive_split apply{' --execute' if flags else ''} refuses before building a client or writing",
+                plan is not None and "apply is closed" in answer and not built and not tried.reads and not tried.writes,
+                f"answered {answer[:80]!r}; clients asked for: {built}; reads {len(tried.reads)}; "
+                f"writes {tried.writes}",
             )
-            ran = tools.runs.get(tool, {})
-            r.check(
-                f"{tool} writes its log before its first write",
-                ran.get("writes") and not ran.get("unlogged"),
-                f"{ran.get('writes')} write(s), {ran.get('unlogged')} before the log existed",
-            )
-        printed = {tool: "Undo with" in tools.runs.get(tool, {}).get("output", "") for tool in STEP_SIX_TOOLS}
+        direct = db.copy()
+        with offline(direct, archive):
+            try:
+                archive.apply(direct, [row], True, "20260101_000000")
+                answer = "ran to the end"
+            except SystemExit as exc:
+                answer = str(exc.code)
         r.check(
-            "apply_team_fields and fix_band_cohorts print their undo command after a run that wrote",
-            printed["apply_team_fields.py"] and printed["fix_band_cohorts.py"],
-            f"printed an undo: {printed}",
-        )
-
-        moved, _ = _reused_record()
-        start = archive.season_start()
-        args = ("--from", BLUE, "--to", OLD_SQUAD, "--before", start, "--exports-dir", str(folder / "reassign"))
-        _, output = run_main(moved, reassign, *args)
-        r.check(
-            "reassign_games_between_teams prints its undo command on the dry run",
-            "Undo with --revert" in output,
-            f"dry run printed: {output.strip().splitlines()[-1:] if output.strip() else 'nothing'}",
+            "archive_split's apply refuses when called directly, as an in-process caller would",
+            "apply is closed" in answer and not direct.reads and not direct.writes,
+            f"answered {answer[:80]!r}; reads {len(direct.reads)}, writes {direct.writes}",
         )
 
 

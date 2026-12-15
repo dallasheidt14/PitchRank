@@ -14,6 +14,7 @@ import csv
 import functools
 import json
 import re
+from collections import Counter
 
 import pytest
 
@@ -36,6 +37,9 @@ PLAN_ROW = {
     "fixture_verdict": "backs_move",
     "opp_games_proposed": "9",
     "opp_games_current": "0",
+    "evidence_source": "own_name",
+    "gotsport_registration": "",
+    "gotsport_club_name": "",
 }
 
 
@@ -735,7 +739,14 @@ def test_the_plan_holds_a_name_that_states_another_squad(tmp_path, monkeypatch, 
         "c": ("Club 2013/2014 Boys", "u14", "u13", "2025 Club Elite"),
     }
     candidates = [
-        {"team_id_master": t, "gotsport_team_name": gs, "audit_age_group": old, "new_age_group": new}
+        {
+            "team_id_master": t,
+            "gotsport_team_name": gs,
+            "audit_age_group": old,
+            "new_age_group": new,
+            "gotsport_registration": "9001",
+            "gotsport_club_name": "",
+        }
         for t, (gs, old, new, _) in rows.items()
     ]
     live = {
@@ -796,6 +807,20 @@ def test_apply_holds_a_team_the_owner_decided_and_says_which_decision(exports, t
     assert held["hold_reason"] == "owner decision left_held: 2026-10-01, left_held"
 
 
+@pytest.mark.parametrize(
+    "spelling", [DECIDED.replace("-", "").upper(), "{" + DECIDED + "}"], ids=["no-hyphens", "braces"]
+)
+def test_a_plan_spelling_the_database_reads_as_a_decided_team_is_held(exports, tmp_path, monkeypatch, spelling):
+    """Postgres reads either spelling as the decided team, so the update would land on it."""
+    _decisions(monkeypatch, tmp_path, {"left_held": [DECIDED]})
+    rows = [_plan_row(team_id_master=spelling, team_name="Queen City 2013/14 Girls")]
+    plan = _write_plan(tmp_path / "plan.csv", rows)
+
+    _apply(_Db([_team_row(r) for r in rows]), plan)
+
+    assert _log_rows(exports)[1][0]["result"] == "held_owner_decision"
+
+
 def test_a_held_owner_decision_is_not_reverted(exports, tmp_path, monkeypatch):
     _decisions(monkeypatch, tmp_path, {"kept_as_stored": [DECIDED]})
     row = _plan_row(team_id_master=DECIDED)
@@ -809,22 +834,60 @@ def test_a_held_owner_decision_is_not_reverted(exports, tmp_path, monkeypatch):
     assert db.age_group(DECIDED) == "u13"
 
 
+@pytest.mark.parametrize(
+    "spelling",
+    [str.upper, lambda team_id: team_id.replace("-", "").upper(), lambda team_id: "{" + team_id + "}"],
+    ids=["upper", "no-hyphens", "braces"],
+)
 @pytest.mark.parametrize("execute", [True, False], ids=["execute", "dry-run"])
-def test_an_undo_leaves_a_team_the_owner_decided_on_since_the_batch(exports, tmp_path, monkeypatch, capsys, execute):
-    """The log's id is upper-cased, as a hand-edited plan could carry it: Postgres would still match it."""
+def test_an_undo_leaves_a_team_the_owner_decided_on_since_the_batch(
+    exports, tmp_path, monkeypatch, capsys, execute, spelling
+):
+    """A log can carry a hand-edited plan's spelling of an id; Postgres would still match it, so the
+    decision must."""
     decided = "bbbb3333-3333-4333-8333-3333bbbb3333"
-    rows = [_plan_row(), _plan_row(team_id_master=decided.upper())]
+    rows = [_plan_row(), _plan_row(team_id_master=decided)]
     db = _Db([_team_row(r) for r in rows])
     _apply(db, _write_plan(tmp_path / "plan.csv", rows))
     log, _ = _log_rows(exports)
+    log.write_text(log.read_text(encoding="utf-8").replace(decided, spelling(decided)), encoding="utf-8")
     _decisions(monkeypatch, tmp_path, {"kept_as_stored": [decided]})
     capsys.readouterr()
 
     fbc.revert(db, log, execute=execute)
 
-    assert db.age_group(decided.upper()) == "u13"
+    assert [w for w in db.writes if w[1].get("team_id_master") == spelling(decided)] == []
     assert db.age_group(PLAN_ROW["team_id_master"]) == ("u14" if execute else "u13")
     assert re.search(r"held_owner_decision +1\b", capsys.readouterr().out)
+
+
+EXCLUDED = "aaaa3333-3333-4333-8333-3333aaaa3333"
+
+
+@pytest.mark.parametrize(
+    ("spelling", "excluded"),
+    [(EXCLUDED.replace("-", "").upper(), EXCLUDED), (EXCLUDED, "{" + EXCLUDED.upper() + "}")],
+    ids=["plan spelled compact", "exclusion spelled upper-case in braces"],
+)
+def test_an_excluded_team_is_left_whatever_either_side_s_spelling(exports, tmp_path, spelling, excluded):
+    rows = [_plan_row(team_id_master=spelling, team_name="Queen City 2013/14 Girls")]
+    db = _Db([_team_row({**rows[0], "team_id_master": EXCLUDED})])
+
+    _apply(db, _write_plan(tmp_path / "plan.csv", rows), exclude=frozenset({excluded}))
+
+    assert db.writes == []
+    assert db.age_group(EXCLUDED) == "u14"
+
+
+def test_the_log_names_each_team_as_the_database_answers_it(exports, tmp_path):
+    """The update, the log and every later reader of the log then name the same row."""
+    rows = [_plan_row(team_id_master=DECIDED.replace("-", "").upper(), team_name="Queen City 2013/14 Girls")]
+    db = _Db([_team_row({**rows[0], "team_id_master": DECIDED})])
+
+    _apply(db, _write_plan(tmp_path / "plan.csv", rows))
+
+    assert [(r["team_id_master"], r["result"]) for r in _log_rows(exports)[1]] == [(DECIDED, "updated")]
+    assert db.age_group(DECIDED) == "u13"
 
 
 def test_a_decision_on_a_merged_away_team_holds_its_survivor(exports, tmp_path, monkeypatch):
@@ -991,3 +1054,176 @@ def test_the_owner_s_decisions_file_in_the_repo_loads():
     sections = json.loads(fbc.OWNER_DECISIONS.read_text(encoding="utf-8-sig"))
 
     assert {section for section, _ in decided.values()} == {name for name, body in sections.items() if body["teams"]}
+
+
+# --------------------------------------------------------------------------- reused-id holds
+
+GOTSPORT_A = "44444444-4444-4444-8444-444444444444"
+GOTSPORT_B = "55555555-5555-4555-8555-555555555555"
+
+
+def _gotsport_row(team_id, **overrides):
+    gotsport = {"evidence_source": "gotsport", "gotsport_registration": "9001", "gotsport_club_name": "Independent FC"}
+    return _plan_row(team_id_master=team_id, **{**gotsport, **overrides})
+
+
+class _Holds:
+    """Stands in for the reused-id reads: records each call's rows and holds the ids in ``hold``."""
+
+    def __init__(self, hold=(), error=None):
+        self.hold, self.error, self.calls = set(hold), error, []
+
+    def __call__(self, sb, rows, today):
+        self.calls.append(sorted(r["team_id_master"] for r in rows))
+        if self.error:
+            raise self.error
+        return {tid: ("raised_case", f"the reused-id rule raises a case for {tid}") for tid in self.hold}
+
+
+@pytest.mark.parametrize("source", ["", "games"], ids=["blank", "unknown"])
+def test_a_row_naming_no_known_evidence_source_is_held_unread(exports, tmp_path, monkeypatch, source):
+    holds = _Holds()
+    monkeypatch.setattr(fbc, "reused_id_holds", holds)
+    row = _plan_row(evidence_source=source)
+    db = _Db([_team_row(row)])
+
+    _apply(db, _write_plan(tmp_path / "plan.csv", [row]))
+
+    assert db.writes == [] and holds.calls == []
+    assert [(r["result"], r["hold_reason"]) for r in _log_rows(exports)[1]] == [
+        ("held_no_provenance", "no evidence source; rebuild the plan with its current builder")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("missing", "reason"),
+    [
+        ({"gotsport_registration": ""}, "names no GotSport registration"),
+        ({"gotsport_team_name": ""}, "no GotSport name recorded for registration 9001"),
+    ],
+    ids=["no registration", "no GotSport name"],
+)
+def test_a_gotsport_row_missing_what_the_check_reads_is_held_unread(exports, tmp_path, monkeypatch, missing, reason):
+    holds = _Holds()
+    monkeypatch.setattr(fbc, "reused_id_holds", holds)
+    row = _gotsport_row(GOTSPORT_A, **missing)
+    db = _Db([_team_row(row)])
+
+    _apply(db, _write_plan(tmp_path / "plan.csv", [row]))
+
+    assert db.writes == [] and holds.calls == []
+    assert [(r["result"], r["hold_reason"]) for r in _log_rows(exports)[1]] == [("held_reused_id", reason)]
+
+
+def test_the_reused_id_check_holds_one_gotsport_row_and_the_others_are_written(exports, tmp_path, monkeypatch):
+    holds = _Holds(hold={GOTSPORT_A})
+    monkeypatch.setattr(fbc, "reused_id_holds", holds)
+    rows = [_gotsport_row(GOTSPORT_A), _gotsport_row(GOTSPORT_B), _plan_row()]
+    db = _Db([_team_row(r) for r in rows])
+
+    _apply(db, _write_plan(tmp_path / "plan.csv", rows))
+
+    assert holds.calls == [[GOTSPORT_A, GOTSPORT_B]]
+    written = {call[1]["team_id_master"] for call in db.writes}
+    assert written == {GOTSPORT_B, PLAN_ROW["team_id_master"]}
+    logged = {r["team_id_master"]: (r["result"], r["hold_reason"]) for r in _log_rows(exports)[1]}
+    assert logged[GOTSPORT_A] == ("held_reused_id", f"the reused-id rule raises a case for {GOTSPORT_A}")
+    assert logged[GOTSPORT_B] == ("updated", "")
+    # A held row keeps its registration and club in the log, so it can be judged again without the plan.
+    held = next(r for r in _log_rows(exports)[1] if r["team_id_master"] == GOTSPORT_A)
+    assert (held["gotsport_registration"], held["gotsport_club_name"]) == ("9001", "Independent FC")
+
+
+@pytest.mark.parametrize(
+    ("row", "result"),
+    [
+        (_gotsport_row(GOTSPORT_A, team_name="BRAUSA '11/'12"), "held_reused_id"),
+        (_plan_row(team_name="BRAUSA '11/'12", evidence_source=""), "held_no_provenance"),
+    ],
+    ids=["reused-id hold", "provenance hold"],
+)
+def test_the_first_hold_is_logged_when_the_name_also_contradicts(exports, tmp_path, monkeypatch, row, result):
+    monkeypatch.setattr(fbc, "reused_id_holds", _Holds(hold={GOTSPORT_A}))
+
+    _apply(_Db([_team_row(row)]), _write_plan(tmp_path / "plan.csv", [row]), skip_name_contradictions=True)
+
+    assert [r["result"] for r in _log_rows(exports)[1]] == [result]
+
+
+def test_own_name_rows_alone_make_no_reused_id_check(exports, tmp_path, monkeypatch):
+    holds = _Holds()
+    monkeypatch.setattr(fbc, "reused_id_holds", holds)
+    rows = [_plan_row(), _plan_row(team_id_master=GOTSPORT_A, evidence_source="owner_request")]
+
+    _apply(_Db([_team_row(r) for r in rows]), _write_plan(tmp_path / "plan.csv", rows))
+
+    assert holds.calls == []
+
+
+def test_a_failed_reused_id_read_stops_the_apply_before_its_log_and_any_write(exports, tmp_path, monkeypatch):
+    monkeypatch.setattr(fbc, "reused_id_holds", _Holds(error=RuntimeError("connection reset")))
+    rows = [_gotsport_row(GOTSPORT_A), _plan_row()]
+    db = _Db([_team_row(r) for r in rows])
+
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _apply(db, _write_plan(tmp_path / "plan.csv", rows))
+
+    assert db.writes == []
+    assert list(exports.glob("fix_band_cohorts_apply_*.csv")) == []
+
+
+@pytest.mark.parametrize("result", ["held_reused_id", "held_no_provenance"])
+def test_a_reused_id_or_provenance_hold_is_not_revertable(tmp_path, result):
+    row = {**_plan_row(), "result": result, "hold_reason": "held"}
+    db = _Db([_team_row(row, age_group="u13")])
+
+    fbc.revert(db, _apply_log(tmp_path / "log.csv", [row]), execute=True)
+
+    assert db.writes == []
+
+
+def test_a_limited_pilot_logs_every_held_row_and_writes_only_its_limit(exports, tmp_path, monkeypatch):
+    monkeypatch.setattr(fbc, "reused_id_holds", _Holds(hold={GOTSPORT_A}))
+    writable = [_plan_row(team_id_master=f"1111111{n}-1111-4111-8111-111111111111") for n in range(3)]
+    held = [_gotsport_row(GOTSPORT_A), _plan_row(team_id_master=GOTSPORT_B, evidence_source="")]
+    db = _Db([_team_row(r) for r in writable + held])
+
+    _apply(db, _write_plan(tmp_path / "plan.csv", writable + held), limit=1)
+
+    assert len(db.writes) == 1
+    results = Counter(r["result"] for r in _log_rows(exports)[1])
+    assert results == {"updated": 1, "held_reused_id": 1, "held_no_provenance": 1}
+
+
+def test_the_bulk_lane_carries_the_logged_registration_and_club_as_gotsport_evidence(
+    exports, tmp_path, monkeypatch, season_2026
+):
+    """Our own band agrees with GotSport here, and the row still names GotSport: the band may come from
+    GotSport's name alone, so its registration is checked."""
+    store = tmp_path / "store"
+    store.mkdir()
+    audit = {
+        "run_mode": "execute",
+        "team_id_master": "a",
+        "provider_team_id": "9001",
+        "stored_age_group": "u14",
+        "gotsport_age_group": "u13",
+        "gotsport_team_name": "Rush 2013/2014 Red",
+        "gotsport_club_name": "Independent FC",
+        "stored_team_name": "Rush 2013/2014 Red",
+    }
+    _write_reconcile(store, [audit])
+    live = {"team_id_master": "a", "team_name": "Rush 2013/2014 Red", "age_group": "u14", "is_deprecated": False}
+    monkeypatch.setattr(fbc, "fetch_live", lambda sb, ids: {"a": live})
+    monkeypatch.setattr(
+        fbc, "attach_fixture_evidence", lambda sb, rows: [r.update(fixture_verdict="backs_move") for r in rows]
+    )
+    monkeypatch.setattr(fbc, "fetch_all_live_teams", lambda sb: [])
+
+    [candidate] = fbc.derive_candidates(store)
+    plan = fbc.read_our_csv(fbc.build_plan(_Db([]), store))
+
+    assert (candidate["gotsport_registration"], candidate["gotsport_club_name"]) == ("9001", "Independent FC")
+    assert [
+        (r["evidence_tier"], r["evidence_source"], r["gotsport_registration"], r["gotsport_club_name"]) for r in plan
+    ] == [("A_own_name_band", "gotsport", "9001", "Independent FC")]

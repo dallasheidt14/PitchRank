@@ -366,6 +366,46 @@ def test_the_applier_check_fails_when_a_decided_team_is_moved(monkeypatch):
     assert _failed(checker.check_applier) == ["the applier holds a team the owner decided to leave"]
 
 
+def test_the_applier_check_fails_when_a_row_naming_no_registration_is_written(monkeypatch):
+    hold = fbc.provenance_hold
+    monkeypatch.setattr(
+        fbc, "provenance_hold", lambda row: None if row.get("evidence_source") == "gotsport" else hold(row)
+    )
+    monkeypatch.setattr(fbc, "reused_id_holds", lambda sb, rows, today: {})
+    assert _failed(checker.check_applier) == ["the applier holds a GotSport row that names no registration"]
+
+
+def test_the_applier_check_fails_when_a_row_naming_no_source_is_written(monkeypatch):
+    hold = fbc.provenance_hold
+    monkeypatch.setattr(fbc, "provenance_hold", lambda row: hold(row) if row.get("evidence_source") else None)
+    assert _failed(checker.check_applier) == ["the applier holds a row that names no evidence source"]
+
+
+def test_the_applier_check_fails_when_the_log_is_written_after_the_first_write(monkeypatch):
+    write_csv = fbc.write_csv
+    written = []
+
+    def late(rows, path, fields):
+        if path.name.startswith("fix_band_cohorts_apply_") and path not in written:
+            written.append(path)
+            return None
+        return write_csv(rows, path, fields)
+
+    monkeypatch.setattr(fbc, "write_csv", late)
+    assert "an apply's log is on disk, its row planned, before the first write" in _failed(checker.check_applier)
+
+
+def test_the_applier_check_fails_when_the_undo_command_is_not_printed(monkeypatch):
+    real_print = print
+
+    def quiet(*args, **kwargs):
+        if not (args and str(args[0]).startswith("Undo with:")):
+            real_print(*args, **kwargs)
+
+    monkeypatch.setattr(fbc, "print", quiet, raising=False)
+    assert _failed(checker.check_applier) == ["an apply that wrote prints its undo command"]
+
+
 def test_offline_sets_no_credentials_and_builds_no_real_client(monkeypatch):
     names = [
         "SUPABASE_URL",
