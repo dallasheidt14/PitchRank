@@ -143,8 +143,8 @@ Each rule below is enforced automatically, by a flag, or not at all. Know which.
   u19 holds three birth years (2009 among them in 2026-27), and a `U17` name is one group from
   `u19`. A U-age one group away passes, since names keep last season's label after Aug 1 and
   squads play a year up. Without the flag the applier reads no name, and plans from the review or
-  the triage reach it unchecked, so pass it on every apply. In a reconcile plan these rows usually
-  mean the GotSport link points at another squad.
+  the triage reach it unchecked, so pass it on every apply. In a reconcile plan the reused-id hold
+  catches most links to another squad first; a row still held here can be one it missed.
 - **An identical team already sits in the target cohort** — *automatic when a plan is built*. A reconcile plan holds
   it as `would_update_collision` on name, gender and cohort alone, so the other row can belong to
   another club; the audit review holds it as `held_duplicate_landing` only when club and state
@@ -167,7 +167,12 @@ Each rule below is enforced automatically, by a flag, or not at all. Know which.
   ruling on that team; the label key still reads `15/16` as U11 elsewhere. Before asking about or
   planning a band move of two or more groups, read the team's opponents from this season's games,
   since the review CSV carries no opponent names.
-- **The record carries another squad's games** — *not enforced*. Before moving one team's age, list
+- **The GotSport registration may belong to another squad** — *automatic at apply*. A row whose age
+  came from GotSport is held as `held_reused_id` when the registration no longer links to the team,
+  when it has no game since Aug 1 and GotSport's name for it names another squad, when the shared
+  reused-id rule raises a case for it, or when the row names no registration or GotSport name; a
+  row naming no evidence source is held as `held_no_provenance`. Step 4 says what to do with each.
+- **The record carries another squad's games** — *not enforced* beyond the hold above. Before moving one team's age, list
   its aliases (`team_alias_map` rows on its `team_id_master`) and the rows merged into it
   (`team_merge_map` rows whose `canonical_team_id` is the team). When the games a merged-in row or a
   provider id brought in play another cohort, read from the opponents' own names as
@@ -267,19 +272,35 @@ as a separate plan, without the flag, the ones that are false alarms: a band who
 carries a U-label two or three seasons old (`Queen City FC U14/15 (2010/2011)`). Keep held a name
 whose U-label its own birth year contradicts (`U14 Travel 2011`).
 
+Two more holds key on a row's `evidence_source`, which `write-plan` sets from the review's
+`picked_by`: `gotsport` where the proposal rests on GotSport's age (a team playing up under its
+U-label, or a birth-year row nothing else decided), else `own_name`, with the registration the
+reconcile read. Read a `held_reused_id` row's `hold_reason`. When it is about the registration (no longer
+linked to the team, dormant this season under another squad's name, or a case the reused-id rule
+raises), the registration may now belong to another squad: leave the row for the weekly team
+cleanup's reused-id stage, or until that ships, the `splitting-fused-provider-ids` skill on the
+owner's word, and never re-apply it. When it says the row names no registration or no GotSport name,
+there is nothing for that stage to judge: leave the team and tell the owner. Once a later
+reconcile logs both, apply that team's row from a fresh review, copied with the header into a
+one-row plan as the single-team path below does. A `held_no_provenance` row comes from a plan written before rows named
+their evidence: write the plan again from a fresh review.
+
 For a single team the owner names, first check its record as the last bullet of **Hold rather than
 write** says, then search the main checkout's `data/exports` for its id.
 The reconcile logs (`reconcile_teams_with_gotsport_*.csv`) carry GotSport's current name and age
 as `gotsport_team_name` and `gotsport_age_group`, and the latest
 `weekly_age_recheck_plan_<date>.csv` may already hold the move as a `would_update` row. When that
 row's `new_age_group` is the move the owner asked for, copy it with the header line, as text, into
-a one-row plan.
+a one-row plan. The copy keeps `evidence_source` `gotsport` with its registration and club, so the
+applier's reused-id hold still checks it. A copied row that comes back `held_reused_id` is never
+re-applied: tell the owner the reason, and only if the owner, having seen it, still asks for the
+move, write a new row by hand.
 
 Otherwise write the plan by hand: a one-row CSV headed by `fix_band_cohorts.PLAN_FIELDS`, with
 `team_id_master` and `team_name` copied from the live row (the name check reads the plan's name,
 and a blank one switches it off), the stored and new groups in stored form (`u10`) as
-`old_age_group` and `new_age_group`, `action` set to `would_update`, and `evidence_tier` set to
-`owner_request_<date>`.
+`old_age_group` and `new_age_group`, `action` set to `would_update`, `evidence_tier` set to
+`owner_request_<date>` and `evidence_source` set to `owner_request`.
 
 Either way, the applier does not run the plan builder's check for a same-named team already in the
 target group, and the re-check's own check read only our stored name. So look in the new group for
@@ -336,7 +357,9 @@ before reuse. Both read a review CSV, so run Step 1 first.
   403 block. Space requests 3 seconds apart, abort after 10 failures in a row, and resume from the
   output CSV. A block cleared on its own after a pause.
 - **Applying.** Pilot 50, read back from the database, then the rest, as in Step 5. Each batch keeps
-  its own apply log for `--revert`.
+  its own apply log for `--revert`. The scripts write no `evidence_source`, so the applier holds
+  every row as `held_no_provenance` until each row's source is set; a row set to `gotsport` is held as
+  `held_reused_id` until it also carries its `gotsport_registration` and `gotsport_team_name`.
 
 ## Reporting a batch
 

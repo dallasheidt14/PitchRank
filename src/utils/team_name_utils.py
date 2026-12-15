@@ -167,6 +167,18 @@ NOISE_WORDS = frozenset(
     }
 )
 
+# Leagues a lowercased name states, checked in order, so an RL or Pre-ECNL name is never read as
+# plain ECNL.
+LEAGUE_PATTERNS = (
+    ("ecnl rl", re.compile(r"\becnl[\s-]*rl\b|\becrl\b|\brl\b")),
+    ("pre-ecnl", re.compile(r"\bpre[\s-]*ecnl\b")),
+    ("ecnl", re.compile(r"\becnl\b")),
+    ("mls next", re.compile(r"\bmls[\s-]*next\b")),
+    ("npl", re.compile(r"\bnpl\b")),
+    ("dpl", re.compile(r"\bdplo?\b")),
+    ("ga", re.compile(r"\bga\b")),
+)
+
 US_STATES = frozenset(
     {
         "al",

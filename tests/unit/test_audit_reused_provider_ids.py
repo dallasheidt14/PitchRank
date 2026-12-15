@@ -23,6 +23,9 @@ import httpx
 import pytest
 
 from scripts import audit_reused_provider_ids as audit
+from scripts import fix_band_cohorts as fbc
+from src.utils import reused_id_hold as hold
+from tests.unit.test_fix_band_cohorts import _decisions, _log_rows
 from tests.unit.test_second_squad_guard import _DB as _GuardDB
 from tests.unit.test_second_squad_guard import _Query as _GuardQuery
 
@@ -1403,17 +1406,335 @@ def test_the_rebuild_reads_only_and_main_writes_its_reports(world, tmp_path, mon
 # --------------------------------------------------------------------------- #
 
 
-def test_a_plan_row_whose_registration_no_source_judged_is_not_evaluated(world, tmp_path):
-    plan_log(
-        tmp_path,
-        ["team_id_master", "action", "evidence_source", "gotsport_registration"],
-        [{"team_id_master": T, "action": "would_update", "evidence_source": "games", "gotsport_registration": OWN}],
+LANE_ROW = {
+    "team_id_master": T,
+    "action": "would_update",
+    "team_name": "Club FC Blue",
+    "old_age_group": "u14",
+    "new_age_group": "u13",
+    "evidence_source": "gotsport",
+    "gotsport_registration": OWN,
+    "gotsport_team_name": "Club FC 2013/14 Blue",
+    "gotsport_club_name": "Club FC",
+}
+
+
+def lane_of(world, tmp_path, rows, aliases=(), games=(), merges=(), teams=()):
+    """The bulk lane's counts for a plan of `rows`, each a change to LANE_ROW."""
+    plan = [{**LANE_ROW, **row} for row in rows]
+    plan_log(tmp_path, list(plan[0]), plan)
+    world.aliases += list(aliases)
+    world.games += list(games)
+    world.teams += list(teams)
+    report, _ = run_scan(
+        build(world, team_merge_map=list(merges)), tmp_path, loader=lambda sb, today: dict(world.eligible)
+    )
+    [lane] = report.lanes
+    return {k: v for k, v in lane.items() if k not in ("lane", "plan") and v}
+
+
+def test_a_plan_row_naming_an_unknown_source_is_missing_provenance(world, tmp_path):
+    assert lane_of(world, tmp_path, [{"evidence_source": "games"}]) == {
+        "rows_to_write": 1,
+        "missing provenance": 1,
+    }
+
+
+def excluded(game_row):
+    return {**game_row, "is_excluded": True}
+
+
+@pytest.mark.parametrize(
+    ("change", "aliases", "games", "bucket"),
+    [
+        ({}, (), (), "would_pass"),
+        ({"evidence_source": "own_name"}, (), (), "own_name_unaffected"),
+        ({"gotsport_registration": "999"}, (), (), "changed link"),
+        (
+            {"gotsport_registration": "444", "gotsport_team_name": "Club FC 2013/14 Red"},
+            [alias("444", T)],
+            (),
+            "dormant id, other squad's name",
+        ),
+        (
+            {"gotsport_registration": "555", "gotsport_team_name": "Club FC 2013/14 Red"},
+            [alias("555", T)],
+            [excluded(game("2026-10-20", T, "555", "opp-blank"))],
+            "dormant id, other squad's name",
+        ),
+        ({"gotsport_registration": MOVING, "gotsport_team_name": "Club FC 2013/14 Red"}, (), (), "raised case"),
+        ({"gotsport_team_name": ""}, (), (), "failed read"),
+        ({"gotsport_registration": ""}, (), (), "missing provenance"),
+        ({"team_name": "Club FC 2010 Blue"}, (), (), "name contradicts"),
+        ({"team_id_master": "team-gone"}, (), (), "team gone"),
+        ({"team_id_master": "team-gone", "team_name": "Club FC 2010 Blue"}, (), (), "name contradicts"),
+        ({"team_id_master": T.upper()}, (), (), "would_pass"),
+    ],
+    ids=[
+        "same squad playing",
+        "own name",
+        "unlinked",
+        "dormant",
+        "only game excluded",
+        "another squad playing",
+        "no GotSport name",
+        "no registration",
+        "name states another year",
+        "team no longer live",
+        "team gone, its name stating another year",
+        "plan id in upper case",
+    ],
+)
+def test_each_lane_row_lands_in_the_bucket_the_applier_would_give_it(world, tmp_path, change, aliases, games, bucket):
+    assert lane_of(world, tmp_path, [change], aliases, games) == {"rows_to_write": 1, bucket: 1}
+
+
+def merge_row(old, survivor):
+    return {
+        "id": f"m-{old}",
+        "deprecated_team_id": old,
+        "canonical_team_id": survivor,
+        "merged_at": "2026-09-01T00:00:00+00:00",
+        "merged_by": "test",
+    }
+
+
+def decided_team():
+    sections = json.loads(fbc.OWNER_DECISIONS.read_text(encoding="utf-8-sig"))
+    return next(team["team_id"].lower() for body in sections.values() for team in body["teams"])
+
+
+# team-t's own id 222 played opp-x0 in "League n" on 2026-10-01, 2-1.
+APPLIER_CASES = {
+    "another provider's game that day": dict(
+        games=[game("2026-10-01", T, "777", "opp-q", score=(0, 5), provider=TGS)], bucket="would_pass"
+    ),
+    "one opponent filed under two rows": dict(
+        games=[game("2026-10-01", T, "666", "opp-x0-old", score=(1, 1))],
+        merges=[merge_row("opp-x0-old", "opp-x0")],
+        bucket="would_pass",
+    ),
+    "a clash filed under a row merged into the team": dict(
+        games=[game("2026-10-01", "t-old", "555", "opp-q", score=(0, 4))],
+        merges=[merge_row("t-old", T)],
+        bucket="raised case",
+    ),
+    "a plan row merged away since the plan": dict(
+        change={"team_id_master": "t-dep"},
+        teams=[{**team("t-dep", "Club FC Blue", "u14"), "is_deprecated": True}],
+        merges=[merge_row("t-dep", T)],
+        bucket="team gone",
+    ),
+    "a live plan row whose merge entry took its registration away": dict(
+        change={"team_id_master": "t-live", "gotsport_registration": "777"},
+        teams=[team("t-live", "Club FC Blue", "u14"), team("t-surv", "Club FC Blue", "u14")],
+        aliases=[alias("777", "t-surv")],
+        games=[game("2026-10-12", "t-surv", "777", "opp-x0")],
+        eligible={"t-surv": 1, "opp-x0": 2},
+        merges=[merge_row("t-live", "t-surv")],
+        bucket="changed link",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", APPLIER_CASES.values(), ids=APPLIER_CASES.keys())
+def test_the_audit_and_the_applier_hold_the_same_rows(world, tmp_path, case):
+    """The audit's bucket against the applier's own reused-id decision over the same tables."""
+    row = {**LANE_ROW, **case.get("change", {})}
+    bucket = case["bucket"]
+    merges = case.get("merges", ())
+    world.games += case.get("games", [])
+    world.teams += case.get("teams", [])
+    world.aliases += case.get("aliases", [])
+    world.eligible.update(case.get("eligible", {}))
+
+    held = hold.reused_id_holds(build(world, team_merge_map=list(merges)), [row], today=TODAY)
+    counts = lane_of(world, tmp_path, [case.get("change", {})], merges=merges)
+
+    assert counts == {"rows_to_write": 1, bucket: 1}
+    assert [audit.LANE_CODES[code] for code, _ in held.values()] == (
+        [bucket] if bucket in audit.LANE_CODES.values() else []
     )
 
-    report, _ = run_scan(build(world), tmp_path, loader=lambda sb, today: dict(world.eligible))
+
+class _WritingQuery(_Query):
+    """The audit's query, letting the applier's guarded update land on the rows its filters match."""
+
+    def execute(self):
+        if not self._write:
+            return super().execute()
+        kind, payload = self._write
+        assert kind == "update", f"the applier only updates, not {kind}"
+        matched = [row for row in self._db.tables[self._table] if all(test(row) for test in self._tests)]
+        for row in matched:
+            row.update(payload)
+        self._db.writes.append((self._table, kind, payload))
+        return SimpleNamespace(data=[dict(row) for row in matched])
+
+
+class _WritingDB(_DB):
+    def table(self, name):
+        assert name in self.tables, f"query against unseeded table {name!r}"
+        return _WritingQuery(self, name)
+
+
+def test_the_audit_counts_what_an_executed_apply_writes(world, tmp_path, monkeypatch):
+    """One plan of several rows, through the audit and then through apply_plan --execute over the same
+    tables: a row stale since the plan, one already applied, one with a blank deprecation flag, a
+    stored u20 the update matches as written, a team with no stored age, rows failing a hold and the
+    write's guard at once, and a live row carrying a merge entry into another planned row, whose own
+    clash still holds it."""
+    world.teams += [
+        team("t-moved", "Club FC White", "u15"),
+        team("t-done", "Club FC Black", "u13"),
+        {**team("t-null", "Club FC Grey", "u14"), "is_deprecated": None},
+        team("t-a", "Club FC Green", "u14"),
+        team("t-b", "Club FC Gold", "u14"),
+        team("t-u20", "Club FC Navy", "u20"),
+        team("t-noage", "Club FC Olive", None),
+        team("t-moved-name", "Club FC 2010 Grey", "u15"),
+        team("t-moved-unlinked", "Club FC Teal", "u15"),
+        {**team("t-null-unlinked", "Club FC Plum", "u14"), "is_deprecated": None},
+    ]
+    world.aliases += [alias("881", "t-a"), alias("883", "t-b")]
+    world.games += [
+        game("2026-10-20", "t-a", "881", "opp-x0", score=(2, 1)),
+        game("2026-10-20", "t-a", "882", "opp-x1", score=(0, 3)),
+        game("2026-10-21", "t-b", "883", "opp-x2"),
+    ]
+    world.eligible.update({"t-b": 3, "opp-x0": 2, "opp-x1": 2, "opp-x2": 2})
+    own_name = {"evidence_source": "own_name", "gotsport_registration": "", "gotsport_team_name": ""}
+    plan = [
+        LANE_ROW,
+        {**LANE_ROW, **own_name, "team_id_master": "t-moved", "team_name": "Club FC White"},
+        {**LANE_ROW, **own_name, "team_id_master": "t-done", "team_name": "Club FC Black"},
+        {**LANE_ROW, **own_name, "team_id_master": "t-null", "team_name": "Club FC Grey"},
+        {**LANE_ROW, "team_id_master": "t-a", "team_name": "Club FC Green", "gotsport_registration": "881",
+         "gotsport_team_name": "Club FC 2013/14 Green"},
+        {**LANE_ROW, "team_id_master": "t-b", "team_name": "Club FC Gold", "gotsport_registration": "883",
+         "gotsport_team_name": "Club FC 2013/14 Gold"},
+        {**LANE_ROW, **own_name, "team_id_master": "t-u20", "team_name": "Club FC Navy", "old_age_group": "u20",
+         "new_age_group": "u19"},
+        {**LANE_ROW, **own_name, "team_id_master": "t-noage", "team_name": "Club FC Olive", "old_age_group": ""},
+        {**LANE_ROW, **own_name, "team_id_master": "t-moved-name", "team_name": "Club FC 2010 Grey"},
+        {**LANE_ROW, "team_id_master": "t-moved-unlinked", "team_name": "Club FC Teal", "gotsport_registration": "999",
+         "gotsport_team_name": "Club FC 2013/14 Teal"},
+        {**LANE_ROW, "team_id_master": "t-null-unlinked", "team_name": "Club FC Plum", "gotsport_registration": "998",
+         "gotsport_team_name": "Club FC 2013/14 Plum"},
+    ]
+    plan_log(tmp_path, list(LANE_ROW), plan)
+    db = _WritingDB(
+        providers=[{"id": GS, "code": "gotsport"}, {"id": TGS, "code": "tgs"}],
+        teams=world.teams,
+        games=world.games,
+        team_alias_map=world.aliases,
+        team_merge_map=[merge_row("t-a", "t-b")],
+    )
+
+    report, _ = run_scan(db, tmp_path, loader=lambda sb, today: dict(world.eligible))
+    exports = tmp_path / "repo" / "data" / "exports"
+    exports.mkdir(parents=True)
+    monkeypatch.setattr(fbc, "ROOT", tmp_path / "repo")
+    monkeypatch.setattr(fbc, "EXPORTS", exports)
+    monkeypatch.setattr(fbc, "__file__", str(tmp_path / "repo" / "scripts" / "fix_band_cohorts.py"))
+    _decisions(monkeypatch, tmp_path, {})
+    monkeypatch.setattr(fbc, "date", type("_Today", (date,), {"today": classmethod(lambda cls: TODAY)}))
+    fbc.apply_plan(
+        db,
+        tmp_path / "fix_band_cohorts_plan_20261201_000000.csv",
+        execute=True,
+        limit=None,
+        include_collisions=False,
+        strong_only=False,
+        boarded_only=False,
+        skip_name_contradictions=True,
+    )
 
     [lane] = report.lanes
-    assert (lane["rows_to_write"], lane["not evaluated"], lane["would_pass"]) == (1, 1, 0)
+    assert {k: v for k, v in lane.items() if k not in ("lane", "plan") and v} == {
+        "rows_to_write": 11,
+        "would_pass": 2,
+        "own_name_unaffected": 1,
+        "raised case": 1,
+        "changed link": 2,
+        "name contradicts": 1,
+        "moved since the plan": 2,
+        "already applied": 1,
+        "team gone": 1,
+    }
+    results = {r["team_id_master"]: r["result"] for r in _log_rows(exports)[1]}
+    assert results == {
+        T: "updated",
+        "t-b": "updated",
+        "t-u20": "updated",
+        "t-a": "held_reused_id",
+        "t-moved-unlinked": "held_reused_id",
+        "t-null-unlinked": "held_reused_id",
+        "t-moved-name": "held_name_contradicts",
+        "t-moved": "skipped_moved",
+        "t-noage": "skipped_moved",
+        "t-done": "already_applied",
+        "t-null": "skipped_deprecated",
+    }
+    ages = {t["team_id_master"]: t["age_group"] for t in db.tables["teams"] if t["team_id_master"] in results}
+    assert ages == {
+        T: "u13",
+        "t-b": "u13",
+        "t-u20": "u19",
+        "t-a": "u14",
+        "t-moved-unlinked": "u15",
+        "t-null-unlinked": "u14",
+        "t-moved-name": "u15",
+        "t-moved": "u15",
+        "t-noage": None,
+        "t-done": "u13",
+        "t-null": "u14",
+    }
+
+
+def test_a_uuid_plan_id_spelled_compact_is_counted_as_the_database_answers_it(world, tmp_path):
+    team_id = "0f6a3c2e-1b2d-4c5e-8f90-123456789abc"
+    change = {"team_id_master": team_id.replace("-", "").upper(), "evidence_source": "own_name"}
+
+    assert lane_of(world, tmp_path, [change], teams=[team(team_id, "Club FC Blue", "u14")]) == {
+        "rows_to_write": 1,
+        "own_name_unaffected": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "bucket"),
+    [
+        ({"team_id_master": "decided"}, "owner decision"),
+        ({"evidence_source": "own_name", "team_name": "Club FC 2010 Blue"}, "name contradicts"),
+    ],
+    ids=["a team the owner decided", "own name stating another year"],
+)
+def test_the_applier_s_other_holds_come_first_or_still_apply(world, tmp_path, change, bucket):
+    if change.get("team_id_master") == "decided":
+        change = {"team_id_master": decided_team()}
+
+    assert lane_of(world, tmp_path, [change]) == {"rows_to_write": 1, bucket: 1}
+
+
+def test_a_collision_row_is_counted_apart_from_the_rows_to_write(world, tmp_path):
+    rows = [{}, {"action": "would_update_collision"}, {"action": "skipped_owner_decision"}]
+
+    assert lane_of(world, tmp_path, rows) == {"rows_to_write": 1, "collisions": 1, "would_pass": 1}
+
+
+def test_main_reports_a_lane_plan(world, tmp_path, monkeypatch, capsys):
+    """The summary prints after age_lanes.csv is written, so a lane row it cannot read ends the run."""
+    plan_log(tmp_path, list(LANE_ROW), [LANE_ROW])
+    saved = tmp_path / audit.SAVED_GOTSPORT
+    saved.parent.mkdir(parents=True)
+    saved.write_text("{}", encoding="utf-8")
+
+    out = run_main(monkeypatch, build(world), tmp_path, world.eligible)
+
+    [lane] = read_report(out, "age_lanes.csv")
+    assert (lane["rows_to_write"], lane["would_pass"]) == ("1", "1")
+    assert "own name, unaffected 0; would pass 1;" in capsys.readouterr().out
 
 
 def test_a_legacy_plan_row_is_held_for_missing_provenance(world, tmp_path):

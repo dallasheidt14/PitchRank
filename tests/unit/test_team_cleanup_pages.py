@@ -427,6 +427,9 @@ def _plan_row(team_id, old, new, tier="A_own_name_band", name=None):
         "fixture_verdict": "review_group_1_band_older_by_1",
         "opp_games_proposed": "",
         "opp_games_current": "",
+        "evidence_source": "own_name",
+        "gotsport_registration": "",
+        "gotsport_club_name": "",
     }
 
 

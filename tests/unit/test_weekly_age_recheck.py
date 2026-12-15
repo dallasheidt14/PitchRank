@@ -102,6 +102,18 @@ def test_a_team_gotsport_files_younger_is_pending(exports, monkeypatch):
     assert pending[0]["new_age_group"] == "u13"
 
 
+def test_a_pending_row_names_gotsport_and_the_registration_and_club_the_reconcile_read(exports, monkeypatch):
+    row = _reconcile_row(provider_team_id="9001", gotsport_club_name="Independent FC")
+
+    [pending] = _population(monkeypatch, exports, [row], [_live(row)])
+
+    assert (pending["evidence_source"], pending["gotsport_registration"], pending["gotsport_club_name"]) == (
+        "gotsport",
+        "9001",
+        "Independent FC",
+    )
+
+
 def test_a_team_gotsport_files_older_is_not_pending(exports, monkeypatch):
     """Violates the younger-than-stored rule alone.
 

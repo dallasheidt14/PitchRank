@@ -455,8 +455,12 @@ chosen; for a merge, that the retired row is deprecated and `team_merge_map` map
 
 Tell the owner, by team, every Apply choice the record lists as held or not written, with its reason,
 and follow the stage skill on held rows: for states, candidates for a `--team` probe in
-`assigning-team-states`; for ages, the `held_name_contradicts` reading in `correcting-team-age-groups`
-Step 4. If an apply stopped, read its last message and resolve the cause (see **When something
+`assigning-team-states`; for ages, the held-row reading in `correcting-team-age-groups` Step 4. An age
+held as `held_reused_id` because its GotSport registration may belong to another squad is left for
+the reused-id stage (until it ships, the `splitting-fused-provider-ids` skill on the owner's word)
+and never re-applied. One held because the row names no registration, or no GotSport name for it, and
+one held as `held_no_provenance` (proposed before its rows named their evidence), are proposed again
+from next week's review. If an apply stopped, read its last message and resolve the cause (see **When something
 breaks**) before handing the same `--execute` command over again; a re-run skips the batches that
 finished.
 

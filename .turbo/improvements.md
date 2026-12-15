@@ -1054,6 +1054,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Noted**: 2026-09-15
 - **Update (2026-09-23)**: Recurred on #1208 and was relayed to the user as "Codex did not review this PR" while the review had completed 5m42s after open with a 👍 and no findings. Two things this narrows for whoever fixes it: `CODEX_LOGIN` is *not* the cause (it carries the `[bot]` suffix REST returns and matches correctly), and the summary comment is created within ~10s of the PR opening but only reaches `Completed` minutes later, so presence of the comment is not the signal -- parse its status cell. The workaround note has now failed to prevent this twice, which is the argument for fixing the script rather than documenting it again.
 - **Update (2026-10-14)**: Recurred on #1294 (2026-10-13), as before.
+- **Update (2026-12-14)**: `codex_findings` also counts every non-empty Codex review body (the "Codex Review ... Reviewed commit" header) as a finding beside the inline comments (`found = [r["body"]...]`), so #1544 printed "Codex left 3 finding(s)" for two inline P2 findings. Count the inline comments separately from review bodies.
 - **Update (2026-10-31)**: Recurred on #1381: the owner was told Codex skipped it while its summary comment was there, and the report had to be corrected.
 - **Update (2026-11-09)**: Recurred on #1409, whose summary comment carried `has_any_findings: false` for the head commit while the script printed "Codex did not review this PR".
 
@@ -1910,16 +1911,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Why**: Verified by SQL 2026-10-09: on 2026-10-06 discovery created 2,507 GotSport teams — 1,375 `unknown_<id>` placeholders, 2,143 with no `state_code`, 1,507 with no `club_name` (675 teams on 2026-09-29). That is the largest weekly inflow of work for the club, state and age cleanups at once (source fix #1 in the cleanup orchestrator plan). When the GotSport lookup returns nothing, don't create the team, or create it without an inherited cohort or state, and count lookup failures so a run that resolves nothing is not green. Fold in IMP-148 (provenance on a derived cohort) and IMP-149 (aged-out U21 teams). Cause unverified: the volume fits GotSport refusing bare requests since 2026-10-01, but a review reported the run log showing 0 errors and 0 skips — confirm from the run before building.
 - **Noted**: 2026-10-09
 
-### Pass `--exports-dir` and `--actor` through the archive split
-
-- **ID**: IMP-309
-- **Status**: open
-- **Type**: direct
-- **Category**: reliability
-- **Where**: `.claude/skills/reconcile-gotsport/scripts/archive_split.py` `run_tool` and its three calls, to `reassign_games_between_teams.py`, `apply_team_fields.py` and `scripts/fix_band_cohorts.py --apply`
-- **Why**: All three now take `--exports-dir`, and `apply_team_fields.py` and `fix_band_cohorts.py` also take `--actor`, but the split passes none of them, so a split run always logs to `data/exports` under the default actor, outside the run store the cleanup loop reads.
-- **Noted**: 2026-10-10
-
 ### Print the undo command after a run that wrote, naming its own log
 
 - **ID**: IMP-310
@@ -2008,26 +1999,6 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Category**: refactor
 - **Where**: `scripts/weekly_age_recheck.py` `pending_population`; `scripts/fix_band_cohorts.py` `derive_candidates`; `.claude/skills/correcting-team-age-groups/scripts/review_age_labels.py` `review` (the `gotsport` loop)
 - **Why**: All three glob `reconcile_teams_with_gotsport_*.csv`, keep `run_mode == execute` rows and let the last row per team win; the first two print the same message for an unreadable log, the review skips it silently. A change to how the logs are read (a new run mode, a different policy for a half-written log) has to land three times, and the copies can then disagree on which teams are pending, candidates or reviewed. One helper in `fix_band_cohorts.py` (say `latest_execute_rows(exports_dir)`) would serve all three.
-- **Noted**: 2026-10-11
-
-### Make the archive split's relabel line report what the apply did
-
-- **ID**: IMP-326
-- **Status**: open
-- **Type**: direct
-- **Category**: reliability
-- **Where**: `.claude/skills/reconcile-gotsport/scripts/archive_split.py` `apply`, the `relabel:` print after `run_tool([... "fix_band_cohorts.py", "--apply", ...])`
-- **Why**: It prints `relabel: <log>` whatever the apply did, so the per-record line and the run log's `relabel_log` read as a relabel even when the apply's guarded write matched nothing (the team moved since the plan, say). By then the games have moved and the record is renamed, so an unwritten relabel leaves a half-finished split that reads as complete. (A record the owner decided on is skipped before any step.) Read the result from the apply log, or print the apply's updated and held counts.
-- **Noted**: 2026-10-11
-
-### Log held rows in a pilot apply too
-
-- **ID**: IMP-327
-- **Status**: open
-- **Type**: direct
-- **Category**: reliability
-- **Where**: `scripts/fix_band_cohorts.py` `apply_plan`, `todo = writable + ([] if limit is not None else sorted(held, ...))`
-- **Why**: With `--limit`, every held row (owner decisions and name contradictions alike) is left out of the apply log, so a pilot's log cannot show which teams were held or why. The full run logs them; a pilot should too, without counting them against the limit.
 - **Noted**: 2026-10-11
 
 ### Let the name normalizer accept a birth year in either of its two age groups
@@ -2279,6 +2250,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `scripts/check_reconcile_skill_assumptions.py` `check_archive_split`, `check_step_one`, `check_triage`; `tests/unit/test_apply_vetted_club_names.py` `_run_main`; the applier-refusal parametrization in `tests/unit/test_team_cleanup_apply_stage.py`; `tests/unit/test_repair_swapped_club_names.py` `test_the_log_is_on_disk_before_the_first_write` and the two dies-mid tests
 - **Why**: A coverage review (2026-10-15) changed each of these on a scratch copy and the full suite and every self-check stayed green: (1) `archive_split.py apply` prints its per-tool `--revert` without `--execute` (`check_archive_split` runs the apply and discards its output); (2) `reconcile_teams_with_gotsport.py --execute` refuses to run unless a service-role variable is set (`get_supabase(require_service_role=execute)`; `check_step_one`'s `--execute` runs go through `offline()`, which stubs `get_supabase`, and `run_with_anon_key` covers only `apply_team_fields`); (3) `apply_vetted_club_names.py` is a dry run by default and `--dry-run` wins (`_run_main` always passes `--execute`); (4) the triage still triages a gender difference on an owner-decided team (every fixture's genders match); (5) `reassign_games_between_teams.py` prints no undo after `--execute` (the self-check fills `printed` and never asserts it; IMP-310 would change this); (6) `apply_vetted_club_names.py` in `APPLIER_SCRIPTS`; (7) the triage's `--probe-gotsport` gate (`check_triage`'s fixture has no reused row); (8) the club replay's pre-write log marks every due row `updated` (the test asserts only that the file exists), which is what the loop and `--revert` read after a hard kill; (9) a Ctrl+C mid-replay still reaches `finally` and logs unreached rows `not_attempted` (both dies-mid tests raise `RuntimeError`). The first three are write or undo paths, where a stale skill sentence would lead an operator to write.
 - **Noted**: 2026-10-15
+- **Update (2026-12-15)**: Items (1) and (5) are moot: `archive_split.py apply` now refuses every plan before reading it and prints no undo, and the reconcile skill no longer runs `reassign_games_between_teams.py` or describes its undo, so `check_archive_split` asserts only the refusal. The other items stay open.
 
 ### Decide the future of the agent_skills/pitchrank-club-normalizer package
 
@@ -3123,6 +3095,7 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: Step 5 of `.claude/skills/reconcile-gotsport/SKILL.md`, which adds each declined relabel to `kept_as_stored.teams` in `owner_decisions.json`
 - **Why**: `load_owner_decisions` gives each team its section's single `decided` text, which the applier's hold reason and `archive_split.py`'s skip line print, so a decline appended to `kept_as_stored` reports "2026-09-18/19, reviewed one by one" (checked 2026-11-13). Step 5 should open a new dated section instead, with its floor in `DECISION_FLOORS`, as the correcting-team-age-groups skill's Owner decisions section says.
 - **Noted**: 2026-11-13
+- **Update (2026-12-15)**: `archive_split.py`'s skip line is gone with its apply, which now refuses every plan; the applier's hold reason still prints the section's `decided` text.
 
 ### Find why Iowa "CVSC" teams from TGS are filed in Oregon under Chehalem Valley Soccer Club
 
@@ -4106,3 +4079,53 @@ vocabulary; the `sweep-improvements` skill does the periodic pass.
 - **Where**: `scripts/audit_reused_provider_ids.py` `Evaluator.propose`
 - **Why**: The older-games read runs only when a case is already settled. A case whose id's games sit on a row merged before the read window, with no pre-merge game inside it, is held as "the id's path to the team cannot be traced", and the older read that could trace it never runs (raised in PR review). Measured on the 2026-12-11 live run: no case the run read was held for that reason. Widen the condition to a case whose only hold is the untraced path, with a test, before the weekly stage relies on it.
 - **Noted**: 2026-12-13
+
+### Route the out-of-board cohort repair through the age applier's holds
+
+- **ID**: IMP-453
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `scripts/repair_out_of_board_cohorts.py` `main` (the `teams.update({"age_group": ...})` over its `planned` rows)
+- **Why**: It writes `age_group` from a GotSport re-resolution directly, not through `scripts/fix_band_cohorts.py` `apply_plan`, so the reused-id hold the age-lane-holds plan adds there (`held_reused_id`) does not cover it: a handed-over GotSport id could relabel a team this way. It is operator-run (no workflow) and limited to impossible cohorts by default, which bounds the reach. Write its moves as a plan with `evidence_source` and `gotsport_registration` for the applier, or call the shared hold before writing.
+- **Noted**: 2026-12-14
+
+### Retry the reconcile triage's reads when the gateway drops a connection
+
+- **ID**: IMP-454
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `.claude/skills/reconcile-gotsport/scripts/triage_reconcile.py` `fetch_games` and `fetch_in`, called per flagged team from `assess` in `main`
+- **Why**: A triage over every reconcile log (469 logs, 42,181 flagged teams, 2026-12-15) died with `httpx.RemoteProtocolError` (`ConnectionTerminated`, `last_stream_id:19999`) when the gateway closed the HTTP/2 connection after 20,000 requests. The triage writes its CSV and plans only after the loop, so the whole run was lost. `scripts/audit_reused_provider_ids.py` already retries these errors (`TRANSIENT`, `retrying`); give the triage's reads the same retry.
+- **Noted**: 2026-12-15
+
+### Strip league and club abbreviations before the reused-id rule compares squad words
+
+- **ID**: IMP-455
+- **Status**: open
+- **Type**: plan
+- **Category**: reliability
+- **Where**: `src/utils/reused_provider_ids.py` `squad_words`, `_NOISE` and `different_squad`; `src/utils/team_name_utils.py` `LEAGUE_PATTERNS`, read through `league_words`
+- **Why**: In the read-only age-lane rehearsal of 2026-12-15, the age applier's new reused-id hold kept back 36 rows across the four lanes, and about 3 look like one squad read as two because a word survives the squad-word test: league names (`EDP` against `Kickers White`; `TCSL State` against the club initials `SAVSC`, St. Anthony Village Soccer Club) and region names (`Southeast` against `South Shore`). `LEAGUE_PATTERNS` covers only ECNL RL, Pre-ECNL, ECNL, MLS NEXT, NPL, DPL and GA, `_NOISE` holds none of these words, and `squad_words` strips a club's spelled-out words but not its initials. The hold only withholds a write, so the cost today is a few missed relabels; the weekly reused-id stage would turn the same readings into false cards. Add the words and strip initials, each with a test, measured against the hand-fixed cases first.
+- **Noted**: 2026-12-15
+
+### Drop the reconcile self-check's game-move doubles that no checked tool calls
+
+- **ID**: IMP-456
+- **Status**: open
+- **Type**: direct
+- **Category**: testing
+- **Where**: `scripts/check_reconcile_skill_assumptions.py` `FUNCTIONS` (`unlink_game_team`, `link_game_team`), their rpc handlers in `world()`, and `_move_side`
+- **Why**: Their only caller was `reassign_games_between_teams.py`, which only `archive_split.py apply` ran, and that route now refuses every plan; no script under `.claude/skills/reconcile-gotsport/scripts/` calls either RPC (grep, 2026-12-15). The check's comment says it lists the arguments of each function the tools call, so the doubles now describe a tool that no longer runs. The assertion count is pinned in `tests/unit/test_check_reconcile_skill_assumptions.py`; confirm the pin after removing them.
+- **Noted**: 2026-12-15
+
+### Read the logged club with the logged name when a provider read fails
+
+- **ID**: IMP-457
+- **Status**: open
+- **Type**: direct
+- **Category**: reliability
+- **Where**: `src/utils/reused_provider_ids.py` `names_other_squad`, beside `case_name`
+- **Why**: `case_name` falls back to the logged name when the statement's read failed (`read_ok` false or no name), but `names_other_squad` takes the club from `case.statement.club` whenever any statement exists, so after a failed read the logged name is compared with the failed statement's club instead of the logged one (`pre_read_club`). The age applier's hold never sets a statement and is unaffected; the read-only audit, which records statements from GotSport reads, is. Choose the club by the same test `case_name` uses, with a test of a failed read.
+- **Noted**: 2026-12-15

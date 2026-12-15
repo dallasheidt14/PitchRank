@@ -43,6 +43,7 @@ called for are in the spec: the cards should rest on rules that real data has ch
 
 ## Covers Spec Requirements
 
+- R3 (the relabelled-team condition the owner added on 2026-12-14)
 - R12
 - R13
 - R14
@@ -51,29 +52,33 @@ called for are in the spec: the cards should rest on rules that real data has ch
 
 ## Implementation Steps (High-Level)
 
-1. **Register the stage**
+1. **Send lane-relabelled cases to a card**
+   - Make the shared rule return unsettled, with that reason, for a case on a team an age lane moved
+     younger since Aug 1, still reading it at its logged old age and still proposing the age restore
+     (R3); re-run the measurement and report the new settled count beside the 2026-12-11 one.
+2. **Register the stage**
    - Add `reused_ids` to the loop's stage lists before ages, the config switch and read cap, and the
      migration for the two CHECK constraints.
-2. **Propose**
+3. **Propose**
    - Gather candidates from every R12 source (one-day clashes included, the November triage seeded,
      GotSport logs pre-filtered by the squad-word test), confirm them at the provider within the cap,
      run the rule, and extend the cross-stage cut to ages and merges.
-3. **Cards and the website**
+4. **Cards and the website**
    - Build one card per case keyed by provider, id and season, show the evidence and the proposed fix,
      and add the card type to the website's cleanup page and decisions route.
-4. **Collect and hand off**
+5. **Collect and hand off**
    - Select approvals by case key, write `approved.json` with each case's action before the batch
      runner, and list the approved cases in the run summary.
-5. **The by-hand section**
+6. **The by-hand section**
    - Add the splitting skill's section for working the approved list: re-check each case, move the
      provider id column and pending scrape requests, record Keep separate, rename or record the ages
      decline, and restore a lane-moved age.
 
 ## Open Questions
 
-- Whether the cases settled on teams an age lane moved younger since Aug 1 (111 in Shell 1's
-  2026-12-11 measurement) are handed-over ids or clubs re-forming squads by school year; the spec must
-  settle it before this shell is expanded.
+- None. The owner settled the one this shell had on 2026-12-14: a case on a team an age lane moved
+  younger since Aug 1 (111 of the 129 settled in Shell 1's 2026-12-11 measurement) goes to a card
+  rather than settling on its own (spec R3).
 
 ## Expansion Deferred
 

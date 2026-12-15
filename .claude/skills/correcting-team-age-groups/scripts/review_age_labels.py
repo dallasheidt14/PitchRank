@@ -77,8 +77,24 @@ GROUPS = {
 PLAN_FIELDS = [
     "state_code", "team_id_master", "team_name", "club_name", "gender", "gotsport_team_name", "band",
     "old_age_group", "new_age_group", "action", "collision_with", "evidence_tier", "fixture_verdict",
-    "opp_games_proposed", "opp_games_current",
+    "opp_games_proposed", "opp_games_current", "evidence_source", "gotsport_registration", "gotsport_club_name",
 ]
+REVIEW_FIELDS = [
+    "group", "cat", "team_id", "state", "provider", "name", "club", "gender", "stored", "proposed", "kind",
+    "label_predates_year", "key_age", "gotsport_name", "gotsport_age", "gotsport_registration", "gotsport_club",
+    "picked_by", "games_this_season", "div_says", "band_opps_say", "year_witness", "div_ages", "opp_bands", "ranked",
+    "collision", "prior_fix",
+]
+# What chose a proposed cohort, read as the source of the plan row's evidence. Only GotSport's own age
+# is GotSport evidence; the division, the opponents and the year witness choose between the cohorts the
+# team's own birth year fits. Anything else leaves the source blank, and the applier holds the row.
+EVIDENCE_BY_PICK = {
+    "gotsport": "gotsport",
+    "own_name": "own_name",
+    "division": "own_name",
+    "opponents": "own_name",
+    "year_witness": "own_name",
+}
 
 
 def num(label: str | None) -> int | None:
@@ -96,6 +112,41 @@ def between(a: str, b: str) -> set[str]:
 
 def norm_name(name: str | None) -> str:
     return " ".join((name or "").lower().split())
+
+
+def pick_year(
+    allowed: list[str], div_says: str, band_opps_say: str, witness, gotsport_age: str
+) -> tuple[str, str, tuple[int, int, str] | None]:
+    """(the cohort a single-year name proposes or "", what chose it, the year witness's answer).
+
+    The division's and the band-named opponents' votes for a cohort the year fits decide, and two
+    different ones propose nothing. With no such vote, the year witness is asked when the year fits
+    two cohorts (``witness(a, b)`` returns ``(for a, for b, verdict)``), and only then GotSport's age.
+    The witness's answer is None when it was not asked."""
+    votes = {x for x in (div_says, band_opps_say) if x in allowed}
+    if votes:
+        if len(votes) > 1:
+            return "", "", None
+        pick = votes.pop()
+        return pick, "division" if div_says == pick else "opponents", None
+    answer = None
+    if len(allowed) == 2:
+        answer = witness(allowed[0], allowed[1])
+        if answer[2] in ("A", "B"):
+            return allowed[0] if answer[2] == "A" else allowed[1], "year_witness", answer
+    if gotsport_age in allowed:
+        return gotsport_age, "gotsport", answer
+    return "", "", answer
+
+
+def picked_by(cat: str, year_source: str) -> str:
+    """What chose a category's proposed cohort: GotSport for a team playing up under its U-label, the
+    year row's own source, and the team's own name for every other proposal; "" for no proposal."""
+    if cat == "ulabel_plays_up":
+        return "gotsport"
+    if cat == "year_outside":
+        return year_source
+    return "own_name" if cat in GROUPS else ""
 
 
 def log(t0: float, *parts) -> None:
@@ -222,6 +273,7 @@ def review(args) -> None:
     from dotenv import load_dotenv
 
     from scripts.fix_band_cohorts import load_owner_decisions
+    from src.utils.provider_ids import clean_provider_id
     from supabase import create_client
 
     exports = Path(args.exports_dir)
@@ -255,6 +307,8 @@ def review(args) -> None:
                     gotsport[r["team_id_master"]] = (
                         r.get("gotsport_team_name") or "",
                         r.get("gotsport_age_group") or "",
+                        clean_provider_id(r.get("provider_team_id")),
+                        r.get("gotsport_club_name") or "",
                     )
         except (OSError, csv.Error, KeyError):
             continue  # a log still being written by a live reconcile chunk
@@ -311,7 +365,7 @@ def review(args) -> None:
             if len(years) == 1 and stored not in allowed and not YEAR_RANGE.search(name) and not aged_out_already:
                 kind, key = "year", "/".join(sorted(allowed, key=num))
         if kind:
-            gs_name, gs_age = gotsport.get(tid, ("", ""))
+            gs_name, gs_age, gs_registration, gs_club = gotsport.get(tid, ("", "", "", ""))
             # A birth year in the name that the U-label's group cannot hold dates the label to an
             # earlier season: "2008 17U" and "08 (17U)" are both 2008 teams, U19 now, whatever
             # "17U" said. The Carolinas leagues write that year two digits, so read both spellings.
@@ -321,7 +375,8 @@ def review(args) -> None:
             rows.append({
                 "team_id": tid, "state": state, "provider": provider, "name": name, "club": t["club_name"] or "",
                 "gender": t["gender"], "stored": stored, "kind": kind, "key_age": key,
-                "gotsport_name": gs_name, "gotsport_age": gs_age,
+                "gotsport_name": gs_name, "gotsport_age": gs_age, "gotsport_registration": gs_registration,
+                "gotsport_club": gs_club,
                 "prior_fix": json.dumps(prior[tid]) if tid in prior else "",
                 "label_predates_year": kind == "ulabel" and dated,
             })
@@ -389,6 +444,7 @@ def review(args) -> None:
                  div_ages=" ".join(f"{k}:{v}" for k, v in div_c[tid].most_common()),
                  opp_bands=" ".join(f"{k}:{v}" for k, v in band_c[tid].most_common()))
         kind = r["kind"]
+        year_source = ""
         backs_key = backs_stored = names_third = False
         if kind in ("band", "ulabel"):
             ca, cb, v = year_witness(tid, key, stored)
@@ -434,15 +490,14 @@ def review(args) -> None:
                 cat = "ulabel_unconfirmed"
         else:
             allowed = sorted(key.split("/"), key=num) if key else []
-            pick = {x for x in (dv, bo) if x in allowed}
-            if not pick and len(allowed) == 2:
-                ca, cb, v = year_witness(tid, allowed[0], allowed[1])
+            r["proposed"], year_source, answer = pick_year(
+                allowed, dv, bo, lambda a, b: year_witness(tid, a, b), r["gotsport_age"]
+            )
+            if answer:
+                ca, cb, v = answer
                 r["year_witness"] = f"{v} {ca}:{cb}"
-                pick = {allowed[0]} if v == "A" else {allowed[1]} if v == "B" else set()
-            if not pick and r["gotsport_age"] in allowed:
-                pick = {r["gotsport_age"]}
-            r["proposed"] = pick.pop() if len(pick) == 1 else ""
             cat = "year_outside" if r["proposed"] else "year_outside_no_value"
+        r["picked_by"] = picked_by(cat, year_source)
         # season-proof evidence two or more groups from the proposal: a U19-league 09/10 team, a
         # two-year play-up, or a number that is not a birth year. The owner decides these. Distance
         # is by number, so a u17 proposal with u19 evidence is held: U19 leagues run a year older.
@@ -476,12 +531,8 @@ def review(args) -> None:
         r["group"] = GROUPS.get(r["cat"], "") if r["proposed"] and r["proposed"] != r["stored"] else ""
 
     out = Path(args.out or exports / f"age_label_review_{datetime.now():%Y%m%d_%H%M%S}.csv")
-    fields = ["group", "cat", "team_id", "state", "provider", "name", "club", "gender", "stored", "proposed", "kind",
-              "label_predates_year",
-              "key_age", "gotsport_name", "gotsport_age", "games_this_season", "div_says", "band_opps_say",
-              "year_witness", "div_ages", "opp_bands", "ranked", "collision", "prior_fix"]
     with out.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w = csv.DictWriter(f, fieldnames=REVIEW_FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(sorted(rows, key=lambda r: (r["group"] or "9", r["cat"], r["state"], r["name"])))
 
@@ -509,6 +560,10 @@ def write_plan(args) -> None:
         "evidence_tier": tier_by_cat.get(r["cat"], tier[r["kind"]]),
         "fixture_verdict": f"review_group_{r['group']}_{r['cat']}",
         "opp_games_proposed": "", "opp_games_current": "",
+        # A review with no picked_by column gives no source, and the applier holds its rows.
+        "evidence_source": EVIDENCE_BY_PICK.get(r.get("picked_by") or "", ""),
+        "gotsport_registration": r.get("gotsport_registration") or "",
+        "gotsport_club_name": r.get("gotsport_club") or "",
     } for r in rows]
     default = Path(args.review).with_name(f"fix_band_cohorts_plan_review_{datetime.now():%Y%m%d_%H%M%S}.csv")
     out = Path(args.out or default)

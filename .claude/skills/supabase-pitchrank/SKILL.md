@@ -349,7 +349,10 @@ second) and `stage = 'game_import'` and rewrites it in place, so `started_at` ho
 A row whose `parameters` has a `github_workflow` key (null outside Actions) comes from code that also
 writes once when the import finishes, unless it is a dry run or the run died first; `github_workflow` is
 the workflow file (`clear-queue.yml`) and `github_run_id` the run, so filter with
-`.eq('parameters->>github_workflow', ...)`. A row without the key holds the last checkpoint, not the
+`.eq('parameters->>github_workflow', ...)`. That filter is indexed, with `started_at`
+(`idx_build_logs_github_workflow_started_at`); no other `parameters` key is, so a filter on another key,
+the `dry_run` one below included, reads the whole table unless it carries a `started_at` bound. A row
+without the key holds the last checkpoint, not the
 total, for any import over one batch (Help Clear Queue streams 1,000 a batch): the 2026-12-11 Clear
 Queue run added 260 games and its row said 12. Read such a run's total from the `IMPORT_RESULT:` line of
 `gh run view <id> --log`. Dry runs write rows too (IMP-393); select them with
@@ -584,11 +587,13 @@ minutes, but it cannot extend the server's budget.
 The pattern that works is caller-driven batching: the RPC does one page and returns a
 cursor, and the script loops.
 
-### Raw SQL through the Supabase MCP server gets the same 8 seconds
+### Raw SQL through the Supabase MCP server runs under its own limit
 
-`mcp__supabase__execute_sql` reaches the database through the same role, so an ad-hoc
-analysis query is capped at 8 seconds, not the 120 in the table above. It fails with
-`ERROR: 57014: canceling statement due to statement timeout`.
+`mcp__supabase__execute_sql` runs as `supabase_read_only_user` with a 2-minute `statement_timeout`,
+not as PostgREST's `authenticator` with its 8 seconds (read 2026-12-14; re-check with
+`SELECT current_user, current_setting('statement_timeout');`). A query over the cap fails with
+`ERROR: 57014: canceling statement due to statement timeout`. Write analysis queries so they would
+also fit a production RPC's 8 seconds.
 
 Write the aggregate so one pass answers it. A per-row correlated subquery over `teams`
 times out; the same result computed as a single `GROUP BY` plus a `row_number()` window
@@ -632,6 +637,16 @@ means it is waiting on the network. Then bucket its GETs per minute with `mcp__s
 (`source = 'edge_logs'`) and read the `offset` from a sample URL: offset paging slows as the offset
 grows, so a falling rate at a high offset is slow, not stuck.
 
+### Finding which statement timed out
+
+Query `mcp__supabase__query_logs` with `source = 'postgres_logs'` and
+`event_message ilike '%statement timeout%'`. `log_attributes['parsed.query']` holds the exact SQL
+PostgREST ran, with its parameters as `$n`, and `log_attributes['parsed.user_name']` reads
+`authenticator` for an API request. Group by `toStartOfHour(timestamp)` to see whether the timeouts
+cluster with load, such as a ranking run, rather than with one query. `extensions.pg_stat_statements`
+gives calls, mean and max time per query shape for runs that completed; a run cancelled by the timeout
+is not counted, so a low max does not clear a query.
+
 ### A LIMIT stops no work below a full sort
 
 A page-sized RPC can still do whole-table work. In a flat query with no index to supply the
@@ -646,6 +661,13 @@ multicolumn index a column's order is usable only when every earlier column is p
 matches the index: rows are unchanged, and the planner can walk the index and stop once
 OFFSET plus LIMIT rows are found, under an Incremental Sort when the ORDER BY adds a
 tiebreaker the index lacks.
+
+That early stop needs OFFSET plus LIMIT matching rows to exist, and comes late when they are sparse.
+When few rows pass the filter, an index walk that supplies the ORDER BY reads far into the table, and
+all of it when fewer match than OFFSET plus LIMIT. The dashboard's newest-50 Help Clear Queue lookup on `build_logs` matched 6 rows and walked
+`idx_build_logs_started_at` end to end (84,486 rows removed by filter, 331 ms warm, measured
+2026-12-14), then hit 57014 while a ranking run loaded the database. Give a rare filter its own index,
+leading with the column the filter pins with `=` and ending with the sort column.
 
 When no index can supply the order, as with a computed leading sort key, the scan and sort still
 cover every candidate, but a costly per-row check can stop early. Filter and sort the candidates
@@ -677,6 +699,18 @@ small fixture is otherwise scanned whole), call the function, and assert on the 
 psycopg2's `connection.notices`, such as an `Index Cond:` on the expected column. A text check on
 the function body passes for every other spelling of the shape it forbids.
 `tests/integration/test_national_count_sql.py` is the worked example.
+
+A PostgREST table or view filter on a JSON path, `.eq('col->>key', v)`, reaches Postgres as
+`"col"->>$n = $m`: the key itself is a bind parameter. An expression index on `(col->>'key')` still
+serves it under a custom plan, which folds the key into a constant before index matching; a generic
+plan cannot match the index. Production runs `plan_cache_mode = auto`, with no setting on
+`authenticator` (read 2026-12-14), and takes the generic plan only when it costs no more than the
+custom ones. For the `build_logs` workflow lookup it cost 15 to 370 times more in tests on 2026-12-14,
+so it was never taken, but that is decided per query. Verify a new expression index by `PREPARE`-ing
+the logged PostgREST SQL with untyped parameters and running `EXECUTE` six or more times, checking
+`pg_prepared_statements.generic_plans` and the plan's `Index Cond`, not with a copy that writes the
+values in; `idx_build_logs_github_workflow_started_at` (`20261214120000`) was verified that way. A SQL
+function body is planned generically regardless (above), so in an RPC write the key as a literal.
 
 When the check must run on every candidate because it decides eligibility before the sort, so the
 early stop above cannot help, a check against a recent window of a large log (`team_scrape_log` rows
@@ -977,6 +1011,18 @@ else:
     # Insert new
 ```
 
+### Matching team ids in Python
+
+Postgres compares a uuid by value, so `.eq('team_id_master', x)` matches every spelling Postgres reads
+(any case, balanced braces, a hyphen after any group of four digits), and PostgREST answers in lower
+case with standard hyphens. A Python dict or set lookup matches only the exact string, so a guard keyed
+on plan or log ids skips a row the write still reaches. Canonicalise with `team_key`
+(`src/utils/reused_id_hold.py`) before any lookup. Python's `uuid.UUID` accepts spellings Postgres
+refuses (padding, a `urn:uuid:` prefix, unbalanced braces, a hyphen anywhere), so `team_key` normalises
+only Postgres's own forms and leaves any other spelling to fail at the first database read, before a
+write. Test case handling with a uuid containing hex letters: an all-digit uuid is unchanged by
+`upper()`.
+
 ### Compare-and-Set Update
 ```python
 moved = client.table('teams').update({'club_name': new}) \
@@ -1002,6 +1048,18 @@ FALSE`, with no `NOT NULL` in any migration), and `.eq('is_deprecated', False)` 
 plan that keeps rows where `is_deprecated is not True` then writes a row the guard refuses, and the
 re-read reports "did not take" on every run. Guard with `.not_.is_('is_deprecated', 'true')`, which
 matches false and NULL.
+
+**Predict a guarded write with the guard's own comparison.** A dry run or audit that says whether a
+compare-and-set update lands must compare exactly as the filters do: exact equality on a text column
+such as `age_group`, a NULL equal to nothing (not even `''`), and the guard's own deprecation test,
+whichever it is. Normalise only to name a miss, never to decide whether the write lands:
+`teams.age_group` holds `u20` for 2,528 live teams (read-only count, 2026-12-15), and
+`normalize_age_group` folds it into `u19`, so a normalising audit counts a `u20` to `u19` relabel as
+already applied while the update writes it. In `scripts/fix_band_cohorts.py`, `write_matches`
+restates the age applier's update filters for its audit (that update guards with
+`.eq('is_deprecated', False)`, so it tests `is False`; a new guard still follows the paragraph above),
+`miss_result` gives both their miss labels, and `test_the_audit_counts_what_an_executed_apply_writes`
+keeps the two statements of the guard in step.
 
 **An `APIError` whose `code` is an int was raised by postgrest-py, not sent by PostgREST.** It
 raises one, with `code` set to the HTTP status and `message` "JSON could not be generated", for any

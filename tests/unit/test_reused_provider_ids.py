@@ -257,6 +257,18 @@ def test_a_league_word_is_not_a_squad_word():
     assert rule.different_squad("Club FC DPL", "Club FC Blue", (CLUB,), {"dpl"}) is None
 
 
+def test_a_pre_read_club_strips_the_provider_s_club_words_before_any_read():
+    """GotSport spells out the club the team abbreviates; its words are the club, not a squad."""
+    logged = dict(
+        statements={},
+        team=team(name="TSA Sabercats 2013/14", club="TSA"),
+        pre_read_name="Tucson Soccer Academy 2013/14 Boys",
+    )
+
+    assert rule.raise_case(case(**logged, pre_read_club="Tucson Soccer Academy")) is False
+    assert rule.raise_case(case(**logged)) is True
+
+
 def test_an_id_with_no_game_since_aug_1_raises_no_case():
     decision = rule.decide(case(history(now_p=0)))
 
@@ -494,6 +506,15 @@ def test_one_clash_day_raises_but_does_not_settle():
 
     assert decision.verdict == "unsettled"
     assert decision.checks[f"two_clash_days:{OWN}"] is False
+
+
+def test_a_side_with_no_provider_id_is_not_another_registration():
+    """The other id's sides carry no id: nothing is left to clash with, so a shared squad word raises
+    no case."""
+    blank = [replace(f, provider_team_id="") if f.provider_team_id == OWN else f for f in two_ids()]
+
+    assert rule.raise_case(two_id_case(blank)) is False
+    assert rule.raise_case(two_id_case(two_ids())) is True
 
 
 def test_days_against_the_same_club_and_band_do_not_count():

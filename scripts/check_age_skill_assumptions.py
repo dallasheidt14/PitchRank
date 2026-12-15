@@ -94,6 +94,8 @@ class _Recorder:
     def __init__(self):
         self.writes = []
         self.reads = []
+        self.before_write = []
+        self.output = ""
 
     def table(self, name):
         return _Request(self, name)
@@ -160,6 +162,8 @@ class _Request:
             self.recorder.reads.append((self.table_name, self.filters))
             return SimpleNamespace(data=[])
         if self.kind == "update":
+            for hook in self.recorder.before_write:
+                hook()
             self.recorder.writes.append((self.table_name, self.payload, sorted(self.filters, key=str)))
             return SimpleNamespace(data=[{"team_id_master": LIVE_ID}])
         raise AttributeError("a table has no execute before select or update")
@@ -372,7 +376,8 @@ def _decided_id() -> str | None:
         return None
 
 
-def _plan(folder: Path, team_id: str) -> Path:
+def _plan(folder: Path, team_id: str, **fields: str) -> Path:
+    """A one-row plan moving the team from u13 to u12 on its own name, unless ``fields`` say otherwise."""
     from scripts import fix_band_cohorts as fbc
 
     row = dict.fromkeys(fbc.PLAN_FIELDS, "")
@@ -382,25 +387,39 @@ def _plan(folder: Path, team_id: str) -> Path:
         old_age_group="u13",
         new_age_group="u12",
         action="would_update",
+        evidence_source=fbc.EVIDENCE_OWN_NAME,
     )
-    path = folder / f"plan_{team_id[:8]}.csv"
+    row.update(fields)
+    path = folder / f"plan_{team_id[:8]}_{len(list(folder.glob('plan_*.csv')))}.csv"
     fbc.write_csv([row], path, fbc.PLAN_FIELDS)
     return path
 
 
-def _run_applier(folder: Path, *flags: str) -> _Recorder:
+def _run_applier(folder: Path, *flags: str, recorder: _Recorder | None = None) -> _Recorder:
     from scripts import fix_band_cohorts as fbc
 
-    recorder = _Recorder()
+    recorder = recorder or _Recorder()
     argv = ["fix_band_cohorts.py", *flags, "--exports-dir", str(folder)]
-    with _offline(recorder, argv=argv), contextlib.redirect_stdout(io.StringIO()):
+    printed = io.StringIO()
+    with _offline(recorder, argv=argv), contextlib.redirect_stdout(printed):
         fbc.main()
+    recorder.output = printed.getvalue()
     return recorder
 
 
+def _logged(folder: Path) -> list[tuple[str, str, str]]:
+    """(team, result, hold reason) for each row of every apply log in ``folder``."""
+    from scripts.fix_band_cohorts import read_our_csv
+
+    return [
+        (row["team_id_master"], row["result"], row["hold_reason"])
+        for log in sorted(folder.glob("fix_band_cohorts_apply_*.csv"))
+        for row in read_our_csv(log)
+    ]
+
+
 def check_applier(r: Result) -> None:
-    """The age applier's command line against the recorder: a dry run writes nothing, --dry-run beats
-    --execute, an apply and its undo filter on the values they expect, and the owner's hold."""
+    """The age applier's command line against the recorder, its holds and log ordering included."""
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         plan = _plan(folder, LIVE_ID)
@@ -442,6 +461,39 @@ def check_applier(r: Result) -> None:
             "the applier holds a team the owner decided to leave",
             held is not None and not held.writes,
             f"decided team {decided}; writes: {held.writes if held else 'no decided team to try'}",
+        )
+
+        # A GotSport name is set, so the hold on a row with no GotSport name cannot pass for this one.
+        unregistered = _plan(folder, LIVE_ID, evidence_source="gotsport", gotsport_team_name="Club Red")
+        held = _run_applier(folder / "unregistered", "--apply", str(unregistered), "--execute")
+        logged = _logged(folder / "unregistered")
+        r.check(
+            "the applier holds a GotSport row that names no registration",
+            not held.writes and logged == [(LIVE_ID, "held_reused_id", "names no GotSport registration")],
+            f"writes: {held.writes}; logged: {logged}",
+        )
+        unsourced = _run_applier(folder / "unsourced", "--apply", str(_plan(folder, LIVE_ID, evidence_source="")))
+        logged = _logged(folder / "unsourced")
+        r.check(
+            "the applier holds a row that names no evidence source",
+            not unsourced.writes and [result for _, result, _ in logged] == ["held_no_provenance"],
+            f"writes: {unsourced.writes}; logged: {logged}",
+        )
+
+        # A folder no dry run has written to: a dry run's log there would satisfy a bare existence test.
+        fresh, at_first_write = folder / "fresh", []
+        recorder = _Recorder()
+        recorder.before_write.append(lambda: at_first_write.append(_logged(fresh)) if not at_first_write else None)
+        executed = _run_applier(fresh, "--apply", str(plan), "--execute", recorder=recorder)
+        r.check(
+            "an apply's log is on disk, its row planned, before the first write",
+            at_first_write == [[(LIVE_ID, "planned_not_applied", "")]],
+            f"the log when the first write ran: {at_first_write}",
+        )
+        r.check(
+            "an apply that wrote prints its undo command",
+            executed.writes and "Undo with:" in executed.output and "--revert" in executed.output,
+            f"writes: {len(executed.writes)}; printed: {executed.output.strip().splitlines()[-1:]}",
         )
 
 

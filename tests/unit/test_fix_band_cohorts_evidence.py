@@ -224,6 +224,16 @@ def test_a_formula_leading_name_is_escaped_on_disk_and_restored_on_read(raw, tmp
     assert fbc.read_our_csv(plan)[0]["team_name"] == raw
 
 
+@pytest.mark.parametrize("field", ["team_name", "club_name", "gotsport_team_name", "gotsport_club_name"])
+def test_every_provider_text_column_is_escaped_on_disk(field, tmp_path):
+    plan = tmp_path / "plan.csv"
+    fbc.write_csv([{**_row(), field: "=HYPERLINK(1)", "action": "would_update"}], plan, fbc.PLAN_FIELDS)
+
+    with plan.open(encoding="utf-8-sig", newline="") as f:
+        assert list(csv.DictReader(f))[0][field] == "'=HYPERLINK(1)"
+    assert fbc.read_our_csv(plan)[0][field] == "=HYPERLINK(1)"
+
+
 def test_an_ordinary_name_is_written_unchanged(tmp_path):
     plan = tmp_path / "plan.csv"
     fbc.write_csv([{**_row(), "action": "would_update"}], plan, fbc.PLAN_FIELDS)

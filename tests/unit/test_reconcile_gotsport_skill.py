@@ -178,7 +178,7 @@ class _GamesDb:
         return _Read()
 
 
-def _assess(name, original=None, last_season=False):
+def _assess(name, original=None, last_season=False, logged=None, team_fields=None):
     """A u11 team GotSport files at u10, with two games since Aug 1: one opponent's age readable."""
     games = [
         {"id": 1, "game_date": "2026-09-05", "home_team_master_id": US, "away_team_master_id": RIVAL},
@@ -191,9 +191,26 @@ def _assess(name, original=None, last_season=False):
         {"team_id_master": OTHER, "team_name": "Other SC Red", "team_name_original": None, "age_group": None},
     ]
     team = {"team_id_master": US, "team_name": name, "team_name_original": original, "age_group": "u11",
-            "gender": "Male", "club_name": "Southeast"}
-    row = {"gotsport_age_group": "u10", "gotsport_gender": "Male", "gotsport_team_name": "Southeast Boys Black"}
+            "gender": "Male", "club_name": "Southeast", **(team_fields or {})}
+    row = {"gotsport_age_group": "u10", "gotsport_gender": "Male", "gotsport_team_name": "Southeast Boys Black",
+           **(logged or {})}
     return triage.assess(_GamesDb(games, opponents), row, team, [US], "2026-08-01", "2025-08-01", {})
+
+
+def test_assess_takes_the_registration_from_the_reconcile_log_and_never_the_teams_column(tmp_path):
+    """The teams column can hold another provider's id; the triage's own provider_team_id column keeps it
+    as a fallback, the registration never does."""
+    logged = {"provider_team_id": "9001", "gotsport_club_name": "Independent FC"}
+    read = _assess("Southeast Boys Black", logged=logged, team_fields={"provider_team_id": "555"})
+    unread = _assess("Southeast Boys Black", logged={"provider_team_id": ""}, team_fields={"provider_team_id": "555"})
+
+    assert (read["provider_team_id"], read["gotsport_registration"], read["gotsport_club_name"]) == (
+        "9001", "9001", "Independent FC")
+    assert (unread["provider_team_id"], unread["gotsport_registration"]) == ("555", "")
+    path = tmp_path / "triage.csv"
+    triage.write_triage([read], path)
+    saved = next(csv.DictReader(path.open(encoding="utf-8")))
+    assert (saved["gotsport_registration"], saved["gotsport_club_name"]) == ("9001", "Independent FC")
 
 
 def test_assess_holds_a_new_team_whose_own_name_states_the_stored_age():
@@ -474,98 +491,42 @@ def test_plan_rows_take_reused_records_only_and_archive_at_the_stored_age():
     assert (rows[0]["archive_age_group"], rows[0]["gotsport_age_group"]) == ("u11", "u10")
 
 
-def test_plan_round_trips_and_refuses_a_live_provider_id(tmp_path):
+def test_the_plan_escapes_a_formula_leading_name(tmp_path):
     path = tmp_path / "plan.csv"
-    rows = archive.plan_rows([_triage_row("reused_id", name="=2016 Clay")], "2026-08-01")
-    archive.write_plan(rows, path)
+    archive.write_plan(archive.plan_rows([_triage_row("reused_id", name="=2016 Clay")], "2026-08-01"), path)
+
     assert next(csv.DictReader(path.open(encoding="utf-8")))["our_name"] == "'=2016 Clay"
-    assert archive.read_plan(path)[0]["our_name"] == "=2016 Clay"
-    rows[0]["archive_provider_team_id"] = "252020"
-    archive.write_plan(rows, path)
-    with pytest.raises(SystemExit):
-        archive.read_plan(path)
 
 
-class _ArchiveDb:
-    """Teams keyed by id; applies .eq and .is_ filters; records inserts at execute()."""
-
-    def __init__(self, *teams):
-        self.teams = [dict(t) for t in teams]
-        self.inserts = []
+class _NoClient:
+    """Fails a test that reaches it: the closed apply builds no database client."""
 
     def table(self, name):
-        if name == "team_merge_map":
-            return _NoMerges().table(name)
-        assert name == "teams"
-        return _ArchiveQuery(self)
+        raise AssertionError(f"the closed apply read {name!r}")
 
 
-class _ArchiveQuery:
-    def __init__(self, db):
-        self.db, self.filters, self.columns, self.row = db, [], None, None
-
-    def select(self, columns):
-        self.columns = [c.strip() for c in columns.split(",")]
-        return self
-
-    def eq(self, column, value):
-        self.filters.append((column, value))
-        return self
-
-    def is_(self, column, value):
-        self.filters.append((column, None if value == "null" else value))
-        return self
-
-    def insert(self, row):
-        self.row = row
-        return self
-
-    def execute(self):
-        if self.row is not None:
-            self.db.inserts.append(self.row)
-            self.db.teams.append(dict(self.row))
-            return _Result([self.row])
-        rows = [t for t in self.db.teams if all(t.get(c) == v for c, v in self.filters)]
-        return _Result([{c: t.get(c) for c in self.columns} for t in rows])
-
-
-LIVE = {"team_id_master": "a", "team_name": "2016 Clay", "age_group": "u11", "gender": "Male",
-        "state_code": "AZ", "club_name": "RSL Arizona South", "is_deprecated": False,
-        "provider_team_id": "252020", "provider_id": "gotsport-uuid"}
-
-
-def test_dry_run_creates_nothing():
-    db = _ArchiveDb(LIVE)
+def test_apply_refuses_every_plan_in_process():
     rows = archive.plan_rows([_triage_row("reused_id")], "2026-08-01")
-    archive.apply(db, rows, execute=False, stamp="t")
-    assert db.inserts == []
+
+    for execute in (False, True):
+        with pytest.raises(SystemExit) as refused:
+            archive.apply(_NoClient(), rows, execute=execute, stamp="t")
+        assert "apply is closed" in str(refused.value)
 
 
-def test_a_record_the_owner_decided_on_is_skipped_before_any_step(tmp_path, monkeypatch):
-    """The plan's id is upper-cased, as a hand-edited plan could carry it."""
-    decided = "bbbb3333-3333-4333-8333-3333bbbb3333"
-    path = tmp_path / "owner_decisions.json"
-    path.write_text(json.dumps({"left_held": {"decided": "2026-10-11", "teams": [{"team_id": decided}]}}), encoding="utf-8")
-    monkeypatch.setattr(fbc, "OWNER_DECISIONS", path)
-    ran = []
-    monkeypatch.setattr(archive, "run_tool", lambda args: ran.append(args) or "")
-    db = _ArchiveDb({**LIVE, "team_id_master": decided.upper()})
-    rows = archive.plan_rows([{**_triage_row("reused_id"), "team_id_master": decided.upper()}], "2026-08-01")
+@pytest.mark.parametrize(
+    "flags", [["--plan", "no_such_plan.csv"], ["--plan", "no_such_plan.csv", "--execute"], []],
+    ids=["dry-run", "execute", "no plan"],
+)
+def test_the_apply_command_refuses_before_reading_the_plan(tmp_path, monkeypatch, flags):
+    """The plan does not exist, so reading it would raise FileNotFoundError, not the refusal."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["archive_split.py", "apply", *flags])
 
-    assert archive.apply(db, rows, execute=True, stamp="t") == []
-    assert db.inserts == [] and ran == []
+    with pytest.raises(SystemExit) as refused:
+        archive.main()
 
-
-def test_ensure_archive_creates_once_with_no_provider():
-    db = _ArchiveDb(LIVE)
-    row = archive.plan_rows([_triage_row("reused_id")], "2026-08-01")[0]
-    first = archive.ensure_archive(db, row, LIVE, execute=True)
-    second = archive.ensure_archive(db, row, LIVE, execute=True)
-    assert first == second
-    assert len(db.inserts) == 1
-    made = db.inserts[0]
-    assert (made["provider_id"], made["provider_team_id"], made["age_group"], made["team_name"]) == (
-        None, "archive_rsl_arizona_south_252020_2025_26", "u11", "2016 Clay (2025-26 archive)")
+    assert "apply is closed" in str(refused.value)
 
 
 def _gender_plan(path, team_ids):

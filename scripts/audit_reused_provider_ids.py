@@ -15,8 +15,9 @@ What it reports:
                triage rows still as triaged, the newest GotSport reconcile-log row per team,
                same-provider clash pairs this season, teams an age lane relabelled younger since Aug 1,
                and TGS ids in the flights of events imported in the last four weeks
-  age lanes    how many rows of the latest plan of each GotSport age lane the planned holds would keep
-               back, by reason
+  age lanes    how many rows of the latest plan of each age lane the age applier would not write, by the
+               first reason that applies (a hold, or an update that would reach no row), decided as the
+               applier decides it from this run's reads
   crossings    teams on a public board crossing the ranking threshold (MIN_GAMES_PROVISIONAL) in either
                direction if every settled live case were applied, under the ranking loader's own filters
 
@@ -61,13 +62,26 @@ load_dotenv(ROOT / ".env.local", override=True)
 from config.settings import AGE_GROUPS  # noqa: E402
 from scripts.find_cross_provider_duplicates import batched, get_client, resolver  # noqa: E402
 from scripts.find_cross_provider_duplicates import page as _page  # noqa: E402
-from scripts.find_squad_key_duplicates import LEAGUE_PATTERNS, stated_leagues  # noqa: E402
-from scripts.fix_band_cohorts import csv_safe, csv_unsafe, latest_rows, load_owner_decisions, read_csv  # noqa: E402
+from scripts.find_squad_key_duplicates import stated_leagues  # noqa: E402
+from scripts.fix_band_cohorts import (  # noqa: E402
+    EVIDENCE_GOTSPORT,
+    csv_safe,
+    csv_unsafe,
+    latest_rows,
+    load_owner_decisions,
+    miss_result,
+    name_contradiction,
+    provenance_hold,
+    read_csv,
+    read_our_csv,
+    write_matches,
+)
 from scripts.reconcile_tgs_scores import LiveFetchError, event_id_of  # noqa: E402
 from src.utils import reused_provider_ids as rule  # noqa: E402
 from src.utils.club_normalizer import are_same_club, normalize_to_club  # noqa: E402
 from src.utils.placeholder_clubs import is_placeholder_club  # noqa: E402
 from src.utils.provider_ids import clean_provider_id  # noqa: E402
+from src.utils.reused_id_hold import CHANGED_LINK, DORMANT_OTHER_SQUAD, RAISED_CASE, hold_reason, team_key  # noqa: E402
 from src.utils.second_squad_guard import season_start_for  # noqa: E402
 from src.utils.team_name_utils import normalize_club_for_comparison  # noqa: E402
 from src.utils.team_utils import calculate_age_group_from_band  # noqa: E402
@@ -103,7 +117,29 @@ LANE_PLANS = {
     "triage relabel": "reconcile_triage_relabel_age_plan_*.csv",
     "triage reused ID": "reconcile_triage_reused_id_age_plan_*.csv",
 }
-LANE_HOLDS = ("missing provenance", "changed link", "dormant id, other squad's name", "raised case", "failed read")
+LANE_OUTCOMES = (
+    "owner decision",
+    "missing provenance",
+    "failed read",
+    "changed link",
+    "dormant id, other squad's name",
+    "raised case",
+    "name contradicts",
+    "team gone",
+    "already applied",
+    "moved since the plan",
+)
+LANE_CODES = {
+    CHANGED_LINK: "changed link",
+    DORMANT_OTHER_SQUAD: "dormant id, other squad's name",
+    RAISED_CASE: "raised case",
+}
+MISS_BUCKETS = {
+    "skipped_missing": "team gone",
+    "skipped_deprecated": "team gone",
+    "already_applied": "already applied",
+    "skipped_moved": "moved since the plan",
+}
 TGS_EVENT_DAYS = 28
 # The split tool creates a team and then stamps its log, so a team created this soon before a fix
 # was made by that fix.
@@ -165,7 +201,7 @@ TRIAGE_FIELDS = (
     "also_relabelled",
     "reasons",
 )
-LANE_FIELDS = ("lane", "plan", "rows_to_write", "own_name_unaffected", *LANE_HOLDS, "not evaluated", "would_pass")
+LANE_FIELDS = ("lane", "plan", "rows_to_write", "collisions", "own_name_unaffected", *LANE_OUTCOMES, "would_pass")
 CROSSING_FIELDS = ("team_id_master", "games_before", "games_after", "direction")
 
 
@@ -179,15 +215,6 @@ def club_identity(club_name: Optional[str]) -> str:
         return ""
     result = normalize_to_club(club_name)
     return result.club_id if result.matched_canonical else normalize_club_for_comparison(club_name)
-
-
-def league_words(name: Optional[str]) -> frozenset:
-    """The letters of every league a name states, so the squad-word test can drop them."""
-    lowered, words = (name or "").lower(), set()
-    for _, pattern in LEAGUE_PATTERNS:
-        for match in pattern.finditer(lowered):
-            words |= set(re.findall(r"[a-z]+", match.group(0)))
-    return frozenset(words)
 
 
 # The gateway closes an HTTP/2 connection after 20,000 requests, failing the one in flight; a run
@@ -635,7 +662,7 @@ def statement_from(pid: str, answer: dict, dated: Optional[str], team_club: str 
         club_key=same_club_key(answer.get("club"), team_club),
         state=answer.get("state") or "",
         tiers=stated_leagues(name),
-        league_words=league_words(name),
+        league_words=rule.league_words(name),
         dated=answer.get("dated", dated) or dated,
     )
 
@@ -731,7 +758,7 @@ def build_case(
         state=(team.get("state_code") or "").strip(),
         club=team.get("club_name") or "",
         club_key=club_identity(team.get("club_name")),
-        league_words=league_words(team.get("team_name")),
+        league_words=rule.league_words(team.get("team_name")),
         provider=codes.get(team.get("provider_id"), ""),
         provider_team_id=clean_provider_id(team.get("provider_team_id")),
         relabel_old_age_group=relabel,
@@ -749,7 +776,7 @@ def build_case(
         as_of=as_of,
         fixtures=tuple(fixtures),
         pre_read_name=pre_read_name,
-        pre_read_league_words=league_words(pre_read_name),
+        pre_read_league_words=rule.league_words(pre_read_name),
         compound_alias=compound,
         cross_provider_clash=cross,
     )
@@ -1260,7 +1287,7 @@ def reconcile_candidates(root: Path, reader: Reader) -> list:
             continue
         name = row.get("gotsport_team_name") or ""
         clubs = (row.get("stored_club_name"), row.get("gotsport_club_name"))
-        words = league_words(name) | league_words(row.get("stored_team_name"))
+        words = rule.league_words(name) | rule.league_words(row.get("stored_team_name"))
         if rule.different_squad(name, row.get("stored_team_name"), clubs, words):
             out.append((row["team_id_master"], clean_provider_id(row.get("provider_team_id")), name))
     return out
@@ -1460,45 +1487,80 @@ def latest_plans(root: Path, cleanup_root: Optional[Path]) -> dict:
     return plans
 
 
-def lane_counts(plans: dict, view: View, outcomes: dict, unread: set) -> list:
-    """Rows each plan would write, split by the hold that would keep them back, in this order:
-    no registration or evidence source, a registration no longer linked to the team, a dormant
-    registration whose GotSport name names another squad, a raised case, a failed read."""
+def team_family(view: View, team_id: str) -> frozenset:
+    """The team and every row merged into it: the plan's own row, as the age applier reads it, even
+    where that row also carries a merge entry of its own."""
+    if view.canonical(team_id) == team_id:
+        return view.family(team_id)
+    return frozenset({team_id, *(old for old, survivor in view.merge_map.items() if survivor == team_id)})
+
+
+def needs_reused_id_check(row: dict, decided: dict) -> bool:
+    return (
+        row.get("evidence_source") == EVIDENCE_GOTSPORT
+        and row["team_id_master"] not in decided
+        and not provenance_hold(row)
+    )
+
+
+def lane_bucket(row: dict, view: View, decided: dict, owners: dict, today: date) -> str:
+    """The one bucket the age applier, run as documented with --skip-name-contradictions and
+    --execute, would put a plan row in, in its order: the owner's decision, what the plan itself
+    records, the reused-id hold on the plan's own team, the name hold, then whether its update
+    reaches the row and, when it does not, why. A written row whose evidence is not GotSport counts
+    as own_name_unaffected. `row`'s team id has been through team_key."""
+    team_id = row["team_id_master"]
+    if team_id in decided:
+        return "owner decision"
+    held = provenance_hold(row)
+    if held:
+        unregistered = held[0] == "held_no_provenance" or not clean_provider_id(row.get("gotsport_registration"))
+        return "missing provenance" if unregistered else "failed read"
+    team = view.team(team_id)
+    judged = team if team and not team.get("is_deprecated") else None
+    gotsport = row.get("evidence_source") == EVIDENCE_GOTSPORT
+    if gotsport and judged:
+        registration = clean_provider_id(row.get("gotsport_registration"))
+        family = team_family(view, team_id)
+        gotsport_id = view.reader.provider_ids["gotsport"]
+        window = (view.reader.season_start.isoformat(), today.isoformat())
+        games = [
+            g
+            for g in view.games(family)
+            if g["provider_id"] == gotsport_id and window[0] <= g["game_date"] <= window[1]
+        ]
+        reason = hold_reason(row, judged, family, owners.get(registration), games, view.canonical, today)
+        if reason:
+            return LANE_CODES[reason[0]]
+    if name_contradiction(row.get("team_name"), row["new_age_group"]):
+        return "name contradicts"
+    if write_matches(team, row.get("old_age_group")):
+        return "would_pass" if gotsport else "own_name_unaffected"
+    return MISS_BUCKETS[miss_result(team, row["new_age_group"])]
+
+
+def lane_counts(plans: dict, view: View, decided: dict, today: date) -> list:
+    """Rows each plan would write, each counted in the bucket of :func:`lane_bucket`, and its rows held
+    for a same-named team in the new group, which the applier leaves out unless asked."""
     rows = []
     for lane, path in plans.items():
-        counts = Counter()
-        for row in read_csv(path):
-            if not (row.get("action") or "").startswith("would_update"):
-                continue
-            counts["rows_to_write"] += 1
-            if lane == "cleanup ages" and (row.get("evidence_tier") or "").startswith("A_"):
-                counts["own_name_unaffected"] += 1
-                continue
-            registration = clean_provider_id(row.get("gotsport_registration"))
-            team = view.canonical(row["team_id_master"])
-            if not row.get("evidence_source") or not registration:
-                counts["missing provenance"] += 1
-                continue
-            owner = view.reader.alias_owners("gotsport", [registration]).get(registration)
-            outcome = outcomes.get(("gotsport", registration, team))
-            since = view.reader.season_start.isoformat()
-            dormant = (
-                outcome
-                and outcome.built
-                and not any(f.day >= since for f in outcome.built.case.fixtures_of(registration))
-            )
-            if owner is None or view.canonical(owner) != team:
-                counts["changed link"] += 1
-            elif dormant and rule.different_squad(row.get("gotsport_team_name"), outcome.built.case.team.name):
-                counts["dormant id, other squad's name"] += 1
-            elif outcome and outcome.decision.verdict in (rule.SETTLED, rule.UNSETTLED):
-                counts["raised case"] += 1
-            elif registration in unread or (outcome and outcome.decision.verdict == rule.UNEVALUATED):
-                counts["failed read"] += 1
-            elif outcome is None:
-                counts["not evaluated"] += 1
-            else:
-                counts["would_pass"] += 1
+        plan = read_our_csv(path)
+        selected = [
+            {**row, "team_id_master": team_key(row["team_id_master"])}
+            for row in plan
+            if row.get("action") == "would_update"
+        ]
+        teams = view.reader.teams({row["team_id_master"] for row in selected})
+        judged = {team_id for team_id, team in teams.items() if not team.get("is_deprecated")}
+        checked = [
+            row for row in selected if row["team_id_master"] in judged and needs_reused_id_check(row, decided)
+        ]
+        prefetch(view, [row["team_id_master"] for row in checked])
+        registrations = {clean_provider_id(row.get("gotsport_registration")) for row in checked}
+        owners = view.reader.alias_owners("gotsport", registrations)
+        counts = Counter(lane_bucket(row, view, decided, owners, today) for row in selected)
+        counts["rows_to_write"] = len(selected)
+        counts["collisions"] = sum(1 for row in plan if row.get("action") == "would_update_collision")
         rows.append({"lane": lane, "plan": str(path), **{f: counts.get(f, 0) for f in LANE_FIELDS[2:]}})
     return rows
 
@@ -1896,8 +1958,7 @@ def scan(
     report.cases = [case_row(o, ranked) for o in outcomes.values()]
     report.unread = evaluator.unread
     report.gotsport_reads = gotsport.reads
-    unread_ids = {pid for _, code, pid, _ in evaluator.unread if code == "gotsport"}
-    report.lanes = lane_counts(latest_plans(input_root, cleanup_root), live, outcomes, unread_ids)
+    report.lanes = lane_counts(latest_plans(input_root, cleanup_root), live, decided, today)
     stage("ranking crossings: the ranking loader, then the recount")
     report.crossings, report.games_checked, report.saved_during_run = crossings(
         sb, today, loader or ranking_loader, exclusions or ranking_exclusions, changes_from(outcomes.values())
@@ -1956,13 +2017,13 @@ def print_summary(report: Report, offline: bool, limit: int) -> None:
         print("  Offline: every TGS case is unevaluated and the TGS flights source did not run.")
     if report.tgs_failed_events:
         print(f"  TGS events not read in full: {len(report.tgs_failed_events):,}")
-    print("\nAge-lane plans, rows the planned holds would keep back:")
+    print("\nAge-lane plans, rows the age applier would not write, by the first reason that applies:")
     for r in report.lanes:
-        held = ", ".join(f"{h} {r[h]:,}" for h in LANE_HOLDS if r[h]) or "none held"
+        held = ", ".join(f"{h} {r[h]:,}" for h in LANE_OUTCOMES if r[h]) or "none held back"
         print(f"  {r['lane']:18s} {r['rows_to_write']:>6,} to write; {held}")
         print(
-            f"  {'':18s} own name, unaffected {r['own_name_unaffected']:,}; not evaluated {r['not evaluated']:,};"
-            f" would pass {r['would_pass']:,}"
+            f"  {'':18s} own name, unaffected {r['own_name_unaffected']:,}; would pass {r['would_pass']:,};"
+            f" left out for a same-named team in the new group {r['collisions']:,}"
         )
     gains = sum(1 for r in report.crossings if r["direction"] == "gains a rank")
     print(f"\nIf every settled live case were applied ({report.games_checked:,} games checked):")

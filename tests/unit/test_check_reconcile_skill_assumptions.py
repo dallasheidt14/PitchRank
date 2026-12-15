@@ -54,7 +54,10 @@ TRIAGE_WRITES = "the triage writes nothing to the database"
 TRIAGE_FILES = "the triage writes its CSV and its three plans to --exports-dir"
 NO_CANDIDATE = "Step 1's read-only log adds no candidate to the bulk lane"
 CANDIDATE = "an --execute reconcile's log gives the bulk lane the team GotSport files younger by its band"
-RELABEL_PLAN = "the triage's relabel rows reach the age applier as would_update"
+RELABEL_PLAN = "the triage's relabel rows are would_update, which the age applier selects"
+SOURCES = (
+    "the triage's age rows name GotSport as their source, with the registration and club the reconcile read"
+)
 REUSED_PLAN = "the triage's reused-ID rows are pending_split, which the age applier skips"
 GENDER_PLAN = "the triage's gender plan is one apply_team_fields reads"
 FIELDS_DRY = "apply_team_fields writes nothing without --execute"
@@ -63,12 +66,9 @@ FIELDS_LOG = "apply_team_fields logs before its first write and prints its undo 
 FIELDS_UNDO = "an undo restores each field, last write first, only while the team holds what the run wrote"
 FIELDS_GENDER = "a gender other than Male or Female is refused before any write"
 FIELDS_KEY = "apply_team_fields --execute stops without a service-role key, before building a client"
-SPLIT_DRY = "archive_split apply without --execute writes nothing and runs no tool"
-TOOLS = ("reassign_games_between_teams.py", "apply_team_fields.py", "fix_band_cohorts.py")
-RECORDS = {tool: f"archive_split records the log {tool} names on its Log: line" for tool in TOOLS}
-LOGS_FIRST = {tool: f"{tool} writes its log before its first write" for tool in TOOLS}
-UNDO_AFTER = "apply_team_fields and fix_band_cohorts print their undo command after a run that wrote"
-UNDO_DRY = "reassign_games_between_teams prints its undo command on the dry run"
+CLOSED = "archive_split apply refuses before building a client or writing"
+CLOSED_EXECUTE = "archive_split apply --execute refuses before building a client or writing"
+CLOSED_DIRECT = "archive_split's apply refuses when called directly, as an in-process caller would"
 
 
 def _failed(check, *args):
@@ -134,7 +134,7 @@ def test_the_whole_check_holds_on_today_s_code_without_a_database_or_the_network
 
     result = json.loads(out)
     assert [a["name"] for a in result["assertions"] if not a["ok"]] == []
-    assert code == 0 and len(result["assertions"]) == 40
+    assert code == 0 and len(result["assertions"]) == 35
     assert [u["name"] for u in result["unverified"]] == [name for name, _ in checker.UNVERIFIED]
 
 
@@ -402,6 +402,32 @@ def test_the_plans_check_fails_when_the_triage_marks_every_age_row_alike(monkeyp
     assert _failed(checker.check_triage_plans) == failed
 
 
+def test_the_plans_check_fails_when_an_age_row_names_no_source(monkeypatch):
+    def unsourced(triage):
+        write = triage.write_age_plan
+        triage.write_age_plan = lambda rows, path, fields: write(
+            [{**r, "evidence_source": ""} for r in rows], path, fields
+        )
+
+    _edit_module(monkeypatch, checker.TRIAGE, unsourced)
+    assert _failed(checker.check_triage_plans) == [SOURCES]
+
+
+def test_the_plans_check_fails_when_the_applier_selects_pending_split_rows(monkeypatch, tmp_path):
+    """The plan file stays as the triage wrote it; only what the applier reads from it changes."""
+    apply_plan = fbc.apply_plan
+
+    def selects_pending(sb, plan_path, *args, **kwargs):
+        rows = [{**r, "action": "would_update" if r["action"] == "pending_split" else r["action"]}
+                for r in fbc.read_our_csv(plan_path)]
+        widened = tmp_path / plan_path.name
+        fbc.write_csv(rows, widened, fbc.PLAN_FIELDS)
+        return apply_plan(sb, widened, *args, **kwargs)
+
+    monkeypatch.setattr(fbc, "apply_plan", selects_pending)
+    assert _failed(checker.check_triage_plans) == [REUSED_PLAN]
+
+
 def test_the_plans_check_fails_when_the_gender_plan_swaps_its_values(monkeypatch):
     def swapped(triage):
         write = triage.write_field_plan
@@ -478,63 +504,24 @@ def test_the_fields_check_fails_when_execute_builds_a_client_from_the_anon_key(m
 # --- the archive split ----------------------------------------------------------------------
 
 
-def test_the_split_check_fails_when_a_dry_run_runs_the_tools(monkeypatch):
-    def always_executes(archive):
-        apply = archive.apply
-        archive.apply = lambda sb, rows, execute, stamp: apply(sb, rows, True, stamp)
+def test_the_split_check_fails_when_the_refusal_comes_after_a_client_is_built(monkeypatch):
+    def builds_first(archive):
+        main = archive.main
 
-    _edit_module(monkeypatch, checker.ARCHIVE, always_executes)
-    assert _failed(checker.check_archive_split) == [SPLIT_DRY]
+        def late():
+            if "apply" in sys.argv:
+                fbc.get_supabase()
+            return main()
 
+        archive.main = late
 
-def test_the_split_check_fails_when_the_split_cannot_read_a_log_line(monkeypatch):
-    def no_log_line(archive):
-        run = archive.run_tool
-        archive.run_tool = lambda args: run(args) and ""
-
-    _edit_module(monkeypatch, checker.ARCHIVE, no_log_line)
-    assert _failed(checker.check_archive_split) == [RECORDS[tool] for tool in TOOLS]
+    _edit_module(monkeypatch, checker.ARCHIVE, builds_first)
+    assert _failed(checker.check_archive_split) == [CLOSED, CLOSED_EXECUTE]
 
 
-def _reassign_logs_last(monkeypatch):
-    write, calls = reassign.write_log, []
-
-    def skips_the_first(rows, path):
-        calls.append(path)
-        return None if len(calls) == 1 else write(rows, path)
-
-    monkeypatch.setattr(reassign, "write_log", skips_the_first)
-
-
-def _fields_logs_last(monkeypatch):
-    def late(fields):
-        fields.write_rows = _first_write_skipped(fields.write_rows, "planned_not_applied")
-
-    _edit_module(monkeypatch, checker.APPLY_FIELDS, late)
-
-
-def _fixer_logs_last(monkeypatch):
-    monkeypatch.setattr(fbc, "write_csv", _first_write_skipped(fbc.write_csv, "planned_not_applied"))
-
-
-@pytest.mark.parametrize(
-    ("late", "tool"),
-    [(_reassign_logs_last, TOOLS[0]), (_fields_logs_last, TOOLS[1]), (_fixer_logs_last, TOOLS[2])],
-    ids=TOOLS,
-)
-def test_the_split_check_fails_when_a_tool_writes_before_its_log(monkeypatch, late, tool):
-    late(monkeypatch)
-    assert _failed(checker.check_archive_split) == [LOGS_FIRST[tool]]
-
-
-def test_the_split_check_fails_when_a_tool_stops_printing_its_undo(monkeypatch):
-    _edit_module(monkeypatch, checker.APPLY_FIELDS, lambda fields: setattr(fields, "main", _without_undo(fields.main)))
-    assert _failed(checker.check_archive_split) == [UNDO_AFTER]
-
-
-def test_the_split_check_fails_when_reassign_s_dry_run_stops_printing_its_undo(monkeypatch):
-    monkeypatch.setattr(reassign, "main", _without_undo(reassign.main))
-    assert _failed(checker.check_archive_split) == [UNDO_DRY]
+def test_the_split_check_fails_when_a_direct_apply_does_not_refuse(monkeypatch):
+    _edit_module(monkeypatch, checker.ARCHIVE, lambda archive: setattr(archive, "apply", lambda *args: []))
+    assert _failed(checker.check_archive_split) == [CLOSED_DIRECT]
 
 
 def test_the_decide_check_fails_when_a_kitman_linked_teams_name_is_taken(monkeypatch):
