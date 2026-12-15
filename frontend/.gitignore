@@ -17,6 +17,8 @@
 /blob-report/
 /playwright/.cache/
 
+/lib/compareLive*.generated.ts
+
 # next.js
 /.next/
 /out/

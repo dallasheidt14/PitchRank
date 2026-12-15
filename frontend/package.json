@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node scripts/prepare-compare-release.cjs && tsc --noEmit",
     "analyze": "cross-env ANALYZE=true next build --webpack",
     "test:e2e": "playwright test",
     "test:e2e:api": "playwright test --project=api",
@@ -21,7 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "prepare": "cd .. && husky frontend/.husky"
+    "prepare": "node scripts/prepare-compare-release.cjs && cd .. && husky frontend/.husky"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx}": [

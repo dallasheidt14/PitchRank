@@ -11,7 +11,7 @@ type FrozenGame = NonNullable<MatchPredictionShadowContext['frozenEvidence']>['g
 vi.mock('./calibrationLoader.ts', () => ({ loadCalibrationJson: async () => null }));
 
 it('replays effective defaults, preserves A/A, and freezes deterministic weighted outputs', async () => {
-  const p = await predictionRuntime();
+  const p = await predictionRuntime('registered-v8');
   const cases = p.probes.map((probe) => ({
     context: {
       teamAInput: probe.teamA,
@@ -57,7 +57,7 @@ it('replays effective defaults, preserves A/A, and freezes deterministic weighte
 }, 60000);
 
 it('applies every registered multiplier to its own contribution and reverses teams consistently', async () => {
-  const p = await predictionRuntime();
+  const p = await predictionRuntime('registered-v8');
   const context = formulaSyntheticCases(p.calibration)[1];
   context.teamAInput = { ...context.teamAInput, games_played: 20, wins: 12, draws: 2, glicko_rd: 80 };
   context.teamBInput = {

@@ -6,7 +6,7 @@ import { predictionRuntime } from './predictionRuntime';
 vi.mock('./calibrationLoader.ts', () => ({ loadCalibrationJson: async () => null }));
 
 it.each([null, undefined])('refuses a missing frozen reference through the real runner (%s)', async (prediction) => {
-  const p = await predictionRuntime();
+  const p = await predictionRuntime('registered-v8');
   const probe = p.probes[0];
   const payload = {
     verifiedProductionRuntime: true,
@@ -36,7 +36,7 @@ it.each([null, undefined])('refuses a missing frozen reference through the real 
 });
 
 it('replays the actual predictor using explicit runtime defaults through Node/tsx', async () => {
-  const p = await predictionRuntime();
+  const p = await predictionRuntime('registered-v8');
   const cases = p.probes.map((probe) => ({
     context: {
       teamAInput: probe.teamA,
