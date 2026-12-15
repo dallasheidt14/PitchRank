@@ -492,6 +492,12 @@ lack. A read-only pass over a whole season can skip it, since each game row carr
 name; without it and with 5 threads, all 166 events of 2026-27 read in about 8 minutes with no failures
 (December 2026).
 
+Finished events stay readable: `scrape_event` reads only flights with `hasActiveSchedule` true, and TGS
+keeps it true on finished events (event 3967, from Sep 2025, had 20 of 20 flights active on
+2026-12-15). So when every chain link succeeds, the weekly chain re-reads every old event in its range,
+and a game not yet played or held one week is offered again the next. Undated games and flights skipped
+for a pre-cutover U-age label are skipped again every week.
+
 A game's `gameDate` is `null` or `"0001-01-01T00:00:00"` when TGS holds no date for it, and
 **played and forfeited games carry both** (verified live 2026-10-12: event 3866 flight 32768
 has 104 scored, null-dated games; event 3451 match 743276 is scored 1-2 and event 3906 match
