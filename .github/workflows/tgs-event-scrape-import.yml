@@ -52,6 +52,10 @@ env:
   # rollover; set to 'false' to lift, once the rollover is verified. Gates test
   # == 'false' (not != 'true') so a renamed or deleted flag leaves them skipped.
   AGE_ROLLOVER_FREEZE: 'false'
+  # 'report' lists the games whose TGS id a club handed to another squad and still imports every
+  # game; 'hold' keeps those games out of the import. Stays 'report' until the weekly cards carry
+  # these cases and two complete report-only weeks have been read.
+  BAND_SHIFT_HOLD_MODE: 'report'
   DEFAULT_START_EVENT: '3400'
   DEFAULT_END_EVENT: '3550'
   # Below this many events: keep single-shard behavior (matches the proven
@@ -330,7 +334,8 @@ jobs:
             echo "has_games=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Import Games
+      - name: Hold band-shifted games
+        id: hold_games
         if: ${{ steps.find_csv.outputs.has_games == 'true' && env.TGS_SKIP_IMPORT != 'true' && env.AGE_ROLLOVER_FREEZE == 'false' }}
         env:
           SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
@@ -338,6 +343,18 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           PYTHONPATH:                ${{ github.workspace }}
           CSV_FILE:                  ${{ steps.find_csv.outputs.csv_file }}
+        run: |
+          export PYTHONPATH="${PYTHONPATH}:${PWD}"
+          python scripts/hold_band_shifted_tgs_games.py "$CSV_FILE" --mode "${BAND_SHIFT_HOLD_MODE:-report}" --out-dir band-shift-hold --shard "$TGS_SHARD_INDEX" --summary-file "$GITHUB_STEP_SUMMARY" --github-output "$GITHUB_OUTPUT"
+
+      - name: Import Games
+        if: ${{ steps.find_csv.outputs.has_games == 'true' && env.TGS_SKIP_IMPORT != 'true' && env.AGE_ROLLOVER_FREEZE == 'false' }}
+        env:
+          SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY:      ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          PYTHONPATH:                ${{ github.workspace }}
+          CSV_FILE:                  ${{ steps.hold_games.outputs.filtered_csv }}
         run: |
           export PYTHONPATH="${PYTHONPATH}:${PWD}"
           # Single-shard: 24 in-flight. Sharded: 12 per shard × 5 shards = 60 aggregate.
@@ -349,10 +366,23 @@ jobs:
           echo "Importing games from: $CSV_FILE (concurrency=$IMPORT_CONCURRENCY)"
           python scripts/import_games_enhanced.py "$CSV_FILE" tgs --stream --concurrency "$IMPORT_CONCURRENCY" --checkpoint
 
+      - name: Upload band-shift hold report
+        if: ${{ always() && steps.hold_games.outcome == 'success' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: tgs-band-shift-hold-${{ github.run_number }}-shard-${{ matrix.shard }}
+          path: |
+            band-shift-hold/shard.json
+            band-shift-hold/held_games.csv
+            band-shift-hold/id_report.csv
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Drop import marker
-        # Marker artifact signals to the finalize job that THIS shard imported
-        # at least one game. The matrix can't expose per-shard outputs cleanly
-        # (last-writer-wins), so we use the artifact API as a fan-in signal.
+        # Marker artifact signals to the finalize job that THIS shard found
+        # at least one game, counted before the band-shift hold. The matrix
+        # can't expose per-shard outputs cleanly (last-writer-wins), so we use
+        # the artifact API as a fan-in signal.
         # Gate matches the Import Games step exactly: same has_games + skip_import
         # conditions, so the marker exists iff `import_games_enhanced.py` ran.
         if: ${{ steps.find_csv.outputs.has_games == 'true' && env.TGS_SKIP_IMPORT != 'true' }}
@@ -410,9 +440,9 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Download import markers
-        # Each shard that actually ran the import step uploaded a tiny marker
-        # artifact. Pull all of them; if zero markers exist, no shard imported
-        # any games, which the final chain link's alarm reads.
+        # Each shard whose scrape found games uploaded a tiny marker artifact.
+        # Pull all of them; if zero markers exist, no shard found any games,
+        # which the final chain link's alarm reads.
         id: download_markers
         uses: actions/download-artifact@v5
         with:

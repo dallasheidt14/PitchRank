@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Iterable, Mapping, NamedTuple, Optional, Sequence
 
+from src.tournaments.cohort_labels import AGE_RUN, RUN_NUMBER, normalize_label, read_label
 from src.utils.second_squad_guard import season_start_for
 from src.utils.team_gender import stored_gender
 from src.utils.team_name_utils import _UAGE_TOKEN, LEAGUE_PATTERNS
@@ -338,6 +339,12 @@ def age_group_bands(age_group: Optional[str], season: int) -> frozenset:
     return frozenset({band_of_age(age, season)})
 
 
+def stored_age_bands(age_group: Optional[str], season: int) -> frozenset:
+    """A team row's bands, read only from a stored age of u7-u19; anything else gives none."""
+    match = _COHORT.fullmatch((age_group or "").strip().lower())
+    return age_group_bands(age_group, season) if match and int(match.group(1)) in YOUTH_AGES else frozenset()
+
+
 def _single_u_age(name: str) -> Optional[int]:
     ages = set()
     for token in _UAGE_TOKEN.finditer(name):
@@ -364,6 +371,61 @@ def name_band(name: Optional[str], season: int, *, u_age_counts: bool) -> Option
         return None
     age = _single_u_age(text)
     return band_of_age(age, season) if age in YOUTH_AGES else None
+
+
+@dataclass(frozen=True)
+class NameReading:
+    """The bands a name can mean, by younger year. A two-year band or a U-age names one; a lone
+    birth year Y names Y and Y + 1, less either band no board holds."""
+
+    bands: frozenset = frozenset()
+    unique: bool = False
+
+
+def _u_age_runs(text: str) -> list:
+    """The numbers of each U-age run, read with the label grammar, so a range such as `13/14U` or
+    `U13 / 14 / 15` stays one run of several ages rather than being cut to one."""
+    return [
+        [int(number) for number in RUN_NUMBER.findall(run.group("body"))]
+        for run in AGE_RUN.finditer(text)
+        if run.group("tail_u") or "u" in run.group("body").lower()
+    ]
+
+
+def read_name_bands(name: Optional[str], season: int, *, u_age_counts: bool) -> NameReading:
+    """What a name says about its band, refusing a reading its own labels contradict.
+
+    A U-age is read only for a name written for `season` (`u_age_counts`), and only when the name
+    holds exactly one U-age of one number in u7-u19; it must then agree with a two-year band or a
+    single birth year in the same name. Every spaced U-age is joined whatever its number, so an
+    out-of-range `GU 20` is seen and refused rather than read as a bare 20."""
+    text = normalize_label(_SPACED_U_AGE.sub(lambda match: "".join(match.groups()), name or ""))
+    runs = _u_age_runs(text) if u_age_counts else []
+    age = runs[0][0] if len(runs) == 1 and len(runs[0]) == 1 and runs[0][0] in YOUTH_AGES else None
+    years = read_label(text, season=season).birth_years
+    band = extract_band_birth_year(text, current_year=season)
+    if band:
+        if not calculate_age_group_from_band(band, current_year=season):
+            return NameReading()
+        if runs and (age is None or band_of_age(age, season) != band):
+            return NameReading()
+        return NameReading(frozenset({band}), True)
+    if runs:
+        if age is None:
+            return NameReading()
+        if len(years) == 1 and band_of_age(age, season) not in (min(years), min(years) + 1):
+            return NameReading()
+        return NameReading(frozenset({band_of_age(age, season)}), True)
+    if len(years) == 1:
+        year = min(years)
+        bands = frozenset(b for b in (year, year + 1) if calculate_age_group_from_band(b, current_year=season))
+        return NameReading(bands, False)
+    return NameReading()
+
+
+def mismatches(reading: NameReading, team_bands: frozenset) -> bool:
+    """Whether the name states a band and none of its possible bands is one of the team's."""
+    return bool(reading.bands) and bool(team_bands) and not reading.bands & team_bands
 
 
 def _played(fixture: Fixture, as_of: date) -> bool:
@@ -402,6 +464,23 @@ def season_band(bands: Mapping) -> Optional[int]:
         if n >= MIN_FIXTURES and n >= RATIO * (total - n):
             return band
     return None
+
+
+def switch_votes(
+    fixtures: Iterable[Fixture], provider_team_id: str, family: frozenset, team_bands: frozenset, season: int
+) -> tuple:
+    """(fixtures voting for the team's bands, fixtures voting for every other band): last season's
+    distinct fixtures of `provider_team_id` filed under any row of `family`."""
+    own = [f for f in fixtures if f.row in family and f.provider_team_id == provider_team_id]
+    bands = fixture_bands(own, date(season - 1, 8, 1), date(season, 7, 31), season)
+    return count_votes(bands, team_bands, frozenset(set(bands.values()) - team_bands))
+
+
+def has_switched(reading: NameReading, team_bands: frozenset, votes: tuple) -> bool:
+    """Whether the id now names another band and last season played the team's band, at least
+    MIN_FIXTURES fixtures at RATIO:1 over every other band together."""
+    for_team, other = votes
+    return mismatches(reading, team_bands) and for_team >= MIN_FIXTURES and for_team >= RATIO * other
 
 
 def _season_windows(case: Case) -> tuple:
