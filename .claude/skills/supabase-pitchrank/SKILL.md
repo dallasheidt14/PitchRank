@@ -419,6 +419,19 @@ sort order. Seeded with exactly max-rows matching rows, or with the deciding row
 the test passes with paging removed, because an unpaged or unordered read still returns that row.
 The paging tests in `tests/unit/test_enqueue_opponent_frontier.py` follow both rules (2026-11-24).
 
+A small row cap also cuts short any pager that stops on a short page instead of an empty one.
+`MergeResolver` (`src/utils/merge_resolver.py`) ends its scan when a page holds fewer than its
+1,000-row page size, so under a double capped at 2 it reads two merges and stops, silently; a pager
+that advances by what came back, such as `page` in `scripts/find_cross_provider_duplicates.py`, is
+unaffected. Keep such a table's fixture within the cap, or exempt the table from it, and say which
+in the double.
+
+A strict double that refuses unmodelled attributes defeats `getattr(obj, name, default)` and
+`hasattr` unless it raises `AttributeError`, the only error either catches. In a subclass of the
+`AssertionError`-raising `_Query` in `tests/unit/test_second_squad_guard.py`,
+`getattr(self, "_limit", None)` raises instead of defaulting. Raise `AttributeError` from a new
+strict double; when subclassing that `_Query`, set such attributes in `__init__`.
+
 supabase-py sends RPC params through httpx `json=`, which raises `TypeError` on a `date` or
 `datetime`, and a job that catches its per-call exceptions then exits green having written
 nothing. Pass `.isoformat()` strings, have the double `json.dumps` its RPC params before
