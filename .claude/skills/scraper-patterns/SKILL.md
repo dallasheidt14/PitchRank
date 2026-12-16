@@ -492,6 +492,12 @@ lack. A read-only pass over a whole season can skip it, since each game row carr
 name; without it and with 5 threads, all 166 events of 2026-27 read in about 8 minutes with no failures
 (December 2026).
 
+Finished events stay readable: `scrape_event` reads only flights with `hasActiveSchedule` true, and TGS
+keeps it true on finished events (event 3967, from Sep 2025, had 20 of 20 flights active on
+2026-12-15). So when every chain link succeeds, the weekly chain re-reads every old event in its range,
+and a game not yet played or held one week is offered again the next. Undated games and flights skipped
+for a pre-cutover U-age label are skipped again every week.
+
 A game's `gameDate` is `null` or `"0001-01-01T00:00:00"` when TGS holds no date for it, and
 **played and forfeited games carry both** (verified live 2026-10-12: event 3866 flight 32768
 has 104 scored, null-dated games; event 3451 match 743276 is scored 1-2 and event 3906 match
@@ -502,6 +508,25 @@ look pre-cutover and skipped the whole flight, which is why `u_label_season` dro
 them in the flight's status line (`+N undated skipped`), so their results never reach `games`.
 The owner chose that over dating them to the event's first day (2026-10-12): the undated
 games found then all came from 2025 tournaments too old to rank.
+
+### One TGS game across rows
+
+Each game is two CSV rows, one per side, and the CSV carries no TGS match id (`schedule_id` is the
+flight, above). Key a CSV game by its date, the sorted pair of team ids, and the score oriented to
+that sorted pair, so both rows of one game give the same key:
+
+- **Same-day rematch.** One pair can meet twice on one day in one flight with different scores:
+  event 4160 on 2026-08-16 had a pair play 2-2 at 13:00 and 1-4 at 15:30, so date and pair alone
+  merge two games. The CSV's `game_time` tells them apart, but the import drops it, and TGS is
+  outside `SCHEDULE_ID_SUFFIX_PROVIDERS`, so the importer keys both games on date and pair and
+  stores only one of them.
+- **Two events.** A game can be listed under two event ids: 3 of 49,336 scored games in chain
+  links 4151-4300 and 4301-4600, read 2026-12-15. De-duplicate across events by that key, not per
+  event.
+- **Finding the stored copy.** In `games`, match the date and the pair (`home_provider_id` and
+  `away_provider_id`, either order), and use the score only to choose among several copies: the
+  importer's score correction and `reconcile_tgs_scores.py` both rewrite a stored score through
+  `apply_game_correction`.
 
 ### Creating TGS teams
 
