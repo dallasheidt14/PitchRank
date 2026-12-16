@@ -932,6 +932,8 @@ EXEMPT_SCRIPTS = {
     "build_mlsnext_kitman_games_csv.py": "reads the database into a CSV that import_games_enhanced.py imports",
     "due_diligence_unknown_opponents.py": "reads teams, aliases and games into a report CSV",
     "export_unknown_opponents.py": "reads games and teams into a CSV",
+    "hold_band_shifted_tgs_games.py": "reads aliases, teams and games into a filtered copy of the scrape CSV "
+    "that import_games_enhanced.py imports",
     "maintain_gotsport_direct_id_aliases.py": "writes only team_alias_map",
     "match_modular11_ea_teams.py": "reads teams into a match report",
     "match_mlsnext_kitman_teams.py": "reads teams into a match report",

@@ -182,6 +182,158 @@ def test_a_fixture_after_the_as_of_date_does_not_vote():
 
 
 # --------------------------------------------------------------------------- #
+# Reading a provider's own name: one band, two possible bands, or none
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "name", ["Club 2013/14 Red", "Club 14/13", "Club B2013-2014", "Club 2013/2014 Girls", "Club 2013/14 U13"]
+)
+def test_a_two_year_band_or_an_agreeing_u_age_names_one_band(name):
+    assert rule.read_name_bands(name, 2026, u_age_counts=True) == rule.NameReading(frozenset({2014}), True)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Club 2013/14 U12",
+        "Club 2013/14 U–15",
+        "Club 2013/14 GU 20",
+        "Club GU 6",
+        "Club U13 U14",
+        "Club 13/14U Black",
+        "Club U13 / 14 / 15",
+        "Club U13/14",
+        "Club 18/19U",
+        "Club GU 18/19",
+        "FC Stars 2013G U15",
+        "Club U13 B2012",
+        "Club 2006/07",
+        "Club 2025-26 Red",
+        "MK MU 12 Boys",
+        "Club Blue",
+    ],
+    ids=[
+        "band-and-u-age-disagree",
+        "band-and-en-dash-u-age-disagree",
+        "out-of-range-spaced-u-age",
+        "too-young-spaced-u-age",
+        "two-u-ages",
+        "trailing-u-range",
+        "spaced-u-range",
+        "u-range",
+        "u18-u19-range",
+        "spaced-gender-u-range",
+        "u-age-disagrees-with-year",
+        "u-age-disagrees-with-year-after",
+        "aged-out-band",
+        "season-pair",
+        "club-initials",
+        "no-age",
+    ],
+)
+def test_a_name_whose_labels_contradict_or_name_no_age_gives_no_band(name):
+    assert rule.read_name_bands(name, 2026, u_age_counts=True) == rule.NameReading()
+
+
+def test_a_u_age_agreeing_with_a_single_year_names_its_band():
+    assert rule.read_name_bands("Club U13 B2014", 2026, u_age_counts=True) == rule.NameReading(
+        frozenset({2014}), True
+    )
+
+
+def test_a_u_age_from_a_flight_that_began_before_aug_1_is_not_read():
+    assert rule.read_name_bands("Club U13 Red", 2026, u_age_counts=False) == rule.NameReading()
+    assert rule.read_name_bands("Club U13 Red", 2026, u_age_counts=True) == rule.NameReading(frozenset({2014}), True)
+
+
+def test_a_single_birth_year_names_its_two_bands_less_any_no_board_holds():
+    assert rule.read_name_bands("Club 2014 Girls", 2026, u_age_counts=True) == rule.NameReading(
+        frozenset({2014, 2015}), False
+    )
+    # 2007 alone sits in u19 (2007/08, younger year 2008) or the aged-out 2006/07.
+    assert rule.read_name_bands("Club 2007 Boys", 2026, u_age_counts=True) == rule.NameReading(
+        frozenset({2008}), False
+    )
+
+
+def test_a_name_mismatches_a_team_only_when_it_shares_none_of_its_bands():
+    u19 = rule.age_group_bands("u19", 2026)
+    assert rule.mismatches(rule.NameReading(frozenset({2009}), True), u19) is False
+    assert rule.mismatches(rule.NameReading(frozenset({2010}), True), u19) is True
+    assert rule.mismatches(rule.NameReading(frozenset({2014, 2015}), False), frozenset({2015})) is False
+    assert rule.mismatches(rule.NameReading(), frozenset({2013})) is False
+    assert rule.mismatches(rule.NameReading(frozenset({2014}), True), frozenset()) is False
+
+
+# --------------------------------------------------------------------------- #
+# The switch test: last season's play under the id voted for the team's band
+# --------------------------------------------------------------------------- #
+
+SEASON_2026 = 2026
+TEAM_2013 = frozenset({2013})
+NAME_2014 = rule.NameReading(frozenset({2014}), True)
+
+
+def test_a_merged_rows_fixtures_vote_but_another_side_s_or_another_id_s_do_not():
+    fixtures = [
+        fx(MOVING, "2025-10-04", T_BAND),
+        fx(MOVING, "2025-10-11", T_BAND, row="merged-row"),
+        fx(OWN, "2025-10-18", T_BAND),
+        fx(MOVING, "2025-10-25", T_BAND, row="other-team"),
+    ]
+
+    votes = rule.switch_votes(fixtures, MOVING, frozenset({T, "merged-row"}), TEAM_2013, SEASON_2026)
+
+    assert votes == (2, 0)
+
+
+def test_one_fixture_stored_twice_votes_once_and_a_hidden_one_not_at_all():
+    fixtures = [
+        fx(MOVING, "2025-10-04", T_BAND, opp="opp-x"),
+        fx(MOVING, "2025-10-04", T_BAND, opp="opp-x"),
+        fx(MOVING, "2025-10-11", T_BAND, excluded=True),
+        fx(MOVING, "2025-10-18", T_BAND, own=None),
+    ]
+
+    assert rule.switch_votes(fixtures, MOVING, frozenset({T}), TEAM_2013, SEASON_2026) == (1, 0)
+
+
+def test_this_season_s_games_cast_no_switch_vote():
+    fixtures = [fx(MOVING, day, T_BAND) for day in THIS_SEASON]
+
+    assert rule.switch_votes(fixtures, MOVING, frozenset({T}), TEAM_2013, SEASON_2026) == (0, 0)
+
+
+def test_a_vote_for_a_third_band_counts_against_the_team():
+    fixtures = [
+        fx(MOVING, "2025-10-04", T_BAND),
+        fx(MOVING, "2025-10-11", T_BAND),
+        fx(MOVING, "2025-10-18", "2010/11"),
+    ]
+
+    votes = rule.switch_votes(fixtures, MOVING, frozenset({T}), TEAM_2013, SEASON_2026)
+
+    assert votes == (2, 1)
+    assert rule.has_switched(NAME_2014, TEAM_2013, votes) is False
+
+
+@pytest.mark.parametrize(
+    "reading,votes,switched",
+    [
+        (NAME_2014, (2, 0), True),
+        (NAME_2014, (3, 1), True),
+        (NAME_2014, (2, 1), False),
+        (NAME_2014, (1, 0), False),
+        (rule.NameReading(frozenset({2013}), True), (5, 0), False),
+    ],
+    ids=["two-nil", "three-to-one", "ratio-short", "minimum-short", "name-agrees"],
+)
+def test_each_switch_condition_alone_refuses_the_switch(reading, votes, switched):
+    assert rule.has_switched(reading, TEAM_2013, votes) is switched
+
+
+# --------------------------------------------------------------------------- #
 # Its own name and band: the provider's name names another squad and the band stepped
 # --------------------------------------------------------------------------- #
 
