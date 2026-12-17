@@ -39,7 +39,7 @@ A report that a TGS team is missing games can be the same shift: the games are s
 
 ## Step 2: Read each id's squad by season
 
-Run `list_id_games.py` per id with `--before` and `--since` set to the Aug 1 season start (arguments in Step 5). It prints opponent names and the event for each game. Opponent names that state a cohort (`G2011/12`, `ECNL RL 2012`) are the witnesses; opponents' stored `age_group` is circular, since the same imports set it. Two patterns decide the case:
+Run `list_id_games.py` per id with `--before` and `--since` set to the Aug 1 season start (arguments in Step 5). It prints opponent names and the event for each game. Opponent names that state a cohort (`G2011/12`, `ECNL RL 2012`) are the witnesses; opponents' stored `age_group` is circular, since the same imports set it. Opponents' gender is not a witness on its own: some girls squads regularly play boys teams and enter boys brackets, so read an id's gender from the provider's own name and gender for it. Two patterns decide the case:
 
 - **ECNL and RL on one row.** One id's opponents are ECNL teams and the other's are `RL` or `ECNL-RL` teams, in the same cohort. They are two squads, since ECNL and ECNL-RL are different competitions.
 - **Reused id.** Read the cohort as a birth-year band (`2011/12`), never as a U-age. A squad that keeps its id moves up one U-age each season; an id handed to a younger squad plays the same or a lower U-age after Aug 1, and its opponents' bands step one band younger. Its games before Aug 1 belong to the old squad and its later games to the new one. A club that shifts every id down a year makes a chain: id X's old squad now plays on id Y, so X's pre-Aug 1 games go to the row Y's squad lives on.
