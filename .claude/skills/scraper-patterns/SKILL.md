@@ -1533,8 +1533,8 @@ Demosphere ("Elements", `elements.demosphere.com`) hosts league sites keyed by a
 sent with a browser User-Agent, no proxy and no bot challenge. `scripts/import_demosphere.py` is the driver and
 `demosphere-scraper.yml` runs it every Sunday night (Arizona), one league after the other; its `LEAGUES` map holds
 each site's league name, state, seed club and whether its team names open with a team code. A run with no `--season` tries the
-current season and then the one before it, because the site keeps showing the last season until the next is
-published. Teams held as conflicts are reported and do not turn the run red; a failed link or an unreadable row does. `robots.txt` disallows `/scripts/` and `/_sin/`, and venue links point into `/scripts/`: never follow one.
+current season and then the one before it, because a season is not listed until it is published, and the last one
+stays readable through the seed club's month pages (below). Teams held as conflicts are reported and do not turn the run red; a failed link or an unreadable row does. `robots.txt` disallows `/scripts/` and `/_sin/`, and venue links point into `/scripts/`: never follow one.
 
 ### Pages and ids
 
@@ -1554,19 +1554,23 @@ published. Teams held as conflicts are reported and do not turn the run red; a f
   near, a `301` to the page when one is, and 404 when none is. `_get` follows no redirect and reads a 300, a 301 or
   a 404 as no page; followed, the 301 would read the near-named division's games a second time. The driver notes
   such a division in the run's summary and walks on, since it holds no games. Every other answer stops the run at
-  once, any other redirect included, and so does a club or seed page with no page at its address. A walk that
+  once, any other redirect included, and so does a club page, seed schedule or month page with no page at its address. A walk that
   finds no division of the season, or in which no division has a schedule page, is a problem and turns the run
   red. The
   North Puget Sound League's Fall 2026 walk met three 300s on 2026-11-22, each listed for one team, and one 301
   (division `116590779` to BU12 Division 4, `116590797`) on 2026-11-23.
 - `/<site>/teams/club/<club key>.html` names the club (`h1.dii-hdr-cb`, the first text node) and links every
   team as `/teams/<season key>/<team key>-<division key>/TEAM.html`. It lists several seasons' teams; only the
-  links carrying the current season key, read from the seed club's schedule page, are walked. The North Puget
-  Sound League also runs a Winter season for older girls (Winter 2026-2027, season key `116592460`), which the
-  driver does not read: its season label is neither Fall nor Spring.
-- `/<site>/clubs/schedule/<seed club key>.html` is fetched once, for the seed club only. It supplies the season
-  key and proves the site is showing the requested `--season`: the driver stops when it links no
-  `/schedules/<Season>/` division.
+  links carrying the requested season's key (next bullet) are walked. The North Puget Sound League also runs a
+  Winter season for older girls (Winter 2026-2027, season key `116592460`), which the driver does not read: its
+  season label is neither Fall nor Spring.
+- `/<site>/clubs/schedule/<seed club key>.html` proves the site lists the requested `--season` and supplies its
+  season key. It opens on the club's upcoming games, so once the club's season is over it reads "No games found"
+  and links no division. The driver then reads the month pages it links (`<seed club key>.<year><month>.html`,
+  month unpadded) that fall in the season, newest first, and treats the season as not listed only when none links
+  a `/schedules/<Season>/` division. A month can hold two seasons' games (the North Puget Sound League's December
+  2025 held Fall and Winter), so the season key is read only from team links whose division is linked under the
+  requested season.
 - A bare directory (`/<site>/schedules/<Season>`) answers 403 and `/<Season>.html` answers 300. Neither is a
   block, and neither lists divisions. NCSL has no league-wide division index that plain `requests` can read, so
   the driver walks outward from the seed club: a division page carries each team's club key, and a club page

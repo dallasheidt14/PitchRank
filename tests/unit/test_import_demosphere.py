@@ -24,6 +24,13 @@ FALL_SEASON_KEY = "116702823"
 SPRING_SEASON_KEY = "115907747"
 DIVISION_URL = "https://elements.demosphere.com/80738/schedules/Fall2026/116702955.html"
 SCHEDULE_LINK = '<a href="/80738/schedules/Fall2026/116702955.html">NG13D4</a>'
+# A month in which the club played more Winter games than Fall ones.
+MIXED_MONTH = (
+    SCHEDULE_LINK
+    + '<a href="/80738/teams/116702823/116800863-116702955/TEAM.html">fall</a>'
+    + '<a href="/80738/schedules/Winter2026-2027/116592999.html">GU16W</a>'
+    + '<a href="/80738/teams/116592460/116593001-116592999/TEAM.html">winter</a>' * 3
+)
 NPSL_DIVISION_URL = "https://elements.demosphere.com/74274/schedules/Fall2026/116590805.html"
 # An unfilled slot as the North Puget Sound League prints it.
 EMPTY_SLOT = (
@@ -333,11 +340,20 @@ class TestParseClubPage:
         assert {season for season, _, _ in links} == {FALL_SEASON_KEY, SPRING_SEASON_KEY}
         assert ("116702823", "116807548", "116702997") in links
 
-    def test_season_key_is_the_one_most_links_carry(self):
-        assert dm.season_key(_fixture("club_15599479.html")) == FALL_SEASON_KEY
+    def test_season_key_is_the_one_the_seasons_division_teams_carry(self):
+        assert dm.season_key(_schedule_page(), "Fall2026") == "116702823"
 
     def test_a_page_with_no_team_links_has_no_season_key(self):
-        assert dm.season_key("<html></html>") is None
+        assert dm.season_key("<html></html>", "Fall2026") is None
+
+    def test_another_seasons_teams_do_not_set_the_season_key(self):
+        assert dm.season_key(MIXED_MONTH, "Fall2026") == "116702823"
+        assert dm.season_key(MIXED_MONTH, "Winter2026-2027") == "116592460"
+
+    def test_a_season_named_outside_a_division_link_lists_no_division(self):
+        page = "<!-- /80738/schedules/Fall2026/ --><a href='/80738/schedules/Fall2026'>all</a>"
+        assert dm.season_divisions(page, "Fall2026") == set()
+        assert dm.season_divisions(MIXED_MONTH, "Fall2026") == {"116702955"}
 
 
 def _schedule_page(label="Fall2026"):
@@ -405,6 +421,124 @@ class TestCollectLeague:
         with pytest.raises(dm.ScrapeFetchError, match="Spring2026"):
             dm.collect_league(self._fetch(requested), "80738", "Spring2026", ["15599479"])
         assert not any("/schedules/" in url for url in requested)
+
+    MONTH_LINKS = "".join(
+        f'<a href="/80738/clubs/schedule/{club}.{month}.html">m</a>'
+        for club, month in [
+            ("15599479", "202512"),
+            ("15599479", "20264"),
+            ("15599479", "20269"),
+            ("15599479", "202611"),
+            ("15599479", "202612"),
+            ("15599453", "202610"),
+        ]
+    )
+
+    def _fetch_after_the_last_game(self, requested, months_with_games):
+        """The walk's pages once the seed club has no game ahead: only ``months_with_games`` link divisions."""
+        fetch = self._fetch([])
+
+        def after_the_last_game(url):
+            requested.append(url)
+            if url.endswith("/clubs/schedule/15599479.html"):
+                return self.MONTH_LINKS + "No games found."
+            if "/clubs/schedule/" in url:
+                month = url.rsplit(".", 2)[1]
+                return _schedule_page() if month in months_with_games else self.MONTH_LINKS
+            return fetch(url)
+
+        return after_the_last_game
+
+    def test_a_seed_club_with_no_game_ahead_is_read_from_its_newest_month_of_the_season(self):
+        requested = []
+        fetch = self._fetch_after_the_last_game(requested, {"20269", "202611", "202612"})
+        _, divisions, problems = dm.collect_league(fetch, "80738", "Fall2026", ["15599479"])
+        assert [url for url in requested if "/clubs/schedule/" in url] == [
+            "https://elements.demosphere.com/80738/clubs/schedule/15599479.html",
+            "https://elements.demosphere.com/80738/clubs/schedule/15599479.202612.html",
+        ]
+        assert (len(divisions) > 1, problems) == (True, [])
+
+    def test_a_month_with_no_games_passes_to_the_month_before_it(self):
+        requested = []
+        fetch = self._fetch_after_the_last_game(requested, {"20269"})
+        _, divisions, _ = dm.collect_league(fetch, "80738", "Fall2026", ["15599479"])
+        assert [url.rsplit("/", 1)[1] for url in requested if "/clubs/schedule/" in url] == [
+            "15599479.html",
+            "15599479.202612.html",
+            "15599479.202611.html",
+            "15599479.20269.html",
+        ]
+        assert len(divisions) > 1
+
+    def test_a_month_holding_two_seasons_walks_the_season_asked_for(self):
+        fetch = self._fetch([])
+
+        def mixed_december(url):
+            if url.endswith("/clubs/schedule/15599479.html"):
+                return self.MONTH_LINKS
+            return MIXED_MONTH if "/clubs/schedule/" in url else fetch(url)
+
+        _, divisions, problems = dm.collect_league(mixed_december, "80738", "Fall2026", ["15599479"])
+        _, links = dm.parse_club_page(_fixture("club_15599479.html"))
+        assert set(divisions) == {division for season, _, division in links if season == "116702823"}
+        assert (len(divisions) > 1, problems) == (True, [])
+
+    def test_pauses_after_every_month_page_fetch(self):
+        pauses = []
+        requested = []
+        fetch = self._fetch_after_the_last_game(requested, {"20269"})
+        dm.collect_league(fetch, "80738", "Fall2026", ["15599479"], lambda: pauses.append(1), max_divisions=1)
+        assert len([url for url in requested if "/clubs/schedule/" in url]) == 4
+        assert len(pauses) == len(requested)
+
+    def test_a_month_page_that_fails_to_load_fails_the_run(self):
+        requested = []
+        fetch = self._fetch_after_the_last_game(requested, {"202611"})
+
+        def december_down(url):
+            if url.endswith("15599479.202612.html"):
+                requested.append(url)
+                raise dm.ScrapeFetchError("HTTP 503 for x")
+            return fetch(url)
+
+        with pytest.raises(dm.ScrapeFetchError, match="503") as raised:
+            dm.collect_league(december_down, "80738", "Fall2026", ["15599479"])
+        assert not isinstance(raised.value, dm.SeasonNotListedError)
+        assert [url.rsplit("/", 1)[1] for url in requested] == ["15599479.html", "15599479.202612.html"]
+
+    def test_a_season_no_month_of_the_seed_club_links_is_still_not_listed(self):
+        requested = []
+        fetch = self._fetch_after_the_last_game(requested, set())
+        with pytest.raises(dm.SeasonNotListedError, match="Fall2026"):
+            dm.collect_league(fetch, "80738", "Fall2026", ["15599479"])
+        assert [url.rsplit("/", 1)[1] for url in requested] == [
+            "15599479.html",
+            "15599479.202612.html",
+            "15599479.202611.html",
+            "15599479.20269.html",
+        ]
+
+    def test_only_the_months_of_the_season_asked_for_are_read(self):
+        requested = []
+        fetch = self._fetch_after_the_last_game(requested, {"20264", "202612"})
+        with pytest.raises(dm.SeasonNotListedError, match="Spring2026"):
+            dm.collect_league(fetch, "80738", "Spring2026", ["15599479"])
+        assert [url.rsplit("/", 1)[1] for url in requested] == ["15599479.html", "15599479.20264.html"]
+
+    def test_a_seed_schedule_that_links_the_season_reads_no_month_page(self):
+        requested = []
+        fetch = self._fetch(requested)
+
+        def with_months(url):
+            return fetch(url) + self.MONTH_LINKS if url.endswith("/clubs/schedule/15599479.html") else fetch(url)
+
+        dm.collect_league(with_months, "80738", "Fall2026", ["15599479"], max_divisions=1)
+        assert [url.rsplit("/", 1)[1] for url in requested if "/clubs/schedule/" in url] == ["15599479.html"]
+
+    def test_season_month_pages_reads_one_and_two_digit_months(self):
+        assert dm.season_month_pages(self.MONTH_LINKS, "15599479", "Spring2026") == ["15599479.20264.html"]
+        assert dm.season_month_pages(self.MONTH_LINKS, "15599479", "Fall2025") == ["15599479.202512.html"]
 
     def _missing(self, address, error):
         """The walk's pages, with ``error`` raised for every URL containing ``address``."""
