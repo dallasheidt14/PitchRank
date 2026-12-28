@@ -3,12 +3,14 @@
 
 Demosphere ("Elements", elements.demosphere.com) hosts league sites keyed by a numeric
 site id; NCSL (Northern Virginia, with some DC and Maryland clubs) is 80738 and the North Puget
-Sound League (Washington) is 74274. Three public, server-rendered pages feed this script:
+Sound League (Washington) is 74274. Three kinds of public, server-rendered page feed this script:
 
 - ``teams/club/<club>.html`` names the club (``h1.dii-hdr-cb``) and links each of its
   teams as ``teams/<season key>/<team key>-<division key>/TEAM.html``.
-- ``clubs/schedule/<seed club>.html`` links the same teams; its season key picks out the
-  season's links on every club page.
+- ``clubs/schedule/<seed club>.html`` links the teams and divisions of the club's upcoming
+  games, and ``clubs/schedule/<seed club>.<year><month>.html`` those of one month. The
+  season key on the requested season's teams picks out that season's links on every club
+  page.
 - ``schedules/<Season>/<division key>.html`` lists every game of a division: one
   ``tr.sch-main-gm`` per game carrying ``data-gamekey``, and per side the team's
   ``data-tmkey``, its club's ``data-cbkey`` and its full name, which NCSL opens with a team
@@ -203,6 +205,8 @@ _FOUR_DIGIT_TAG = re.compile(r"(?<![A-Za-z0-9])[BG]\s*20\d{2}", re.IGNORECASE)
 _CODE_GENDER = re.compile(r"^N([BG])\d", re.IGNORECASE)
 _TEAM_LINK = re.compile(r"/teams/(\d+)/(\d+)-(\d+)/TEAM\.html")
 _SEASON_LABEL = re.compile(r"(Fall|Spring)(20[0-9]{2})")
+_DIVISION_LINK = re.compile(r"/schedules/([A-Za-z0-9-]+)/(\d+)\.html")
+_MONTH_PAGE = re.compile(r"/clubs/schedule/(\d+)\.(20[0-9]{2})(1[0-2]|[1-9])\.html")
 _STATE_TAG = re.compile(r"\(([A-Z]{2})\)")
 _LISTED_CLUB_SUFFIX = re.compile(r"\s+-\s+(?:Travel|N1)$", re.IGNORECASE)
 _ASSOC_ABBREVIATION = re.compile(r"\s+Assoc\.?$", re.IGNORECASE)
@@ -334,7 +338,7 @@ class ScrapeFetchError(RuntimeError):
 
 
 class SeasonNotListedError(ScrapeFetchError):
-    """The seed club's schedule page links no division of the requested season."""
+    """Neither the seed club's schedule page nor a month of the requested season links a division of it."""
 
 
 class PageNotFoundError(ScrapeFetchError):
@@ -403,10 +407,34 @@ def parse_club_page(html: str) -> Tuple[str, List[Tuple[str, str, str]]]:
     return _clean_name(next(heading.stripped_strings, "")) if heading is not None else "", sorted(set(links))
 
 
-def season_key(html: str) -> Optional[str]:
-    """The season key most of a schedule page's team links carry: the page lists the current season."""
-    keys = Counter(match.group(1) for match in _TEAM_LINK.finditer(html))
+def season_divisions(html: str, season_label: str) -> Set[str]:
+    """The division keys a club schedule page links under ``season_label``."""
+    return {division for season, division in _DIVISION_LINK.findall(html) if season == season_label}
+
+
+def season_key(html: str, season_label: str) -> Optional[str]:
+    """The season key most team links in a club schedule page's ``season_label`` divisions carry.
+
+    A month can hold two seasons' games, each under its own key, so only the teams of the
+    requested season's divisions are counted.
+    """
+    divisions = season_divisions(html, season_label)
+    keys = Counter(match.group(1) for match in _TEAM_LINK.finditer(html) if match.group(3) in divisions)
     return keys.most_common(1)[0][0] if keys else None
+
+
+def season_month_pages(html: str, club: str, season_label: str) -> List[str]:
+    """The club's month schedule pages that fall in ``season_label``, newest first, as page names.
+
+    A club's schedule page opens on its upcoming games, so it links none of a season's divisions
+    once the club has played its last game of that season; the month pages still do.
+    """
+    months = {
+        (int(year), int(month))
+        for linked_club, year, month in _MONTH_PAGE.findall(html)
+        if linked_club == club and current_season_label(date(int(year), int(month), 1)) == season_label
+    }
+    return [f"{club}.{year}{month}.html" for year, month in sorted(months, reverse=True)]
 
 
 def _team_stub(cell, division_name: str, team_codes: bool) -> Optional[TeamStub]:
@@ -514,9 +542,14 @@ def collect_league(
     base = f"{BASE_URL}/{site_id}"
     seed_schedule = fetch_html(f"{base}/clubs/schedule/{seed_clubs[0]}.html")
     pause()
-    if f"/schedules/{season_label}/" not in seed_schedule:
+    for month_page in season_month_pages(seed_schedule, seed_clubs[0], season_label):
+        if season_divisions(seed_schedule, season_label):
+            break
+        seed_schedule = fetch_html(f"{base}/clubs/schedule/{month_page}")
+        pause()
+    if not season_divisions(seed_schedule, season_label):
         raise SeasonNotListedError(f"club {seed_clubs[0]}'s schedule links no {season_label} divisions")
-    key = season_key(seed_schedule)
+    key = season_key(seed_schedule, season_label)
     if key is None:
         raise ScrapeFetchError(f"club {seed_clubs[0]} links no teams; cannot tell the {season_label} season key")
     clubs: Dict[str, str] = {}
@@ -564,7 +597,7 @@ def season_start_year(season_label: str) -> int:
 
 
 def current_season_label(today: Optional[date] = None) -> str:
-    """The season label the site is showing now."""
+    """The season ``today`` falls in by the calendar: Fall from August, Spring before it."""
     today = today or date.today()
     return f"{'Fall' if today.month >= 8 else 'Spring'}{today.year}"
 
@@ -572,8 +605,8 @@ def current_season_label(today: Optional[date] = None) -> str:
 def season_candidates(today: Optional[date] = None) -> List[str]:
     """The seasons a run with no ``--season`` tries in order: the current one, then the one before it.
 
-    The site keeps showing the last season until the next one is published, so from January the
-    spring label is not listed yet and the fall still is.
+    The next season is not listed until the site publishes it, so from January the spring label can
+    be missing while the seed club's month pages still list the fall.
     """
     today = today or date.today()
     current = current_season_label(today)
